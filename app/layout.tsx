@@ -9,6 +9,9 @@ import LeagueNavigation
 import BoysBottomLine
   from "./components/boys-bottomline";
 
+import YahooAttribution
+  from "./components/yahoo-attribution";
+
 import {
   buildLeagueNewsFeed,
 } from "../lib/league-news-feed";
@@ -35,6 +38,8 @@ export default function RootLayout({
         <LeagueNavigation />
 
         {children}
+
+        <YahooAttribution />
 
         <BoysBottomLine
           headlines={headlines}

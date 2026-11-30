@@ -5,33 +5,77 @@ export type HistoricalAccessAction =
   | "personal-retrieval"
   | "historical-retention"
   | "ai-processing"
-  | "league-publication";
+  | "league-publication"
+  | "automatic-import"
+  | "newsletter-delivery"
+  | "documentary-production"
+  | "commercial-use";
+
+const AUTHORIZATION = Object.freeze({
+  personalRetrieval: false,
+  historicalRetention: false,
+  aiProcessing: false,
+  leaguePublication: false,
+  automaticImport: false,
+  newsletterDelivery: false,
+  documentaryProduction: false,
+  commercialUse: false,
+});
 
 export function getHistoricalAccessPolicy() {
-  // These are application safeguards,
-  // not a substitute for Yahoo authorization.
-  //
-  // Keep disabled until the applicable
-  // permissions have been reviewed.
-
   const permissions = {
-    personalRetrieval: false,
+    ...AUTHORIZATION,
+  };
 
-    historicalRetention: false,
+  const automaticHistoricalImportAllowed =
+    permissions.personalRetrieval &&
+    permissions.historicalRetention &&
+    permissions.automaticImport;
 
-    aiProcessing: false,
+  const automaticNewsletterAllowed =
+    permissions.personalRetrieval &&
+    permissions.aiProcessing &&
+    permissions.newsletterDelivery &&
+    permissions.leaguePublication;
 
-    leaguePublication: false,
-  } as const;
+  const documentaryProductionAllowed =
+    permissions.personalRetrieval &&
+    permissions.historicalRetention &&
+    permissions.aiProcessing &&
+    permissions.documentaryProduction;
+
+  const documentaryPublicationAllowed =
+    documentaryProductionAllowed &&
+    permissions.leaguePublication;
 
   return {
     permissions,
 
     fictionalTestingAllowed: true,
 
-    automaticHistoricalImportAllowed: false,
+    automaticHistoricalImportAllowed,
 
-    automaticNewsletterAllowed: false,
+    automaticNewsletterAllowed,
+
+    documentaryProductionAllowed,
+
+    documentaryPublicationAllowed,
+
+    commercialUseAllowed:
+      permissions.commercialUse,
+
+    attributionRequired: true,
+
+    attributionText:
+      "Fantasy data provided by Yahoo Fantasy",
+
+    attributionUrl:
+      "https://fantasy.yahoo.com/",
+
+    authorizationReviewRequired: true,
+
+    apiConnectionDoesNotGrantPublication:
+      true,
 
     mode: "fictional-only" as const,
 
@@ -44,9 +88,10 @@ export function getHistoricalAccessPolicy() {
 export function assertHistoricalAccess(
   action: HistoricalAccessAction
 ): void {
-  const {
-    permissions,
-  } = getHistoricalAccessPolicy();
+  const policy =
+    getHistoricalAccessPolicy();
+
+  const { permissions } = policy;
 
   const allowed: Record<
     HistoricalAccessAction,
@@ -63,11 +108,31 @@ export function assertHistoricalAccess(
 
     "league-publication":
       permissions.leaguePublication,
+
+    "automatic-import":
+      policy.automaticHistoricalImportAllowed,
+
+    "newsletter-delivery":
+      policy.automaticNewsletterAllowed,
+
+    "documentary-production":
+      policy.documentaryProductionAllowed,
+
+    "commercial-use":
+      policy.commercialUseAllowed,
   };
 
   if (allowed[action] !== true) {
     throw new Error(
       `Historical access denied: ${action}.`
     );
+  }
+}
+
+export function assertHistoricalAccessFor(
+  actions: readonly HistoricalAccessAction[]
+): void {
+  for (const action of actions) {
+    assertHistoricalAccess(action);
   }
 }
