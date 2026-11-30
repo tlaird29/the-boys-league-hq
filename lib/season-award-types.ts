@@ -24,6 +24,14 @@ export const SEASON_AWARD_DEFINITIONS = [
     description: "The most impactful fantasy player.",
   },
   {
+    id: "goat-of-year",
+    name: "GOAT of the Year",
+    icon: "🐐",
+    group: "honors",
+    method: "automatic",
+    description: "The team with the most regular-season GOAT of the Week trophies.",
+  },
+  {
     id: "highest-scoring-team",
     name: "Highest Scoring Team",
     icon: "🔥",
@@ -60,8 +68,8 @@ export const SEASON_AWARD_DEFINITIONS = [
     name: "BUM of the Year",
     icon: "💀",
     group: "shame",
-    method: "review",
-    description: "The season's defining disappointment.",
+    method: "automatic",
+    description: "The team with the most regular-season BUM of the Week trophies.",
   },
   {
     id: "collapse",

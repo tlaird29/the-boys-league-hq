@@ -20,6 +20,28 @@ import {
   type SeasonAwardId,
 } from "./season-award-types";
 
+export const ANNUAL_TROPHY_POLICY = {
+  version: "1.0.0",
+
+  weeklyAwardRecipient: "fantasy-team",
+
+  goatCriteria: "highest-weekly-score",
+
+  bumCriteria: "lowest-weekly-score",
+
+  annualCriteria: "most-weekly-trophies",
+
+  annualRegularSeasonOnly: true,
+
+  sharedWeeklyTrophies: true,
+
+  sharedAnnualAwards: true,
+
+  matchupOutcomeAffectsTrophies: false,
+
+  commissionerSelectionRequired: false,
+} as const;
+
 export type SeasonAwardsInput = {
   season: number;
   games: readonly HistoricalGame[];
@@ -169,7 +191,6 @@ export function calculateSeasonAwards(
       );
     }
 
-    // Reuse existing duplicate and score validation.
     calculateLifetimeRecords(seasonGames);
 
     const championships =
@@ -208,9 +229,6 @@ export function calculateSeasonAwards(
 
     let previousWinners:
       Set<string> | null = null;
-
-    // Validate complete weekly coverage and
-    // the eight-team championship bracket.
 
     for (
       let week = startWeek;
@@ -268,6 +286,18 @@ export function calculateSeasonAwards(
         }
 
         if (
+          game.winnerManagerId !== null &&
+          game.winnerManagerId !==
+            game.a.managerId &&
+          game.winnerManagerId !==
+            game.b.managerId
+        ) {
+          throw new Error(
+            `Week ${week}: invalid official winner.`
+          );
+        }
+
+        if (
           game.winnerManagerId === null &&
           (
             isPlayoffs ||
@@ -292,10 +322,11 @@ export function calculateSeasonAwards(
         for (const team of [game.a, game.b]) {
           if (
             !participants.has(team.managerId) ||
-            !team.teamName.trim()
+            !team.teamName.trim() ||
+            !Number.isFinite(team.points)
           ) {
             throw new Error(
-              `Week ${week}: invalid participant.`
+              `Week ${week}: invalid participant or score.`
             );
           }
 
@@ -432,9 +463,131 @@ export function calculateSeasonAwards(
       }
     }
 
+    const goatWeeks =
+      new Map<string, number[]>();
+
+    const bumWeeks =
+      new Map<string, number[]>();
+
+    for (const managerId of participants.keys()) {
+      goatWeeks.set(managerId, []);
+      bumWeeks.set(managerId, []);
+    }
+
+    for (
+      let week = startWeek;
+      week <= regularSeasonEndWeek;
+      week++
+    ) {
+      const weeklyPerformances =
+        performances.filter(
+          row =>
+            row.week === week &&
+            !row.isPlayoffs
+        );
+
+      if (
+        weeklyPerformances.length !== teamCount
+      ) {
+        throw new Error(
+          `Week ${week}: incomplete weekly trophy coverage.`
+        );
+      }
+
+      const highest =
+        Math.max(
+          ...weeklyPerformances.map(
+            row => row.points
+          )
+        );
+
+      const lowest =
+        Math.min(
+          ...weeklyPerformances.map(
+            row => row.points
+          )
+        );
+
+      for (const row of weeklyPerformances) {
+        if (row.points === highest) {
+          goatWeeks
+            .get(row.managerId)!
+            .push(week);
+        }
+
+        if (row.points === lowest) {
+          bumWeeks
+            .get(row.managerId)!
+            .push(week);
+        }
+      }
+    }
+
+    function trophyRecipients(
+      trophyWeeks: Map<string, number[]>,
+      trophyName: string
+    ): AwardRecipient[] {
+      const maximum =
+        Math.max(
+          ...[...trophyWeeks.values()]
+            .map(weeks => weeks.length)
+        );
+
+      return [...trophyWeeks.entries()]
+        .filter(
+          ([, weeks]) =>
+            weeks.length === maximum
+        )
+        .sort(
+          ([a], [b]) =>
+            a.localeCompare(b)
+        )
+        .map(([managerId, weeks]) => ({
+          managerId,
+
+          managerName:
+            managerName(managerId),
+
+          teamName:
+            participants.get(managerId)!
+              .teamName,
+
+          value: weeks.length,
+
+          unit: "trophies",
+
+          evidence:
+            `${weeks.length} ${trophyName} ` +
+            `trophies during the regular season. ` +
+            `Weeks: ${weeks.join(", ")}.`,
+        }));
+    }
+
+    setAward(
+      "goat-of-year",
+      trophyRecipients(
+        goatWeeks,
+        "GOAT of the Week"
+      ),
+      "Most regular-season GOAT of the Week trophies. Weekly highest-scoring teams earn trophies regardless of matchup outcome. Ties receive shared honors."
+    );
+
+    setAward(
+      "bum-of-year",
+      trophyRecipients(
+        bumWeeks,
+        "BUM of the Week"
+      ),
+      "Most regular-season BUM of the Week trophies. Weekly lowest-scoring teams earn trophies regardless of matchup outcome. Ties receive shared honors."
+    );
+
     const scoringLeaders =
       [...scoringTotals.entries()]
-        .sort((a, b) => b[1] - a[1]);
+        .sort(
+          (a, b) =>
+            b[1] - a[1] ||
+            a[0].localeCompare(b[0])
+        );
 
     const highestTotal =
       scoringLeaders[0][1];

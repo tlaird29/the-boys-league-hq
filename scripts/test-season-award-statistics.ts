@@ -6,8 +6,15 @@ import {
 } from "../lib/season-award-statistics";
 
 import {
+  calculateSeasonAwards,
+  ANNUAL_TROPHY_POLICY,
   type SeasonAwardsInput,
 } from "../lib/season-awards";
+
+import {
+  getAwardEvidenceRequirements,
+  reviewSeasonAward,
+} from "../lib/season-award-review";
 
 import {
   type HistoricalGame,
@@ -209,24 +216,24 @@ function main() {
   );
 
   check(
-    result.awards.length === 13,
-    "Existing thirteen awards retained"
+    result.awards.length === 14,
+    "Fourteen annual awards available"
   );
 
   check(
     result.awards.filter(
       award =>
         award.status === "calculated"
-    ).length === 5,
-    "Five automatic awards calculated"
+    ).length === 7,
+    "Seven automatic awards calculated"
   );
 
   check(
     result.awards.filter(
       award =>
         award.status === "awaiting-review"
-    ).length === 8,
-    "Eight review awards remain pending"
+    ).length === 7,
+    "Seven review awards remain pending"
   );
 
   const champion =
@@ -424,11 +431,8 @@ function main() {
     "Weekly honors independent of matchup input order"
   );
 
-  const tieFixture =
-    createFixture();
-
   const tiedGames =
-    tieFixture.games.map(row =>
+    fixture.games.map(row =>
       row.week === 1 &&
       row.a.managerId === id(2)
         ? {
@@ -445,7 +449,7 @@ function main() {
 
   const shared =
     calculateSeasonAwardStatistics({
-      ...tieFixture,
+      ...fixture,
 
       games: tiedGames,
     });
@@ -676,6 +680,363 @@ function main() {
   check(
     !badScore.verified,
     "Non-finite score blocked"
+  );
+
+  const goat =
+    result.awards.find(
+      award => award.id === "goat-of-year"
+    )!;
+
+  const bum =
+    result.awards.find(
+      award => award.id === "bum-of-year"
+    )!;
+
+  check(
+    goat.method === "automatic" &&
+    goat.status === "calculated",
+    "GOAT of the Year automatically calculated"
+  );
+
+  check(
+    bum.method === "automatic" &&
+    bum.status === "calculated",
+    "BUM of the Year automatically calculated"
+  );
+
+  check(
+    goat.recipients.length === 1 &&
+    goat.recipients[0].managerId === id(1) &&
+    goat.recipients[0].value === 14,
+    "GOAT of the Year awarded by weekly trophy count"
+  );
+
+  check(
+    bum.recipients.length === 1 &&
+    bum.recipients[0].managerId === id(10) &&
+    bum.recipients[0].value === 14,
+    "BUM of the Year awarded by weekly trophy count"
+  );
+
+  check(
+    goat.recipients[0].unit === "trophies" &&
+    bum.recipients[0].unit === "trophies",
+    "Annual trophy awards display trophy counts"
+  );
+
+  check(
+    !goat.recipients[0].playerName &&
+    !bum.recipients[0].playerName,
+    "GOAT and BUM are team awards"
+  );
+
+  check(
+    goat.recipients[0].value ===
+      champion.regularSeasonGoatAwards,
+    "Annual GOAT reconciles with regular-season statistics"
+  );
+
+  check(
+    bum.recipients[0].value ===
+      lastPlace.regularSeasonBumAwards,
+    "Annual BUM reconciles with regular-season statistics"
+  );
+
+  check(
+    goat.recipients[0].value !==
+      champion.weeklyGoatAwards,
+    "Playoff trophies excluded from annual count"
+  );
+
+  const sharedAnnual =
+    calculateSeasonAwards({
+      ...fixture,
+
+      games:
+        fixture.games.map(row => {
+          if (row.isPlayoffs) {
+            return row;
+          }
+
+          if (
+            row.a.managerId === id(2)
+          ) {
+            return {
+              ...row,
+
+              a: {
+                ...row.a,
+
+                points: 150,
+              },
+
+              b: {
+                ...row.b,
+
+                points: 80,
+              },
+            };
+          }
+
+          return row;
+        }),
+    });
+
+  const sharedGoat =
+    sharedAnnual.awards.find(
+      award => award.id === "goat-of-year"
+    )!;
+
+  const sharedBum =
+    sharedAnnual.awards.find(
+      award => award.id === "bum-of-year"
+    )!;
+
+  check(
+    sharedAnnual.verified,
+    "Shared annual trophy fixture accepted"
+  );
+
+  check(
+    sharedGoat.recipients.length === 2 &&
+    sharedGoat.recipients.every(
+      recipient => recipient.value === 14
+    ),
+    "Tied annual GOAT leaders receive shared awards"
+  );
+
+  check(
+    sharedBum.recipients.length === 2 &&
+    sharedBum.recipients.every(
+      recipient => recipient.value === 14
+    ),
+    "Tied annual BUM leaders receive shared awards"
+  );
+
+  check(
+    sharedGoat.recipients.some(
+      recipient =>
+        recipient.managerId === id(1)
+    ) &&
+    sharedGoat.recipients.some(
+      recipient =>
+        recipient.managerId === id(2)
+    ),
+    "Correct GOAT co-winners identified"
+  );
+
+  check(
+    sharedBum.recipients.some(
+      recipient =>
+        recipient.managerId === id(9)
+    ) &&
+    sharedBum.recipients.some(
+      recipient =>
+        recipient.managerId === id(10)
+    ),
+    "Correct BUM co-winners identified"
+  );
+
+  const differentBum =
+    calculateSeasonAwards({
+      ...fixture,
+
+      games:
+        fixture.games.map(row => {
+          if (row.isPlayoffs) {
+            return row;
+          }
+
+          if (
+            row.week <= 8 &&
+            row.b.managerId === id(9)
+          ) {
+            return {
+              ...row,
+
+              b: {
+                ...row.b,
+
+                points: 70,
+              },
+            };
+          }
+
+          return row;
+        }),
+    });
+
+  check(
+    differentBum.verified &&
+    differentBum.awards.find(
+      award => award.id === "bum-of-year"
+    )?.recipients[0].managerId === id(9),
+    "BUM of the Year determined by trophies, not final rank"
+  );
+
+  check(
+    differentBum.awards.find(
+      award => award.id === "bum-of-year"
+    )?.recipients[0].value === 8,
+    "Most weekly BUM trophies correctly counted"
+  );
+
+  const differentGoat =
+    calculateSeasonAwards({
+      ...fixture,
+
+      games:
+        fixture.games.map(row => {
+          if (
+            !row.isPlayoffs &&
+            row.week <= 8 &&
+            row.a.managerId === id(2)
+          ) {
+            return {
+              ...row,
+
+              a: {
+                ...row.a,
+
+                points: 151,
+              },
+            };
+          }
+
+          return row;
+        }),
+    });
+
+  check(
+    differentGoat.verified &&
+    differentGoat.awards.find(
+      award => award.id === "goat-of-year"
+    )?.recipients[0].managerId === id(2),
+    "GOAT of the Year determined by trophies, not championship"
+  );
+
+  check(
+    differentGoat.awards.find(
+      award => award.id === "goat-of-year"
+    )?.recipients[0].value === 8,
+    "Most weekly GOAT trophies correctly counted"
+  );
+
+  for (
+    const awardId of [
+      "goat-of-year",
+      "bum-of-year",
+    ] as const
+  ) {
+    check(
+      getAwardEvidenceRequirements(
+        awardId
+      ).length === 0,
+      `${awardId} requires no subjective evidence review`
+    );
+
+    const override =
+      reviewSeasonAward({
+        season: fixture.season,
+
+        awardId,
+
+        awards: result.awards,
+
+        finalSeason:
+          fixture.finalSeason!,
+
+        selections: [{
+          managerId: id(5),
+
+          explanation:
+            "Attempt to override an automatic trophy award.",
+
+          evidenceReferences: [
+            "fictional-evidence",
+          ],
+        }],
+
+        evidenceVerified: true,
+
+        commissionerApproved: true,
+      });
+
+    check(
+      !override.approved,
+      `${awardId} cannot be manually overridden`
+    );
+
+    const forgedReview =
+      reviewSeasonAward({
+        season: fixture.season,
+
+        awardId,
+
+        awards:
+          result.awards.map(
+            award =>
+              award.id === awardId
+                ? {
+                    ...award,
+
+                    method: "review",
+
+                    status: "awaiting-review",
+                  }
+                : award
+          ),
+
+        finalSeason:
+          fixture.finalSeason!,
+
+        selections: [{
+          managerId: id(5),
+
+          explanation:
+            "Attempt to bypass the automatic award definition.",
+
+          evidenceReferences: [
+            "fictional-evidence",
+          ],
+        }],
+
+        evidenceVerified: true,
+
+        commissionerApproved: true,
+      });
+
+    check(
+      !forgedReview.approved,
+      `${awardId} protected against altered review metadata`
+    );
+  }
+
+  check(
+    ANNUAL_TROPHY_POLICY.annualRegularSeasonOnly &&
+    ANNUAL_TROPHY_POLICY.sharedWeeklyTrophies &&
+    ANNUAL_TROPHY_POLICY.sharedAnnualAwards,
+    "Annual trophy policy consistent"
+  );
+
+  check(
+    !ANNUAL_TROPHY_POLICY
+      .matchupOutcomeAffectsTrophies,
+    "Matchup outcomes do not determine trophies"
+  );
+
+  check(
+    incomplete.awards
+      .filter(
+        award =>
+          award.id === "goat-of-year" ||
+          award.id === "bum-of-year"
+      )
+      .every(
+        award =>
+          award.recipients.length === 0
+      ),
+    "Incomplete seasons cannot award annual trophies"
   );
 
   check(

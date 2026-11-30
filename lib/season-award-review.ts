@@ -1,4 +1,5 @@
 import {
+  SEASON_AWARD_DEFINITIONS,
   type SeasonAward,
   type SeasonAwardId,
   type AwardRecipient,
@@ -39,13 +40,6 @@ export const AWARD_EVIDENCE_REQUIREMENTS = {
     "Players exchanged",
     "Post-trade production",
     "Impact on the receiving teams",
-  ],
-
-  "bum-of-year": [
-    "Verified season results",
-    "Scoring performance",
-    "Roster decisions",
-    "Supporting season context",
   ],
 
   collapse: [
@@ -123,6 +117,20 @@ export function reviewSeasonAward(
   } = input;
 
   const issues: string[] = [];
+
+  const definition =
+    SEASON_AWARD_DEFINITIONS.find(
+      award => award.id === awardId
+    );
+
+  if (
+    !definition ||
+    definition.method !== "review"
+  ) {
+    issues.push(
+      "Automatic awards cannot be manually overridden."
+    );
+  }
 
   const matchingAwards =
     awards.filter(
