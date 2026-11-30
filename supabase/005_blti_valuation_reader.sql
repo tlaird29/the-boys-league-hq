@@ -73,6 +73,7 @@ set search_path = pg_catalog, public
 as $$
 declare
   v_result jsonb;
+  v_maximum_week integer;
 begin
   if p_season is null
     or p_season < 2020
@@ -81,10 +82,16 @@ begin
     raise exception 'Invalid valuation season';
   end if;
 
+  v_maximum_week := (
+    case
+      when p_season = 2020 then 17
+      else 18
+    end
+  );
+
   if p_expected_week is null
     or p_expected_week < 1
-    or p_expected_week >
-      case when p_season = 2020 then 17 else 18 end
+    or p_expected_week > v_maximum_week
   then
     raise exception 'Invalid expected statistical week';
   end if;
