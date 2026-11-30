@@ -4,19 +4,18 @@ import {
   getSeasonRecaps,
 } from "../season-recaps";
 
-import AnnualAwardsCollection,
-  {
-    type AnnualAwardsEdition,
-  } from "../components/annual-awards-collection";
+import AnnualAwardsCollection, {
+  type AnnualAwardsEdition,
+} from "../components/annual-awards-collection";
+
+import {
+  SEASON_AWARD_DEFINITIONS,
+} from "../../lib/season-award-types";
 
 export const dynamic = "force-dynamic";
 
-// Historical award results remain disconnected
-// until source verification and publication
-// authorization are complete.
-//
-// Do not pass unauthorized Yahoo information
-// to client-side components.
+// Production archive retrieval remains disabled
+// until authorization and activation are complete.
 
 const authorizedEditions:
   readonly AnnualAwardsEdition[] = [];
@@ -24,146 +23,121 @@ const authorizedEditions:
 export default function AwardsPage() {
   const recaps = getSeasonRecaps();
 
-  const earliestSeason =
-    recaps.at(-1)?.year ?? 2020;
+  const automaticCount =
+    SEASON_AWARD_DEFINITIONS.filter(
+      award => award.method === "automatic"
+    ).length;
 
-  const latestSeason =
-    recaps[0]?.year ?? earliestSeason;
+  const reviewCount =
+    SEASON_AWARD_DEFINITIONS.filter(
+      award => award.method === "review"
+    ).length;
+
+  const earliestSeason = 2020;
+
+  const latestSeason = Math.max(
+    2020,
+    ...recaps.map(recap => recap.year)
+  );
 
   return (
     <main className="shell">
       <div className="kicker">
-        THE BOYS • EST. 2020 • ANNUAL SEASON FINALES
+        THE BOYS LEAGUE HQ • EST. 2020
       </div>
-
-      <h1>THE BOYS: YEAR IN REVIEW</h1>
-
-      <p
-        className="muted"
-        style={{
-          maxWidth: 800,
-          lineHeight: 1.8,
-          fontSize: 16,
-        }}
-      >
-        Every season has its own story.
-        Championship celebrations,
-        legendary performances,
-        questionable decisions and
-        a permanent Hall of Shame.
-        Welcome to the official annual
-        awards collection.
-      </p>
 
       <section
         style={{
           background: "#f4f0e4",
           color: "#211f19",
-          padding: "clamp(20px, 4vw, 34px)",
           border: "1px solid #c6beac",
           borderRadius: 12,
-          marginTop: 24,
+          padding: "clamp(22px, 5vw, 48px)",
+          marginTop: 16,
+          textAlign: "center",
         }}
       >
         <div
           style={{
             fontSize: 11,
-            letterSpacing: 2,
             fontWeight: 900,
+            letterSpacing: 3,
+            borderBottom: "1px solid #c6beac",
+            paddingBottom: 14,
           }}
         >
-          THE OFFICIAL SEASON FINALE COLLECTION
+          THE OFFICIAL RECORD OF GREATNESS
+          AND DISAPPOINTMENT
         </div>
 
-        <h2
+        <h1
           style={{
             fontFamily: "Georgia, serif",
-            fontSize: "clamp(30px, 5vw, 50px)",
-            lineHeight: 1.1,
-            margin: "14px 0",
+            fontSize: "clamp(38px, 7vw, 76px)",
+            lineHeight: 1,
+            margin: "28px 0 16px",
+            color: "#14251f",
           }}
         >
-          EVERY SEASON.
-          <br />
-          EVERY STORY.
-        </h2>
+          THE ANNUAL AWARDS
+        </h1>
+
+        <div
+          style={{
+            height: 5,
+            borderTop: "2px solid #14251f",
+            borderBottom: "1px solid #14251f",
+            margin: "20px 0",
+          }}
+        />
 
         <p
           style={{
             fontFamily: "Georgia, serif",
+            fontSize: 18,
             lineHeight: 1.8,
-            maxWidth: 850,
+            maxWidth: 760,
+            margin: "20px auto",
           }}
         >
-          From the inaugural season to
-          the latest chapter, every annual
-          edition will celebrate its own
-          champions, upsets, rivalries,
-          unforgettable moments and
-          spectacular failures.
-        </p>
-
-        <p
-          style={{
-            fontFamily: "Georgia, serif",
-            lineHeight: 1.8,
-            maxWidth: 850,
-          }}
-        >
-          Each season finale is planned
-          as an original, approximately
-          two-minute sports-radio-style
-          recap. The same finished video
-          will appear here and in its
-          individual season archive.
+          Championships are celebrated.
+          Legends are remembered.
+          Terrible decisions are documented
+          for future generations.
+          Every season earns its place
+          in league history.
         </p>
 
         <div
           style={{
             display: "flex",
+            justifyContent: "center",
             flexWrap: "wrap",
-            gap: 12,
-            marginTop: 20,
+            gap: 10,
+            marginTop: 24,
           }}
         >
-          <span
-            style={{
-              background: "#14251f",
-              color: "#ffffff",
-              padding: "9px 14px",
-              borderRadius: 6,
-              fontSize: 12,
-              fontWeight: 900,
-            }}
-          >
-            {recaps.length} SEASON EDITIONS
-          </span>
-
-          <span
-            style={{
-              background: "#e7dfcb",
-              color: "#211f19",
-              padding: "9px 14px",
-              borderRadius: 6,
-              fontSize: 12,
-              fontWeight: 900,
-            }}
-          >
-            {earliestSeason}–{latestSeason}
-          </span>
-
-          <span
-            style={{
-              background: "#e7dfcb",
-              color: "#211f19",
-              padding: "9px 14px",
-              borderRadius: 6,
-              fontSize: 12,
-              fontWeight: 900,
-            }}
-          >
-            13 AWARD CATEGORIES
-          </span>
+          {[
+            `${earliestSeason}–${latestSeason}`,
+            `${SEASON_AWARD_DEFINITIONS.length} AWARD CATEGORIES`,
+            `${automaticCount} STATISTICAL AWARDS`,
+            `${reviewCount} REVIEWED AWARDS`,
+          ].map(label => (
+            <span
+              key={label}
+              style={{
+                background: "#14251f",
+                color: "#ffffff",
+                padding: "9px 14px",
+                borderRadius: 5,
+                fontSize: 11,
+                fontWeight: 900,
+                letterSpacing: 0.6,
+              }}
+            >
+              {label}
+            </span>
+          ))}
         </div>
       </section>
 
@@ -174,20 +148,22 @@ export default function AwardsPage() {
 
       <section
         className="card"
-        style={{ marginTop: 32 }}
+        style={{ marginTop: 36 }}
       >
         <div className="label">
-          THE OFFICIAL SELECTION PROCESS
+          THE OFFICIAL RULEBOOK
         </div>
 
-        <h2>HOW AWARDS ARE DETERMINED</h2>
+        <h2>
+          HOW GREATNESS IS DETERMINED
+        </h2>
 
         <div
           style={{
             display: "grid",
             gridTemplateColumns:
-              "repeat(auto-fit, minmax(240px, 1fr))",
-            gap: 20,
+              "repeat(auto-fit, minmax(min(100%, 240px), 1fr))",
+            gap: 16,
             marginTop: 20,
           }}
         >
@@ -195,68 +171,115 @@ export default function AwardsPage() {
             style={{
               background: "#edf5f0",
               color: "#14251f",
+              padding: 22,
               borderRadius: 10,
-              padding: 20,
             }}
           >
             <div
               style={{
-                color: "#197655",
-                fontSize: 32,
+                fontSize: 38,
                 fontWeight: 900,
+                color: "#197655",
               }}
             >
-              5
+              {automaticCount}
             </div>
 
-            <h3>AUTOMATIC AWARDS</h3>
+            <h3>STATISTICAL AWARDS</h3>
 
-            <p
-              style={{
-                fontSize: 13,
-                lineHeight: 1.8,
-              }}
-            >
-              Championship results,
-              season scoring totals,
-              weekly scoring records and
-              official final placement
-              are calculated from verified
-              completed-season evidence.
+            <p style={{ lineHeight: 1.8 }}>
+              Determined from verified season
+              results, official standings,
+              team scoring and weekly
+              trophy totals.
             </p>
           </div>
 
           <div
             style={{
-              background: "#edf5f0",
-              color: "#14251f",
+              background: "#f4f0e4",
+              color: "#211f19",
+              padding: 22,
               borderRadius: 10,
-              padding: 20,
             }}
           >
             <div
               style={{
-                color: "#197655",
-                fontSize: 32,
+                fontSize: 38,
                 fontWeight: 900,
+                color: "#8b6b26",
               }}
             >
-              8
+              {reviewCount}
             </div>
 
             <h3>REVIEWED AWARDS</h3>
 
-            <p
-              style={{
-                fontSize: 13,
-                lineHeight: 1.8,
-              }}
-            >
-              Player impact, draft value,
-              trades, management decisions
-              and season storylines require
-              supporting evidence and
+            <p style={{ lineHeight: 1.8 }}>
+              Determined using supporting
+              evidence, player impact,
+              management decisions and
               commissioner approval.
+            </p>
+          </div>
+        </div>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns:
+              "repeat(auto-fit, minmax(min(100%, 260px), 1fr))",
+            gap: 16,
+            marginTop: 20,
+          }}
+        >
+          <div
+            style={{
+              background: "#14251f",
+              color: "#ffffff",
+              padding: 22,
+              borderRadius: 10,
+              border: "1px solid #c9a64b",
+            }}
+          >
+            <h3>🐐 GOAT TROPHY RULES</h3>
+
+            <p style={{ lineHeight: 1.8 }}>
+              GOAT of the Week belongs to
+              the highest-scoring fantasy
+              team in an eligible week.
+            </p>
+
+            <p style={{ lineHeight: 1.8 }}>
+              GOAT of the Year belongs to
+              the team with the most
+              regular-season GOAT of the
+              Week trophies.
+            </p>
+          </div>
+
+          <div
+            style={{
+              background: "#301d1d",
+              color: "#ffffff",
+              padding: 22,
+              borderRadius: 10,
+              border: "1px solid #a43737",
+            }}
+          >
+            <h3>💀 BUM TROPHY RULES</h3>
+
+            <p style={{ lineHeight: 1.8 }}>
+              BUM of the Week belongs to
+              the lowest-scoring fantasy
+              team in an eligible week.
+            </p>
+
+            <p style={{ lineHeight: 1.8 }}>
+              BUM of the Year belongs to
+              the team with the most
+              regular-season BUM of the
+              Week trophies.
             </p>
           </div>
         </div>
@@ -270,34 +293,33 @@ export default function AwardsPage() {
           }}
         >
           <p>
-            Statistical awards count
-            official regular-season and
-            championship-playoff results.
-            Consolation scoring is excluded.
+            Playoff GOAT and BUM trophies
+            are recorded separately and
+            do not contribute to annual
+            GOAT or BUM trophy totals.
           </p>
 
           <p>
-            The Highest Scoring Team award
-            includes all official season
-            points, including championship
-            playoff appearances.
+            Other statistical awards may
+            include official championship
+            playoff scoring according to
+            their individual definitions.
+            Consolation games are excluded.
           </p>
 
           <p>
             Tied statistical results may
             produce shared award recipients.
-            Historical awards recognize
-            eligible participants from
-            their original season.
+            Historical team names and
+            original season participants
+            are preserved.
           </p>
 
           <p>
-            No award recipient is published
-            solely because a season appears
-            in the archive. Completed-season
-            verification and applicable
-            publication authorization are
-            required.
+            Awards remain unpublished until
+            completed-season evidence and
+            publication authorization have
+            been verified.
           </p>
         </div>
       </section>
@@ -314,7 +336,7 @@ export default function AwardsPage() {
           href="/seasons"
           className="button"
         >
-          Browse Season Archives
+          Season Archives
         </Link>
 
         <Link
@@ -322,6 +344,13 @@ export default function AwardsPage() {
           className="button"
         >
           Championship Rafters
+        </Link>
+
+        <Link
+          href="/records"
+          className="button"
+        >
+          All-Time Record Book
         </Link>
 
         <Link

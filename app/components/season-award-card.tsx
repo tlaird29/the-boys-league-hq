@@ -3,20 +3,43 @@ import type {
   AwardStatus,
 } from "../../lib/season-award-types";
 
-const statusLabels: Record<AwardStatus, string> = {
-  "awaiting-data": "AWAITING VERIFIED DATA",
-  "awaiting-season-completion": "SEASON COMPLETION PENDING",
-  "awaiting-review": "COMMISSIONER REVIEW PENDING",
-  calculated: "STATISTICAL WINNER",
-  approved: "COMMISSIONER APPROVED",
-};
+const STATUS_LABELS:
+  Record<AwardStatus, string> = {
+    "awaiting-data":
+      "AWAITING VERIFIED DATA",
+
+    "awaiting-season-completion":
+      "SEASON RESULTS PENDING",
+
+    "awaiting-review":
+      "COMMISSIONER REVIEW PENDING",
+
+    calculated:
+      "STATISTICAL WINNER",
+
+    approved:
+      "COMMISSIONER APPROVED",
+  };
 
 export default function SeasonAwardCard({
   award,
 }: {
   award: SeasonAward;
 }) {
-  const isShame = award.group === "shame";
+  const isShame =
+    award.group === "shame";
+
+  const isAnnualTrophy =
+    award.id === "goat-of-year" ||
+    award.id === "bum-of-year";
+
+  const isTeamAward =
+    isAnnualTrophy ||
+    award.id === "champion" ||
+    award.id === "highest-scoring-team" ||
+    award.id === "performance-of-year" ||
+    award.id === "worst-weekly-score" ||
+    award.id === "last-place";
 
   const accent = isShame
     ? "#a43737"
@@ -25,69 +48,111 @@ export default function SeasonAwardCard({
   const hasRecipients =
     award.recipients.length > 0 &&
     (
-      award.status === "calculated" ||
-      award.status === "approved"
+      (
+        award.method === "automatic" &&
+        award.status === "calculated"
+      ) ||
+      (
+        award.method === "review" &&
+        award.status === "approved"
+      )
     );
 
   return (
     <article
+      data-award-id={award.id}
+      data-award-status={award.status}
       style={{
-        background: "#ffffff",
+        background: "#fdfbf5",
         color: "#14251f",
-        border: "1px solid #dce7df",
-        borderLeft: `4px solid ${accent}`,
+        border: "1px solid #d8d2c3",
+        borderTop: `4px solid ${accent}`,
         borderRadius: 10,
-        padding: 20,
+        padding: 22,
         minWidth: 0,
+        display: "flex",
+        flexDirection: "column",
       }}
     >
       <div
         style={{
           display: "flex",
+          justifyContent: "space-between",
           alignItems: "center",
-          gap: 12,
+          gap: 10,
+        }}
+      >
+        <div
+          style={{
+            color: accent,
+            fontSize: 10,
+            fontWeight: 900,
+            letterSpacing: 1,
+          }}
+        >
+          {award.season} ANNUAL AWARDS
+        </div>
+
+        <div
+          style={{
+            fontSize: 9,
+            fontWeight: 900,
+            color: "#626b64",
+            textAlign: "right",
+          }}
+        >
+          {award.method === "automatic"
+            ? "STATISTICAL"
+            : "REVIEWED"}
+        </div>
+      </div>
+
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 14,
+          marginTop: 20,
         }}
       >
         <div
           aria-hidden="true"
           style={{
-            fontSize: 32,
+            fontSize: 42,
             flexShrink: 0,
+            background: isShame
+              ? "#f7e5e2"
+              : "#e4efe7",
+            borderRadius: 10,
+            width: 70,
+            height: 70,
+            display: "grid",
+            placeItems: "center",
           }}
         >
           {award.icon}
         </div>
 
-        <div>
-          <div
-            style={{
-              fontSize: 10,
-              fontWeight: 900,
-              letterSpacing: 1,
-              color: accent,
-            }}
-          >
-            {award.season} SEASON
-          </div>
-
-          <h3
-            style={{
-              fontSize: 20,
-              margin: "5px 0",
-              lineHeight: 1.2,
-            }}
-          >
-            {award.name}
-          </h3>
-        </div>
+        <h3
+          style={{
+            fontFamily: "Georgia, serif",
+            fontSize: 23,
+            lineHeight: 1.15,
+            margin: 0,
+            overflowWrap: "anywhere",
+          }}
+        >
+          {award.name}
+        </h3>
       </div>
 
       <p
         style={{
-          color: "#68736d",
+          color: "#626b64",
           fontSize: 13,
-          lineHeight: 1.7,
-          margin: "14px 0",
+          lineHeight: 1.8,
+          margin: "18px 0",
+          flexGrow: 1,
         }}
       >
         {award.description}
@@ -95,23 +160,23 @@ export default function SeasonAwardCard({
 
       <div
         style={{
-          display: "inline-block",
+          alignSelf: "flex-start",
           background: hasRecipients
             ? isShame
               ? "#fbe9e9"
               : "#e3f5e9"
-            : "#edf1ee",
+            : "#e9e7df",
           color: hasRecipients
             ? accent
-            : "#68736d",
+            : "#555e57",
           borderRadius: 5,
-          padding: "7px 10px",
+          padding: "8px 10px",
           fontSize: 10,
           fontWeight: 900,
-          letterSpacing: 0.5,
+          letterSpacing: 0.4,
         }}
       >
-        {statusLabels[award.status]}
+        {STATUS_LABELS[award.status]}
       </div>
 
       {hasRecipients ? (
@@ -122,6 +187,7 @@ export default function SeasonAwardCard({
                 color: accent,
                 fontSize: 11,
                 fontWeight: 900,
+                letterSpacing: 1,
                 marginBottom: 12,
               }}
             >
@@ -130,125 +196,147 @@ export default function SeasonAwardCard({
           )}
 
           {award.recipients.map(
-            (recipient, index) => (
-              <div
-                key={
-                  recipient.managerId +
-                  ":" +
-                  (recipient.playerName ?? "") +
-                  ":" +
-                  (recipient.week ?? "") +
-                  ":" +
-                  index
-                }
-                style={{
-                  borderTop: "1px solid #e2e9e4",
-                  padding: "16px 0",
-                }}
-              >
+            (recipient, index) => {
+              const headline =
+                isTeamAward
+                  ? recipient.teamName
+                  : recipient.playerName ??
+                    recipient.managerName;
+
+              const hasValue =
+                typeof recipient.value ===
+                  "number" &&
+                Number.isFinite(
+                  recipient.value
+                );
+
+              return (
                 <div
+                  key={
+                    recipient.managerId +
+                    ":" +
+                    index
+                  }
                   style={{
-                    color: accent,
-                    fontSize: 25,
-                    fontWeight: 900,
-                    lineHeight: 1.15,
-                    overflowWrap: "anywhere",
+                    borderTop: "1px solid #d8d2c3",
+                    padding: "18px 0 12px",
                   }}
                 >
-                  {recipient.playerName ??
-                    recipient.managerName}
-                </div>
-
-                {recipient.playerName && (
                   <div
                     style={{
-                      fontSize: 14,
-                      fontWeight: 800,
-                      marginTop: 6,
-                    }}
-                  >
-                    {recipient.managerName}
-                  </div>
-                )}
-
-                <div
-                  style={{
-                    color: "#68736d",
-                    fontSize: 13,
-                    marginTop: 6,
-                  }}
-                >
-                  {recipient.teamName}
-                </div>
-
-                {recipient.value !== undefined && (
-                  <div
-                    style={{
-                      fontSize: 28,
+                      color: accent,
+                      fontFamily: "Georgia, serif",
+                      fontSize: 27,
                       fontWeight: 900,
-                      marginTop: 12,
-                      fontVariantNumeric:
-                        "tabular-nums",
+                      lineHeight: 1.2,
+                      overflowWrap: "anywhere",
                     }}
                   >
-                    {recipient.unit === "points"
-                      ? recipient.value.toFixed(2)
-                      : recipient.value}
+                    {headline}
+                  </div>
 
-                    {recipient.unit && (
-                      <span
+                  {(isTeamAward ||
+                    recipient.playerName) && (
+                    <div
+                      style={{
+                        fontSize: 14,
+                        fontWeight: 800,
+                        marginTop: 8,
+                      }}
+                    >
+                      {recipient.managerName}
+                    </div>
+                  )}
+
+                  {!isTeamAward && (
+                    <div
+                      style={{
+                        color: "#626b64",
+                        fontSize: 13,
+                        marginTop: 6,
+                        overflowWrap: "anywhere",
+                      }}
+                    >
+                      {recipient.teamName}
+                    </div>
+                  )}
+
+                  {hasValue && (
+                    <div
+                      style={{
+                        background: isShame
+                          ? "#f7e5e2"
+                          : "#e4efe7",
+                        borderRadius: 8,
+                        padding: 16,
+                        marginTop: 16,
+                      }}
+                    >
+                      <div
                         style={{
-                          fontSize: 12,
-                          color: "#68736d",
-                          marginLeft: 6,
+                          fontSize: 36,
+                          fontWeight: 900,
+                          color: accent,
+                          fontVariantNumeric:
+                            "tabular-nums",
                         }}
                       >
-                        {recipient.unit}
-                      </span>
-                    )}
-                  </div>
-                )}
+                        {recipient.unit ===
+                          "points"
+                          ? recipient.value!.toFixed(2)
+                          : recipient.value}
+                      </div>
 
-                {recipient.week !== undefined && (
-                  <div
-                    style={{
-                      color: "#68736d",
-                      fontSize: 12,
-                      fontWeight: 800,
-                      marginTop: 6,
-                    }}
-                  >
-                    WEEK {recipient.week}
-                  </div>
-                )}
+                      {recipient.unit && (
+                        <div
+                          style={{
+                            fontSize: 10,
+                            fontWeight: 900,
+                            letterSpacing: 1,
+                            marginTop: 5,
+                          }}
+                        >
+                          {isAnnualTrophy
+                            ? "REGULAR-SEASON TROPHIES"
+                            : recipient.unit.toUpperCase()}
+                        </div>
+                      )}
+                    </div>
+                  )}
 
-                <p
-                  style={{
-                    fontSize: 13,
-                    lineHeight: 1.7,
-                    marginBottom: 0,
-                  }}
-                >
-                  {recipient.evidence}
-                </p>
-              </div>
-            )
+                  {typeof recipient.week ===
+                    "number" && (
+                    <div
+                      style={{
+                        fontSize: 11,
+                        fontWeight: 900,
+                        color: "#626b64",
+                        marginTop: 10,
+                      }}
+                    >
+                      WEEK {recipient.week}
+                    </div>
+                  )}
+                </div>
+              );
+            }
           )}
         </div>
       ) : (
         <div
           style={{
-            background: "#f5f7f5",
+            background: "#eeece4",
+            border: "1px dashed #c6beac",
             borderRadius: 8,
-            padding: 16,
-            marginTop: 16,
+            padding: 18,
+            marginTop: 18,
           }}
         >
           <div
             style={{
+              color: "#555e57",
               fontSize: 17,
               fontWeight: 900,
-              color: "#68736d",
             }}
           >
             RECIPIENT PENDING
@@ -256,13 +344,15 @@ export default function SeasonAwardCard({
 
           <p
             style={{
-              color: "#68736d",
+              color: "#626b64",
               fontSize: 12,
               lineHeight: 1.7,
               marginBottom: 0,
             }}
           >
-            {award.explanation}
+            {award.status === "awaiting-review"
+              ? "Supporting evidence and commissioner approval are required."
+              : "Awaiting verified and authorized season results."}
           </p>
         </div>
       )}
@@ -270,14 +360,17 @@ export default function SeasonAwardCard({
       {hasRecipients && (
         <p
           style={{
-            borderTop: "1px solid #e2e9e4",
+            borderTop: "1px solid #d8d2c3",
             paddingTop: 12,
-            color: "#68736d",
+            color: "#626b64",
             fontSize: 11,
-            lineHeight: 1.6,
+            lineHeight: 1.7,
+            marginBottom: 0,
           }}
         >
-          {award.explanation}
+          {award.method === "automatic"
+            ? "Determined from verified statistical results."
+            : "Approved through commissioner review."}
         </p>
       )}
     </article>

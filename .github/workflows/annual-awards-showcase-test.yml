@@ -1,0 +1,356 @@
+name: Annual Awards Showcase Test
+
+"on":
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: annual-awards-showcase-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-annual-awards-showcase:
+    name: Verify Annual Awards Showcase
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 20
+
+    env:
+      BLTI_REFRESH_ENABLED: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify league accuracy
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/run-league-tests.ts
+
+      - name: Verify annual award statistics
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-award-statistics.ts
+
+      - name: Verify season superlatives
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-superlatives.ts
+
+      - name: Verify archive preparation
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-archive-preparation.ts
+
+      - name: Verify award definitions
+        run: |
+          npx --yes tsx@4.19.3 -e '
+            import assert from "node:assert/strict";
+
+            import {
+              SEASON_AWARD_DEFINITIONS,
+              createPendingSeasonAwards
+            } from "./lib/season-award-types";
+
+            const definitions =
+              SEASON_AWARD_DEFINITIONS;
+
+            assert.equal(definitions.length, 14);
+
+            assert.equal(
+              definitions.filter(
+                a => a.group === "honors"
+              ).length,
+              8
+            );
+
+            assert.equal(
+              definitions.filter(
+                a => a.group === "shame"
+              ).length,
+              6
+            );
+
+            assert.equal(
+              definitions.filter(
+                a => a.method === "automatic"
+              ).length,
+              7
+            );
+
+            assert.equal(
+              definitions.filter(
+                a => a.method === "review"
+              ).length,
+              7
+            );
+
+            assert.equal(
+              new Set(
+                definitions.map(a => a.id)
+              ).size,
+              14
+            );
+
+            for (const id of [
+              "goat-of-year",
+              "bum-of-year"
+            ]) {
+              const award = definitions.find(
+                a => a.id === id
+              );
+
+              assert.ok(award);
+
+              assert.equal(
+                award.method,
+                "automatic"
+              );
+
+              assert.match(
+                award.description,
+                /regular-season/
+              );
+
+              assert.match(
+                award.description,
+                /trophies/
+              );
+            }
+
+            const pending =
+              createPendingSeasonAwards(
+                2026,
+                false
+              );
+
+            assert.equal(pending.length, 14);
+
+            assert.ok(
+              pending.every(
+                a => a.recipients.length === 0
+              )
+            );
+
+            assert.ok(
+              pending.every(
+                a =>
+                  a.status ===
+                  "awaiting-season-completion"
+              )
+            );
+
+            console.log(
+              "PASS: All 14 annual award definitions verified."
+            );
+
+            console.log(
+              "PASS: Eight honors and six shame awards."
+            );
+
+            console.log(
+              "PASS: Seven automatic and seven reviewed awards."
+            );
+
+            console.log(
+              "PASS: Annual GOAT and BUM trophy rules preserved."
+            );
+
+            console.log(
+              "PASS: No pending award recipients fabricated."
+            );
+          '
+
+      - name: Verify showcase source safeguards
+        run: |
+          node <<'JS'
+          const assert =
+            require("node:assert/strict");
+
+          const fs = require("node:fs");
+
+          const page = fs.readFileSync(
+            "app/awards/page.tsx",
+            "utf8"
+          );
+
+          const collection = fs.readFileSync(
+            "app/components/annual-awards-collection.tsx",
+            "utf8"
+          );
+
+          const card = fs.readFileSync(
+            "app/components/season-award-card.tsx",
+            "utf8"
+          );
+
+          assert.ok(
+            page.includes(
+              "SEASON_AWARD_DEFINITIONS.length"
+            )
+          );
+
+          assert.match(
+            page,
+            /authorizedEditions\s*:\s*readonly AnnualAwardsEdition\[\]\s*=\s*\[\]/
+          );
+
+          assert.ok(
+            !page.includes(
+              "13 AWARD CATEGORIES"
+            )
+          );
+
+          assert.ok(
+            page.includes(
+              "highest-scoring fantasy"
+            )
+          );
+
+          assert.ok(
+            page.includes(
+              "lowest-scoring fantasy"
+            )
+          );
+
+          for (const required of [
+            "champion",
+            "goat-of-year",
+            "bum-of-year",
+            "FeaturedTrophy",
+            "HALL OF HONORS",
+            "HALL OF SHAME",
+            "publicationAuthorized",
+            "historicalCoverageVerified",
+            "seasonComplete",
+            "SHARED TROPHY",
+            "aria-pressed",
+            "SeasonRecapPlayer",
+            "matchingEditions.length === 1",
+            "validTrophyRecipients"
+          ]) {
+            assert.ok(
+              collection.includes(required),
+              `Missing collection safeguard: ${required}`
+            );
+          }
+
+          assert.ok(
+            collection.includes(
+              'evidence: ""'
+            )
+          );
+
+          assert.ok(
+            !card.includes(
+              "recipient.evidence"
+            )
+          );
+
+          assert.ok(
+            !card.includes(
+              "award.explanation"
+            )
+          );
+
+          assert.ok(
+            card.includes(
+              "REGULAR-SEASON TROPHIES"
+            )
+          );
+
+          assert.ok(
+            card.includes(
+              "RECIPIENT PENDING"
+            )
+          );
+
+          assert.ok(
+            card.includes(
+              "SHARED AWARD"
+            )
+          );
+
+          assert.ok(
+            card.includes(
+              "recipient.teamName"
+            )
+          );
+
+          assert.ok(
+            !page.includes(
+              "season_archive_write"
+            )
+          );
+
+          console.log(
+            "PASS: Showcase source safeguards verified."
+          );
+          JS
+
+      - name: Verify production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+          NEXT_TELEMETRY_DISABLED: "1"
+          BLTI_REFRESH_ENABLED: "false"
+        run: npm run build
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# Annual Awards Showcase"
+            echo ""
+            echo "| Validation | Result |"
+            echo "|---|---|"
+            echo "| TypeScript compilation | Passed |"
+            echo "| League accuracy | Passed |"
+            echo "| Annual award statistics | Passed |"
+            echo "| Season superlatives | Passed |"
+            echo "| Archive preparation | Passed |"
+            echo "| Fourteen award definitions | Passed |"
+            echo "| Eight honors categories | Passed |"
+            echo "| Six shame categories | Passed |"
+            echo "| Seven automatic awards | Passed |"
+            echo "| Seven reviewed awards | Passed |"
+            echo "| Annual trophy definitions | Passed |"
+            echo "| Featured trophy source checks | Passed |"
+            echo "| Publication safeguard source checks | Passed |"
+            echo "| Private evidence rendering exclusion | Passed |"
+            echo "| Production build | Passed |"
+            echo ""
+            echo "## Restrictions"
+            echo ""
+            echo "- Production archive access remains disconnected."
+            echo "- No production database writes."
+            echo "- No Yahoo API requests."
+            echo "- No automatic award publication."
+            echo "- Browser verification remains a separate step."
+          } >> "$GITHUB_STEP_SUMMARY"
