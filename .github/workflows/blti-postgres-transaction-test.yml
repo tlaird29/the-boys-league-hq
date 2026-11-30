@@ -1,0 +1,164 @@
+name: BLTI PostgreSQL Transaction Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "supabase/**"
+      - "lib/blti-valuation-storage.ts"
+      - "lib/blti-valuation-writer.ts"
+      - ".github/workflows/blti-postgres-transaction-test.yml"
+
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "supabase/**"
+      - "lib/blti-valuation-storage.ts"
+      - "lib/blti-valuation-writer.ts"
+      - ".github/workflows/blti-postgres-transaction-test.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blti-postgres-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-postgres-transactions:
+    name: Verify BLTI PostgreSQL Transactions
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        image: postgres:15
+
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: blti_ci_test_only
+          POSTGRES_DB: blti_test
+
+        ports:
+          - 5432:5432
+
+        options: >-
+          --health-cmd "pg_isready -U postgres -d blti_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: blti_ci_test_only
+      PGDATABASE: blti_test
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Verify isolated test database
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -c "SELECT current_database(), version();"
+
+          test "$(psql -Atc 'SELECT current_database()')" = "blti_test"
+
+      - name: Create Supabase-compatible test roles
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          create role anon nologin;
+          create role authenticated nologin;
+          create role service_role nologin bypassrls;
+          SQL
+
+      - name: Apply existing valuation storage schema
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/003_blti_valuation_storage.sql
+
+      - name: Apply atomic valuation transaction
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/004_blti_atomic_writer.sql
+
+      - name: Verify PostgreSQL transactions
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/tests/blti_atomic_writer_test.sql
+
+      - name: Verify row level security
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          do $$
+          begin
+            if (
+              select count(*)
+              from pg_class c
+              join pg_namespace n
+                on n.oid = c.relnamespace
+              where n.nspname = 'public'
+                and c.relname in (
+                  'blti_players',
+                  'blti_player_identifiers',
+                  'blti_valuation_runs',
+                  'blti_valuation_snapshots'
+                )
+                and c.relrowsecurity
+            ) <> 4
+            then
+              raise exception 'BLTI RLS protection missing';
+            end if;
+
+            raise notice 'PASS: All four tables protected by RLS';
+          end;
+          $$;
+          SQL
+
+      - name: Publish PostgreSQL verification summary
+        if: success()
+        run: |
+          {
+            echo "## BLTI PostgreSQL Transaction Verification"
+            echo ""
+            echo "| Validation | Result |"
+            echo "|---|---|"
+            echo "| PostgreSQL schema migration | Passed |"
+            echo "| Atomic valuation transaction | Passed |"
+            echo "| Duplicate run protection | Passed |"
+            echo "| Authorization protection | Passed |"
+            echo "| Retention protection | Passed |"
+            echo "| Freshness protection | Passed |"
+            echo "| Snapshot count protection | Passed |"
+            echo "| Formula validation | Passed |"
+            echo "| Transaction rollback | Passed |"
+            echo "| Transaction recovery | Passed |"
+            echo "| Historical snapshot preservation | Passed |"
+            echo "| Provider identity protection | Passed |"
+            echo "| Restricted function permissions | Passed |"
+            echo "| Row level security | Passed |"
+            echo "| Test database cleanup | Passed |"
+            echo ""
+            echo "### Production safeguards"
+            echo ""
+            echo "- Temporary PostgreSQL database only."
+            echo "- Fictional test records only."
+            echo "- No production Supabase connection."
+            echo "- No production database writes."
+            echo "- Application execution permissions revoked."
+            echo "- Official trade rulings disabled."
+          } >> "$GITHUB_STEP_SUMMARY"
