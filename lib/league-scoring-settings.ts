@@ -83,7 +83,7 @@ export const LEAGUE_SCORING_SETTINGS = {
 
     extraPointMissedEnabled: true,
 
-    extraPointMissed: null,
+    extraPointMissed: -1,
   },
 
   defense: {
@@ -159,7 +159,7 @@ export const LEAGUE_SCORING_SETTINGS = {
 
     displayedDefensiveSettingsConfirmed: true,
 
-    extraPointMissedConfirmed: false,
+    extraPointMissedConfirmed: true,
 
     completeSettingsConfirmed: false,
 
@@ -223,5 +223,46 @@ export function calculateMadeFieldGoalPoints(
       .kicking
       .madeFieldGoalPerYard *
     100
+  ) / 100;
+}
+
+export function calculateKickerPoints(
+  madeFieldGoalDistances: readonly number[],
+  extraPointsMade: number,
+  extraPointsMissed: number
+): number {
+  if (
+    !Number.isInteger(extraPointsMade) ||
+    extraPointsMade < 0 ||
+    !Number.isInteger(extraPointsMissed) ||
+    extraPointsMissed < 0
+  ) {
+    throw new Error(
+      "Invalid kicker statistics."
+    );
+  }
+
+  const scoring =
+    LEAGUE_SCORING_SETTINGS.kicking;
+
+  const fieldGoalPoints =
+    madeFieldGoalDistances.reduce(
+      (total, yards) =>
+        total +
+        calculateMadeFieldGoalPoints(yards),
+      0
+    );
+
+  const extraPointScore =
+    extraPointsMade *
+      scoring.extraPointMade +
+    extraPointsMissed *
+      scoring.extraPointMissed;
+
+  return Math.round(
+    (
+      fieldGoalPoints +
+      extraPointScore
+    ) * 100
   ) / 100;
 }
