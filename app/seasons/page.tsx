@@ -1,777 +1,341 @@
 import Link from "next/link";
 
-import { notFound } from "next/navigation";
-
-import SeasonRecapPlayer
-  from "../../season-recap-player";
-
 import {
   getSeasonRecaps,
-} from "../../season-recaps";
+  FIRST_SEASON,
+} from "../season-recaps";
 
-import SeasonOverview
-  from "../../components/season-overview";
-
-import SeasonStandings
-  from "../../components/season-standings";
-
-import SeasonPlayoffBracket
-  from "../../components/season-playoff-bracket";
-
-import SeasonHistoricalCollections
-  from "../../components/season-historical-collections";
-
-import {
-  SEASON_AWARD_DEFINITIONS,
-  type AwardDefinition,
-} from "../../../lib/season-award-types";
+import HistoricalSeasonDirectory
+  from "../components/historical-season-directory";
 
 export const dynamic = "force-dynamic";
 
-export const dynamicParams = true;
+export const metadata = {
+  title:
+    "Season Archives | The Boys League HQ",
 
-const ARCHIVE_PUBLICATION_POLICY = {
-  productionRetrievalEnabled: false,
-  automaticPublicationEnabled: false,
-} as const;
-
-type PageProps = {
-  params: Promise<{ year: string }>;
+  description:
+    "Explore every season of The Boys Fantasy Football League, including historical standings, championship results, awards and documentaries.",
 };
 
-const SECTIONS = [
-  {
-    label: "Season Finale",
-    href: "#season-finale",
-  },
-  {
-    label: "Season Overview",
-    href: "#season-overview",
-  },
-  {
-    label: "Standings",
-    href: "#standings",
-  },
-  {
-    label: "Playoffs",
-    href: "#playoffs",
-  },
-  {
-    label: "Awards",
-    href: "#season-awards",
-  },
-  {
-    label: "Hall of Shame",
-    href: "#hall-of-shame",
-  },
-  {
-    label: "Weekly Trophies",
-    href: "#weekly-trophies",
-  },
-  {
-    label: "Manager Superlatives",
-    href: "#manager-superlatives",
-  },
-  {
-    label: "Player Superlatives",
-    href: "#player-superlatives",
-  },
-  {
-    label: "Archive Information",
-    href: "#archive-information",
-  },
-] as const;
+export default function SeasonsPage() {
+  const recaps = getSeasonRecaps();
 
-const HONOR_CATEGORIES =
-  SEASON_AWARD_DEFINITIONS.filter(
-    definition => definition.group === "honors"
-  );
+  const latest = recaps[0];
 
-const SHAME_CATEGORIES =
-  SEASON_AWARD_DEFINITIONS.filter(
-    definition => definition.group === "shame"
-  );
-
-export async function generateMetadata({
-  params,
-}: PageProps) {
-  const { year } = await params;
-
-  const recap = getSeasonRecaps().find(
-    item => String(item.year) === year
-  );
-
-  if (!recap) {
-    return {
-      title:
-        "Season Not Found | The Boys League HQ",
-    };
-  }
-
-  return {
-    title:
-      `${recap.year} Season Archive | ` +
-      "The Boys League HQ",
-
-    description:
-      `Explore the ${recap.year} season of ` +
-      "The Boys Fantasy Football League, " +
-      "including standings, playoffs, awards, " +
-      "weekly trophies, superlatives and documentaries.",
-  };
-}
-
-function AwardSection({
-  year,
-  title,
-  kicker,
-  categories,
-  shame = false,
-}: {
-  year: number;
-  title: string;
-  kicker: string;
-  categories: readonly AwardDefinition[];
-  shame?: boolean;
-}) {
-  return (
-    <section
-      style={{
-        background: "#ffffff",
-        color: "#14251f",
-        border: "1px solid #dce7df",
-        borderRadius: 16,
-        overflow: "hidden",
-        minWidth: 0,
-      }}
-    >
-      <div
-        style={{
-          background: shame
-            ? "#302522"
-            : "#14251f",
-          color: "#ffffff",
-          padding: 22,
-        }}
-      >
-        <div
-          style={{
-            color: shame
-              ? "#e9c875"
-              : "#48d6a8",
-            fontSize: 11,
-            fontWeight: 800,
-            letterSpacing: 2,
-          }}
-        >
-          {kicker}
-        </div>
-
-        <h2 style={{ margin: "12px 0" }}>
-          {title}
-        </h2>
-
-        <div
-          style={{
-            fontSize: 12,
-            color: "#dce7df",
-          }}
-        >
-          {categories.length} official categories
-        </div>
-      </div>
-
-      <div style={{ padding: 18 }}>
-        {categories.map(category => (
-          <article
-            key={category.id}
-            data-testid="season-award-category"
-            data-award-id={category.id}
-            data-award-group={category.group}
-            data-season={year}
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: 14,
-              padding: "18px 0",
-              borderBottom:
-                "1px solid #e2e9e4",
-              minWidth: 0,
-            }}
-          >
-            <div
-              aria-hidden="true"
-              style={{
-                display: "grid",
-                placeItems: "center",
-                width: 46,
-                height: 46,
-                flexShrink: 0,
-                borderRadius: 10,
-                background: "#edf5f0",
-                fontSize: 25,
-              }}
-            >
-              {category.icon}
-            </div>
-
-            <div
-              style={{
-                flex: 1,
-                minWidth: 0,
-              }}
-            >
-              <strong
-                style={{
-                  fontSize: 16,
-                  overflowWrap: "anywhere",
-                }}
-              >
-                {category.name}
-              </strong>
-
-              <p
-                style={{
-                  color: "#68736d",
-                  fontSize: 12,
-                  lineHeight: 1.6,
-                  margin: "6px 0",
-                }}
-              >
-                {category.description}
-              </p>
-
-              <div
-                style={{
-                  fontSize: 10,
-                  color: "#68736d",
-                  fontWeight: 800,
-                  marginTop: 10,
-                }}
-              >
-                {category.method === "automatic"
-                  ? "STATISTICAL AWARD"
-                  : "COMMISSIONER-REVIEWED AWARD"}
-              </div>
-
-              <div
-                data-testid="season-award-status"
-                style={{
-                  color: "#197655",
-                  fontSize: 11,
-                  fontWeight: 800,
-                  marginTop: 8,
-                }}
-              >
-                {shame
-                  ? "RECIPIENT PENDING"
-                  : "WINNER PENDING"}
-              </div>
-            </div>
-          </article>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function ArchiveStatus({
-  year,
-  documentaryAvailable,
-}: {
-  year: number;
-  documentaryAvailable: boolean;
-}) {
-  const statusItems = [
+  const collections = [
     {
-      label: "STATISTICAL ARCHIVE",
-      value: "AWAITING VERIFICATION",
+      href: "/awards",
+      icon: "🏆",
+      title: "ANNUAL AWARDS",
+      description:
+        "The official season honors and Hall of Shame.",
     },
     {
-      label: "ANNUAL AWARDS",
-      value:
-        `${SEASON_AWARD_DEFINITIONS.length} CATEGORIES`,
+      href: "/awards/weekly",
+      icon: "🐐",
+      title: "WEEKLY TROPHY ROOM",
+      description:
+        "Weekly team GOAT and BUM trophies.",
     },
     {
-      label: "DOCUMENTARY",
-      value: documentaryAvailable
-        ? "AVAILABLE"
-        : "PENDING",
+      href: "/awards/managers",
+      icon: "👑",
+      title: "MANAGER SUPERLATIVES",
+      description:
+        "The league's greatest managerial achievements.",
     },
     {
-      label: "PUBLICATION",
-      value: "RESULTS NOT CONNECTED",
+      href: "/awards/players",
+      icon: "🏈",
+      title: "PLAYER SUPERLATIVES",
+      description:
+        "Historical individual starting-lineup achievements.",
+    },
+    {
+      href: "/rafters",
+      icon: "🏅",
+      title: "CHAMPIONSHIP RAFTERS",
+      description:
+        "The champions who earned their place in history.",
+    },
+    {
+      href: "/records",
+      icon: "📚",
+      title: "ALL-TIME RECORD BOOK",
+      description:
+        "Lifetime records and historic league performances.",
+    },
+    {
+      href: "/newsletters",
+      icon: "📰",
+      title: "NEWSPAPER ARCHIVE",
+      description:
+        "Revisit the weekly stories that defined the league.",
     },
   ];
 
   return (
-    <section
-      data-testid="season-archive-status"
-      aria-label="Season archive status"
-      data-season={year}
-      data-statistical-status="pending"
-      style={{
-        background: "#14251f",
-        color: "#ffffff",
-        border: "1px solid #476055",
-        borderTop: "3px solid #c9a64b",
-        borderRadius: 12,
-        padding: "clamp(20px, 4vw, 30px)",
-        margin: "24px 0",
-      }}
-    >
-      <div
-        style={{
-          color: "#e9c875",
-          fontSize: 11,
-          fontWeight: 900,
-          letterSpacing: 2,
-        }}
-      >
-        HISTORICAL PUBLICATION STATUS
-      </div>
-
-      <h2
-        style={{
-          fontFamily: "Georgia, serif",
-          fontSize: "clamp(26px, 4vw, 38px)",
-          margin: "14px 0",
-        }}
-      >
-        THE {year} HISTORICAL RECORD
-      </h2>
-
-      <p
-        style={{
-          color: "#dce7df",
-          fontSize: 14,
-          lineHeight: 1.8,
-        }}
-      >
-        This season directory is available.
-        Official statistical results will appear
-        only after historical verification and
-        publication authorization.
-      </p>
-
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns:
-            "repeat(auto-fit, minmax(min(100%, 190px), 1fr))",
-          gap: 12,
-          marginTop: 20,
-        }}
-      >
-        {statusItems.map(item => (
-          <article
-            key={item.label}
-            style={{
-              background: "#20382e",
-              border: "1px solid #476055",
-              borderRadius: 8,
-              padding: 16,
-              minWidth: 0,
-            }}
-          >
-            <div
-              style={{
-                color: "#c5d4cd",
-                fontSize: 10,
-                fontWeight: 900,
-                letterSpacing: 1,
-              }}
-            >
-              {item.label}
-            </div>
-
-            <div
-              style={{
-                color: "#48d6a8",
-                fontSize: 15,
-                fontWeight: 900,
-                lineHeight: 1.5,
-                marginTop: 10,
-                overflowWrap: "anywhere",
-              }}
-            >
-              {item.value}
-            </div>
-          </article>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-export default async function SeasonYearPage({
-  params,
-}: PageProps) {
-  const { year } = await params;
-
-  const recaps = getSeasonRecaps();
-
-  const recap = recaps.find(
-    item => String(item.year) === year
-  );
-
-  if (!recap) {
-    notFound();
-  }
-
-  const previous = recaps.find(
-    item => item.year === recap.year - 1
-  );
-
-  const next = recaps.find(
-    item => item.year === recap.year + 1
-  );
-
-  return (
-    <main
-      className="shell"
-      data-testid="individual-season-archive"
-      data-season={recap.year}
-      data-production-retrieval={
-        ARCHIVE_PUBLICATION_POLICY
-          .productionRetrievalEnabled
-      }
-      data-automatic-publication={
-        ARCHIVE_PUBLICATION_POLICY
-          .automaticPublicationEnabled
-      }
-    >
+    <main className="shell">
       <div className="kicker">
-        THE BOYS • SEASON ARCHIVES • EST. 2020
+        THE BOYS LEAGUE HQ • EST. 2020
       </div>
 
-      <h1>{recap.year} SEASON ARCHIVE</h1>
-
-      <p
-        className="muted"
-        style={{ fontSize: 18 }}
-      >
-        {recap.tagline}
-      </p>
-
-      <nav
-        aria-label="Season navigation"
+      <section
         style={{
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-          margin: "24px 0",
+          background: "#f4f0e4",
+          color: "#14251f",
+          border: "1px solid #c6beac",
+          borderRadius: 12,
+          padding: "clamp(24px, 5vw, 48px)",
+          marginTop: 16,
+          textAlign: "center",
         }}
       >
-        {previous ? (
-          <Link
-            href={`/seasons/${previous.year}`}
-            className="button"
-          >
-            ← {previous.year}
-          </Link>
-        ) : (
-          <span />
-        )}
+        <div
+          style={{
+            fontSize: 11,
+            fontWeight: 900,
+            letterSpacing: 3,
+            borderBottom: "1px solid #c6beac",
+            paddingBottom: 16,
+          }}
+        >
+          THE OFFICIAL HISTORY OF THE BOYS
+        </div>
+
+        <div
+          aria-hidden="true"
+          style={{
+            fontSize: 48,
+            marginTop: 24,
+          }}
+        >
+          📚 🏆 🏈
+        </div>
+
+        <h1
+          style={{
+            fontFamily: "Georgia, serif",
+            fontSize: "clamp(36px, 7vw, 76px)",
+            lineHeight: 1.05,
+            margin: "18px 0",
+          }}
+        >
+          SEASON ARCHIVES
+        </h1>
+
+        <div
+          style={{
+            height: 5,
+            borderTop: "2px solid #14251f",
+            borderBottom: "1px solid #14251f",
+            margin: "20px 0",
+          }}
+        />
+
+        <p
+          style={{
+            fontFamily: "Georgia, serif",
+            fontSize: 18,
+            lineHeight: 1.8,
+            maxWidth: 760,
+            margin: "20px auto",
+          }}
+        >
+          Every championship.
+          Every heartbreak.
+          Every trade that aged like milk.
+          The history of The Boys is
+          preserved one season at a time.
+        </p>
+
+        <div
+          style={{
+            fontSize: 12,
+            fontWeight: 900,
+            letterSpacing: 1,
+          }}
+        >
+          {FIRST_SEASON}–{latest.year}
+          {" • "}
+          {recaps.length} SEASONS
+          {" • ONE LEGACY"}
+        </div>
+      </section>
+
+      <section
+        style={{
+          background: "#14251f",
+          color: "#ffffff",
+          border: "1px solid #c9a64b",
+          borderRadius: 12,
+          padding: "clamp(24px, 5vw, 40px)",
+          marginTop: 24,
+        }}
+      >
+        <div
+          style={{
+            color: "#e9c875",
+            fontSize: 11,
+            fontWeight: 900,
+            letterSpacing: 2,
+          }}
+        >
+          THE LATEST CHAPTER
+        </div>
+
+        <h2
+          style={{
+            fontFamily: "Georgia, serif",
+            fontSize: "clamp(32px, 6vw, 56px)",
+            margin: "16px 0",
+          }}
+        >
+          {latest.year} SEASON
+        </h2>
+
+        <p
+          style={{
+            color: "#dce7df",
+            lineHeight: 1.8,
+          }}
+        >
+          {latest.tagline}
+        </p>
+
+        <p
+          style={{
+            color: "#dce7df",
+            fontSize: 13,
+            lineHeight: 1.7,
+          }}
+        >
+          Official results become available
+          following historical verification
+          and publication authorization.
+        </p>
 
         <Link
-          href="/seasons"
+          href={`/seasons/${latest.year}`}
+          style={{
+            display: "inline-block",
+            background: "#48d6a8",
+            color: "#14251f",
+            padding: "14px 22px",
+            borderRadius: 6,
+            fontWeight: 900,
+            textDecoration: "none",
+            marginTop: 14,
+          }}
+        >
+          EXPLORE {latest.year} →
+        </Link>
+      </section>
+
+      <HistoricalSeasonDirectory
+        recaps={recaps}
+      />
+
+      <section
+        aria-label="Historical collections"
+        style={{ marginTop: 36 }}
+      >
+        <div className="label">
+          THE LEAGUE LEGACY
+        </div>
+
+        <h2
+          style={{
+            fontFamily: "Georgia, serif",
+            fontSize: "clamp(28px, 4vw, 44px)",
+            margin: "12px 0 24px",
+          }}
+        >
+          EXPLORE THE COLLECTIONS
+        </h2>
+
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns:
+              "repeat(auto-fit, minmax(min(100%, 260px), 1fr))",
+            gap: 18,
+          }}
+        >
+          {collections.map(collection => (
+            <article
+              key={collection.href}
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                background: "#14251f",
+                color: "#ffffff",
+                border: "1px solid #476055",
+                borderTop: "3px solid #c9a64b",
+                borderRadius: 10,
+                padding: 24,
+                minWidth: 0,
+              }}
+            >
+              <div
+                aria-hidden="true"
+                style={{ fontSize: 36 }}
+              >
+                {collection.icon}
+              </div>
+
+              <h3
+                style={{
+                  fontFamily: "Georgia, serif",
+                  fontSize: 24,
+                  margin: "14px 0",
+                }}
+              >
+                {collection.title}
+              </h3>
+
+              <p
+                style={{
+                  color: "#dce7df",
+                  fontSize: 14,
+                  lineHeight: 1.7,
+                  flex: 1,
+                }}
+              >
+                {collection.description}
+              </p>
+
+              <Link
+                href={collection.href}
+                style={{
+                  display: "inline-block",
+                  background: "#48d6a8",
+                  color: "#14251f",
+                  padding: "12px 16px",
+                  borderRadius: 6,
+                  fontWeight: 900,
+                  fontSize: 13,
+                  textDecoration: "none",
+                  marginTop: 14,
+                  textAlign: "center",
+                }}
+              >
+                EXPLORE {collection.title} →
+              </Link>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <div style={{ marginTop: 28 }}>
+        <Link
+          href="/"
           className="button"
         >
-          All Seasons
+          🏠 League HQ
         </Link>
-
-        {next ? (
-          <Link
-            href={`/seasons/${next.year}`}
-            className="button"
-          >
-            {next.year} →
-          </Link>
-        ) : (
-          <span />
-        )}
-      </nav>
-
-      <ArchiveStatus
-        year={recap.year}
-        documentaryAvailable={
-          Boolean(recap.videoUrl)
-        }
-      />
-
-      <nav
-        aria-label="Season archive sections"
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: 8,
-          marginBottom: 24,
-        }}
-      >
-        {SECTIONS.map(section => (
-          <a
-            key={section.href}
-            href={section.href}
-            style={{
-              background: "#263d32",
-              color: "#ffffff",
-              borderRadius: 8,
-              padding: "11px 15px",
-              fontSize: 12,
-              fontWeight: 800,
-              textDecoration: "none",
-            }}
-          >
-            {section.label}
-          </a>
-        ))}
-      </nav>
-
-      <div
-        id="season-finale"
-        style={{ scrollMarginTop: 140 }}
-      >
-        <SeasonRecapPlayer recap={recap} />
       </div>
-
-      <section
-        className="card"
-        style={{ marginTop: 24 }}
-      >
-        <div className="label">
-          THE SEASON&apos;S STORY
-        </div>
-
-        <h2>🎙️ THE YEAR THAT WAS</h2>
-
-        <p
-          className="muted"
-          style={{ lineHeight: 1.8 }}
-        >
-          {recap.story ??
-            "The original season storyline, defining rivalries, biggest turning points and commissioner-approved inside jokes will appear here following historical review."}
-        </p>
-
-        {!recap.story && (
-          <p
-            className="muted"
-            style={{ fontSize: 12 }}
-          >
-            Editorial direction: {recap.theme}.
-            Not a verified account of the season.
-          </p>
-        )}
-      </section>
-
-      <div
-        id="season-overview"
-        style={{ scrollMarginTop: 140 }}
-      >
-        <SeasonOverview
-          year={recap.year}
-        />
-      </div>
-
-      <div
-        id="standings"
-        style={{ scrollMarginTop: 140 }}
-      >
-        <SeasonStandings
-          year={recap.year}
-        />
-      </div>
-
-      <div
-        id="playoffs"
-        style={{ scrollMarginTop: 140 }}
-      >
-        <SeasonPlayoffBracket
-          year={recap.year}
-        />
-      </div>
-
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns:
-            "repeat(auto-fit, minmax(min(100%, 320px), 1fr))",
-          gap: 20,
-          marginTop: 24,
-        }}
-      >
-        <div
-          id="season-awards"
-          style={{
-            scrollMarginTop: 140,
-            minWidth: 0,
-          }}
-        >
-          <AwardSection
-            year={recap.year}
-            title="🏆 THE SEASON AWARDS"
-            kicker={`${recap.year} • SEASON HONORS`}
-            categories={HONOR_CATEGORIES}
-          />
-        </div>
-
-        <div
-          id="hall-of-shame"
-          style={{
-            scrollMarginTop: 140,
-            minWidth: 0,
-          }}
-        >
-          <AwardSection
-            year={recap.year}
-            title="💀 THE HALL OF SHAME"
-            kicker={`${recap.year} • THE RECEIPTS`}
-            categories={SHAME_CATEGORIES}
-            shame
-          />
-        </div>
-      </div>
-
-      {/*
-        Production retrieval remains disabled.
-
-        No unpublished archive data is passed
-        into these collection components.
-
-        A future authorized archive adapter
-        can supply season-specific editions
-        after the production activation gates
-        have been satisfied.
-      */}
-
-      <SeasonHistoricalCollections
-        key={recap.year}
-        year={recap.year}
-      />
-
-      <section
-        id="archive-information"
-        className="card"
-        style={{
-          marginTop: 24,
-          lineHeight: 1.8,
-          scrollMarginTop: 140,
-        }}
-      >
-        <div className="label">
-          HISTORICAL ACCURACY
-        </div>
-
-        <h2>THE OFFICIAL SEASON RECORD</h2>
-
-        <p className="muted">
-          Season standings preserve all
-          participating managers, including
-          former managers, while all-time
-          manager rankings remain limited
-          to active league members.
-        </p>
-
-        <p className="muted">
-          Official scoring includes regular-season
-          and championship-bracket matchups.
-          Consolation games are excluded.
-        </p>
-
-        <p className="muted">
-          Weekly team GOAT and BUM trophies
-          are determined by official weekly
-          team scores. Annual trophy awards
-          count regular-season trophies only.
-          Shared weekly honors are preserved.
-        </p>
-
-        <p className="muted">
-          Player superlatives include verified
-          starting-lineup performances.
-          Bench production is excluded.
-          Individual categories use their
-          designated statistical scope.
-        </p>
-
-        <p className="muted">
-          Historical results, awards and
-          newspaper editions require
-          verification and appropriate
-          publication authorization.
-          Missing information is never
-          replaced with fabricated results.
-        </p>
-
-        <p
-          data-testid="archive-publication-notice"
-          className="muted"
-          style={{ fontSize: 12 }}
-        >
-          Production statistical retrieval
-          and automatic publication remain
-          disabled.
-        </p>
-      </section>
-
-      <nav
-        aria-label="Historical collection navigation"
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: 12,
-          marginTop: 26,
-        }}
-      >
-        {[
-          {
-            href: "/seasons",
-            label: "All Season Archives",
-          },
-          {
-            href: "/awards",
-            label: "Annual Awards",
-          },
-          {
-            href: "/awards/weekly",
-            label: "Weekly Trophy Room",
-          },
-          {
-            href: "/awards/managers",
-            label: "Manager Superlatives",
-          },
-          {
-            href: "/awards/players",
-            label: "Player Superlatives",
-          },
-          {
-            href: "/newsletters",
-            label: "Newspaper Archive",
-          },
-          {
-            href: "/rafters",
-            label: "Championship Rafters",
-          },
-          {
-            href: "/records",
-            label: "All-Time Record Book",
-          },
-          {
-            href: "/",
-            label: "🏠 League HQ",
-          },
-        ].map(item => (
-          <Link
-            key={item.href}
-            href={item.href}
-            className="button"
-          >
-            {item.label}
-          </Link>
-        ))}
-      </nav>
     </main>
   );
 }
