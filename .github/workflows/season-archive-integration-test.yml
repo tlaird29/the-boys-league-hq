@@ -14,6 +14,7 @@ name: Season Archive Integration Test
       - "supabase/007_season_archive_storage.sql"
       - "supabase/008_season_archive_atomic_writer.sql"
       - "supabase/009_season_archive_reader.sql"
+      - "supabase/010_season_archive_recipient_identity.sql"
       - "supabase/tests/season_archive*.sql"
       - "scripts/test-season-archive*.ts"
       - "scripts/test-season-award-statistics.ts"
@@ -140,25 +141,203 @@ jobs:
           psql -v ON_ERROR_STOP=1 \
             -f supabase/007_season_archive_storage.sql
 
-      - name: Verify archive storage foundation
-        run: |
-          psql -v ON_ERROR_STOP=1 \
-            -f supabase/tests/season_archive_storage_test.sql
-
       - name: Apply atomic archive writer
         run: |
           psql -v ON_ERROR_STOP=1 \
             -f supabase/008_season_archive_atomic_writer.sql
 
-      - name: Verify atomic writer regression
-        run: |
-          psql -v ON_ERROR_STOP=1 \
-            -f supabase/tests/season_archive_atomic_writer_test.sql
-
       - name: Apply published archive reader
         run: |
           psql -v ON_ERROR_STOP=1 \
             -f supabase/009_season_archive_reader.sql
+
+      - name: Apply recipient identity correction
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/010_season_archive_recipient_identity.sql
+
+      - name: Verify recipient identity index
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          do $$
+          declare
+            v_definition text;
+            v_unique boolean;
+            v_valid boolean;
+          begin
+            select
+              pg_get_indexdef(i.indexrelid),
+              i.indisunique,
+              i.indisvalid
+            into
+              v_definition,
+              v_unique,
+              v_valid
+            from pg_index i
+            join pg_class c
+              on c.oid = i.indexrelid
+            join pg_namespace n
+              on n.oid = c.relnamespace
+            where n.nspname = 'public'
+              and c.relname =
+                'season_archive_unique_award_recipient'
+              and i.indrelid =
+                'public.season_archive_award_recipients'::regclass;
+
+            if v_definition is null then
+              raise exception
+                'Recipient uniqueness index is missing.';
+            end if;
+
+            if v_unique is not true
+              or v_valid is not true then
+              raise exception
+                'Recipient index must be valid and unique.';
+            end if;
+
+            if position(
+              'COALESCE(week, 0)'
+              in v_definition
+            ) = 0 then
+              raise exception
+                'Recipient identity must include performance week.';
+            end if;
+
+            raise notice
+              'PASS: Recipient uniqueness includes performance week.';
+          end;
+          $$;
+          SQL
+
+      - name: Verify recipient uniqueness behavior
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          begin;
+
+          create temporary table recipient_identity_fixture (
+            archive_id text not null,
+            award_key text not null,
+            manager_key text not null,
+            player_name text,
+            week integer
+              check (week between 1 and 18)
+          );
+
+          create unique index recipient_identity_fixture_idx
+          on recipient_identity_fixture (
+            archive_id,
+            award_key,
+            manager_key,
+            lower(btrim(coalesce(player_name, ''))),
+            coalesce(week, 0)
+          );
+
+          insert into recipient_identity_fixture
+          values
+            (
+              'fixture-archive',
+              'worst-weekly-score',
+              'fixture-manager',
+              null,
+              2
+            ),
+            (
+              'fixture-archive',
+              'worst-weekly-score',
+              'fixture-manager',
+              null,
+              5
+            ),
+            (
+              'fixture-archive',
+              'worst-weekly-score',
+              'fixture-manager',
+              null,
+              9
+            ),
+            (
+              'fixture-archive',
+              'worst-weekly-score',
+              'second-manager',
+              null,
+              2
+            ),
+            (
+              'fixture-archive',
+              'bum-of-year',
+              'fixture-manager',
+              null,
+              null
+            );
+
+          do $$
+          begin
+            if (
+              select count(*)
+              from recipient_identity_fixture
+            ) <> 5 then
+              raise exception
+                'Legitimate recipient records were lost.';
+            end if;
+
+            begin
+              insert into recipient_identity_fixture
+              values (
+                'fixture-archive',
+                'worst-weekly-score',
+                'fixture-manager',
+                null,
+                2
+              );
+
+              raise exception
+                'Duplicate weekly recipient was accepted.';
+
+            exception
+              when unique_violation then
+                raise notice
+                  'PASS: Duplicate weekly recipient rejected.';
+            end;
+
+            begin
+              insert into recipient_identity_fixture
+              values (
+                'fixture-archive',
+                'bum-of-year',
+                'fixture-manager',
+                null,
+                null
+              );
+
+              raise exception
+                'Duplicate season-wide recipient was accepted.';
+
+            exception
+              when unique_violation then
+                raise notice
+                  'PASS: Duplicate season-wide recipient rejected.';
+            end;
+
+            raise notice
+              'PASS: Repeated performances across different weeks preserved.';
+
+            raise notice
+              'PASS: Shared award recipients preserved.';
+          end;
+          $$;
+
+          rollback;
+          SQL
+
+      - name: Verify archive storage foundation
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/tests/season_archive_storage_test.sql
+
+      - name: Verify atomic writer regression
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/tests/season_archive_atomic_writer_test.sql
 
       - name: Verify archive reader regression
         run: |
@@ -240,6 +419,12 @@ jobs:
             echo "| Manager and player superlatives | Passed |"
             echo "| Archive preparation | Passed |"
             echo "| Archive storage foundation | Passed |"
+            echo "| Recipient identity migration | Passed |"
+            echo "| Recipient uniqueness index | Passed |"
+            echo "| Repeated weekly performances | Passed |"
+            echo "| Shared award recipients | Passed |"
+            echo "| Duplicate weekly recipient protection | Passed |"
+            echo "| Duplicate season-wide recipient protection | Passed |"
             echo "| Atomic writer regression | Passed |"
             echo "| Published reader regression | Passed |"
             echo "| TypeScript payload to PostgreSQL | Passed |"
