@@ -1,0 +1,139 @@
+name: BLTI Final Readiness Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "lib/trade-*.ts"
+      - "lib/nflverse-*.ts"
+      - "lib/fantasycalc-*.ts"
+      - "lib/league-*.ts"
+      - "lib/player-scoring-reconciliation.ts"
+      - "app/trade-hub/**"
+      - "app/api/trade-hub/**"
+      - "app/api/cron/blti-refresh/**"
+      - "app/components/blti-status-panel.tsx"
+      - "app/components/trade-intelligence-panel.tsx"
+      - "scripts/**"
+      - "supabase/**"
+      - "vercel.json"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/blti-final-readiness-test.yml"
+
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "lib/**"
+      - "app/trade-hub/**"
+      - "app/api/trade-hub/**"
+      - "app/api/cron/blti-refresh/**"
+      - "app/components/blti-status-panel.tsx"
+      - "app/components/trade-intelligence-panel.tsx"
+      - "scripts/**"
+      - "supabase/**"
+      - "vercel.json"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/blti-final-readiness-test.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blti-final-readiness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-blti-readiness:
+    name: Complete BLTI Infrastructure Regression
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    env:
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify league accuracy
+        run: npx --yes tsx@4.19.3 scripts/run-league-tests.ts
+
+      - name: Verify player identity matching
+        run: npx --yes tsx@4.19.3 scripts/test-trade-player-identity.ts
+
+      - name: Verify BLTI normalization
+        run: npx --yes tsx@4.19.3 scripts/test-blti-normalization.ts
+
+      - name: Verify historical calibration infrastructure
+        run: npx --yes tsx@4.19.3 scripts/test-blti-historical-calibration.ts
+
+      - name: Verify permanent storage safeguards
+        run: npx --yes tsx@4.19.3 scripts/test-blti-valuation-storage.ts
+
+      - name: Verify scheduled refresh safeguards
+        run: npx --yes tsx@4.19.3 scripts/test-blti-valuation-refresh.ts
+
+      - name: Verify fallback and recovery safeguards
+        run: npx --yes tsx@4.19.3 scripts/test-blti-valuation-fallback.ts
+
+      - name: Verify final BLTI production readiness
+        run: npx --yes tsx@4.19.3 scripts/test-blti-production-readiness.ts
+
+      - name: Publish infrastructure verification summary
+        if: success()
+        run: |
+          {
+            echo "## BLTI Infrastructure Verification"
+            echo ""
+            echo "| Validation | Result |"
+            echo "|---|---|"
+            echo "| TypeScript compilation | Passed |"
+            echo "| League accuracy | Passed |"
+            echo "| Player identity matching | Passed |"
+            echo "| BLTI normalization | Passed |"
+            echo "| Historical calibration infrastructure | Passed |"
+            echo "| Storage safeguards | Passed |"
+            echo "| Scheduled refresh safeguards | Passed |"
+            echo "| Fallback protection | Passed |"
+            echo "| Final readiness regression | Passed |"
+            echo ""
+            echo "### Production activation"
+            echo ""
+            echo "**BLOCKED PENDING VERIFICATION**"
+            echo ""
+            echo "- Production refresh disabled."
+            echo "- Automatic database writes disabled."
+            echo "- Official automated trade rulings disabled."
+            echo "- Historical calibration remains unverified."
+            echo "- Live provider authorization remains unverified."
+            echo "- Production snapshot retrieval remains outstanding."
+            echo ""
+            echo "Passing infrastructure tests does not establish production readiness."
+          } >> "$GITHUB_STEP_SUMMARY"
