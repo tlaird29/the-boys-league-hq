@@ -1,0 +1,443 @@
+name: BLTI Trade Integration Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "lib/trade-*.ts"
+      - "app/api/trade-hub/**"
+      - "app/trade-hub/**"
+      - "scripts/test-blti-*.ts"
+      - ".github/workflows/blti-trade-integration-test.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blti-trade-integration-test
+  cancel-in-progress: true
+
+jobs:
+  verify-blti-trade-integration:
+    name: Verify BLTI Trade Integration
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 10
+
+    env:
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify fallback safeguards
+        run: npx --yes tsx@4.19.3 scripts/test-blti-valuation-fallback.ts
+
+      - name: Verify storage safeguards
+        run: npx --yes tsx@4.19.3 scripts/test-blti-valuation-storage.ts
+
+      - name: Verify experimental trade evaluator
+        run: |
+          cat > .blti-trade-test.ts <<'EOF'
+          import assert from "node:assert/strict";
+
+          import {
+            evaluateExperimentalBltiTrade,
+          } from "./lib/blti-trade-evaluator";
+
+          import {
+            BLTI_NORMALIZATION_POLICY,
+            calculateBltiWeightedScore,
+          } from "./lib/blti-normalization";
+
+          import {
+            selectBltiValuationDataset,
+          } from "./lib/blti-valuation-fallback";
+
+          import type {
+            BltiFallbackCandidate,
+          } from "./lib/blti-valuation-fallback";
+
+          import {
+            GET,
+          } from "./app/api/trade-hub/blti/status/route";
+
+          const now =
+            new Date("2026-11-30T12:00:00Z");
+
+          const context = {
+            season: 2026,
+            expectedWeek: 12,
+            now,
+          };
+
+          function fixture(): BltiFallbackCandidate {
+            const positions = [
+              "QB", "RB", "WR", "TE",
+            ] as const;
+
+            const players = Array.from(
+              { length: 60 },
+              (_, i) => {
+                const value =
+                  i === 0 ? 90 :
+                  i === 1 ? 65 :
+                  i === 2 ? 64 :
+                  i === 3 ? 20 : 50;
+
+                const components = {
+                  market: value,
+                  recentProduction: value,
+                  seasonProduction: value,
+                  positionalScarcity: value,
+                  workload: value,
+                  consistency: value,
+                };
+
+                return {
+                  marketPlayerId: `market-${i}`,
+                  nflversePlayerId: `nfl-${i}`,
+                  playerName: `Fictional Player ${i}`,
+                  position: positions[i % 4],
+                  team: "PHI",
+                  season: 2026,
+                  throughWeek: 12,
+                  marketValue: 5000,
+                  experimentalValue:
+                    calculateBltiWeightedScore(
+                      components
+                    ),
+                  officialValue: null,
+                  identityConfidence: 95,
+                  recordedGames: 10,
+                  components,
+                  status: "experimental" as const,
+                  issues: [],
+                  historicalCalibrationVerified:
+                    false as const,
+                  readyForOfficialValuation:
+                    false as const,
+                };
+              }
+            );
+
+            return {
+              origin: "live",
+
+              authorizationEvidence:
+                "Fictional test authorization only.",
+
+              dataset: {
+                formulaVersion:
+                  BLTI_NORMALIZATION_POLICY.version,
+
+                calculatedAt:
+                  "2026-11-30T11:00:00Z",
+
+                marketRetrievedAt:
+                  "2026-11-30T10:00:00Z",
+
+                season: 2026,
+                throughWeek: 12,
+
+                weights:
+                  BLTI_NORMALIZATION_POLICY.weights,
+
+                replacementRanks:
+                  BLTI_NORMALIZATION_POLICY.replacementRanks,
+
+                replacementBaselines: {
+                  QB: 15,
+                  RB: 10,
+                  WR: 10,
+                  TE: 8,
+                },
+
+                totalMarketPlayers: 60,
+                valuedPlayers: 60,
+                unresolvedPlayers: 0,
+                marketQualityPassed: true,
+                identityMatchRate: 100,
+                players,
+
+                historicalCalibrationVerified: false,
+                sourceAccessAuthorized: true,
+                retentionAuthorized: true,
+                readyForOfficialValuation: false,
+                officialRulingsEnabled: false,
+                automaticUpdatesEnabled: false,
+                databaseWrites: 0,
+              },
+            };
+          }
+
+          async function main() {
+            const selection =
+              selectBltiValuationDataset(
+                fixture(),
+                [],
+                context
+              );
+
+            assert.equal(
+              selection.status,
+              "live"
+            );
+
+            const boundary =
+              evaluateExperimentalBltiTrade(
+                selection,
+                {
+                  a: ["nfl-0"],
+                  b: ["nfl-1"],
+                }
+              );
+
+            assert.equal(
+              boundary.status,
+              "experimental"
+            );
+
+            assert.equal(
+              boundary.assessment?.gap,
+              25
+            );
+
+            assert.equal(
+              boundary.assessment?.withinThreshold,
+              true
+            );
+
+            console.log(
+              "PASS: Exact 25-point boundary"
+            );
+
+            const outside =
+              evaluateExperimentalBltiTrade(
+                selection,
+                {
+                  a: ["nfl-0"],
+                  b: ["nfl-2"],
+                }
+              );
+
+            assert.equal(
+              outside.assessment?.gap,
+              26
+            );
+
+            assert.equal(
+              outside.assessment?.withinThreshold,
+              false
+            );
+
+            console.log(
+              "PASS: Above-threshold trade"
+            );
+
+            const packageTrade =
+              evaluateExperimentalBltiTrade(
+                selection,
+                {
+                  a: ["nfl-1", "nfl-3"],
+                  b: ["nfl-0"],
+                }
+              );
+
+            assert.equal(
+              packageTrade.assessment?.rawA,
+              85
+            );
+
+            assert.equal(
+              packageTrade.assessment?.packageDiscountA,
+              4
+            );
+
+            assert.equal(
+              packageTrade.assessment?.adjustedA,
+              81
+            );
+
+            assert.equal(
+              packageTrade.assessment?.gap,
+              9
+            );
+
+            console.log(
+              "PASS: Uneven package adjustment"
+            );
+
+            const missing =
+              evaluateExperimentalBltiTrade(
+                selection,
+                {
+                  a: ["nfl-0"],
+                  b: ["unknown-player"],
+                }
+              );
+
+            assert.equal(
+              missing.status,
+              "unavailable"
+            );
+
+            assert.equal(
+              missing.assessment,
+              null
+            );
+
+            console.log(
+              "PASS: Missing player protection"
+            );
+
+            const duplicate =
+              evaluateExperimentalBltiTrade(
+                selection,
+                {
+                  a: ["nfl-0"],
+                  b: ["nfl-0"],
+                }
+              );
+
+            assert.equal(
+              duplicate.status,
+              "unavailable"
+            );
+
+            console.log(
+              "PASS: Duplicate player protection"
+            );
+
+            const empty =
+              evaluateExperimentalBltiTrade(
+                selection,
+                {
+                  a: [],
+                  b: ["nfl-0"],
+                }
+              );
+
+            assert.equal(
+              empty.status,
+              "unavailable"
+            );
+
+            console.log(
+              "PASS: Empty trade protection"
+            );
+
+            const unavailable =
+              selectBltiValuationDataset(
+                null,
+                [],
+                context
+              );
+
+            assert.equal(
+              evaluateExperimentalBltiTrade(
+                unavailable,
+                {
+                  a: ["nfl-0"],
+                  b: ["nfl-1"],
+                }
+              ).assessment,
+              null
+            );
+
+            console.log(
+              "PASS: Unavailable dataset protection"
+            );
+
+            assert.equal(
+              boundary.officialRuling,
+              null
+            );
+
+            assert.equal(
+              boundary.officialRulingsEnabled,
+              false
+            );
+
+            assert.equal(
+              boundary.rosterAnalysisAvailable,
+              false
+            );
+
+            assert.equal(
+              boundary.assessment?.lineupCorrection,
+              null
+            );
+
+            console.log(
+              "PASS: Official ruling and projection safeguards"
+            );
+
+            const response = await GET();
+            const body = await response.json();
+
+            assert.equal(
+              response.status,
+              200
+            );
+
+            assert.equal(
+              body.availability,
+              "unavailable"
+            );
+
+            assert.equal(
+              body.production.officialRulingsEnabled,
+              false
+            );
+
+            assert.equal(
+              body.production.liveValuationsAvailable,
+              false
+            );
+
+            assert.equal(
+              body.snapshot,
+              null
+            );
+
+            console.log(
+              "PASS: Production gateway safeguards"
+            );
+
+            console.log(
+              "SUCCESS: BLTI trade integration tests passed."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          EOF
+
+          npx --yes tsx@4.19.3 .blti-trade-test.ts
