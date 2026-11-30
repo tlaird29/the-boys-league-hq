@@ -1,0 +1,624 @@
+name: BLTI Distributed Refresh Lock Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "supabase/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/blti-refresh-lock-test.yml"
+
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "supabase/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/blti-refresh-lock-test.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blti-refresh-lock-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-lock-coordinator:
+    name: Verify Refresh Lock Coordinator
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 10
+
+    env:
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test refresh lock coordinator
+        run: |
+          cat > .blti-lock-test.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            BLTI_LOCK_POLICY,
+            BltiMemoryLockAdapter,
+            runBltiTestWithRefreshLock,
+          } from "./lib/blti-refresh-lock";
+
+          import type {
+            BltiRefreshLockAdapter,
+          } from "./lib/blti-refresh-lock";
+
+          async function main() {
+            let now = 1000000;
+
+            const adapter =
+              new BltiMemoryLockAdapter(() => now);
+
+            assert.equal(
+              BLTI_LOCK_POLICY.productionLocksEnabled,
+              false
+            );
+
+            assert.equal(
+              BLTI_LOCK_POLICY.productionRefreshEnabled,
+              false
+            );
+
+            const first =
+              await adapter.acquire("owner-a", 300);
+
+            assert.equal(first, true);
+
+            assert.equal(
+              await adapter.acquire("owner-b", 300),
+              false
+            );
+
+            assert.equal(
+              await adapter.release("owner-b"),
+              false
+            );
+
+            assert.equal(
+              await adapter.verify("owner-a"),
+              true
+            );
+
+            assert.equal(
+              await adapter.release("owner-a"),
+              true
+            );
+
+            console.log("PASS: Exclusive ownership");
+
+            await adapter.acquire("expired-owner", 1);
+
+            now += 1001;
+
+            assert.equal(
+              await adapter.verify("expired-owner"),
+              false
+            );
+
+            assert.equal(
+              await adapter.acquire("new-owner", 300),
+              true
+            );
+
+            assert.equal(
+              await adapter.release("expired-owner"),
+              false
+            );
+
+            assert.equal(
+              await adapter.verify("new-owner"),
+              true
+            );
+
+            await adapter.release("new-owner");
+
+            console.log("PASS: Expired lock recovery");
+
+            let executions = 0;
+
+            const results = await Promise.all(
+              Array.from({ length: 20 }, () =>
+                runBltiTestWithRefreshLock(
+                  adapter,
+                  async verify => {
+                    assert.equal(await verify(), true);
+                    executions++;
+                    await new Promise(
+                      resolve => setTimeout(resolve, 50)
+                    );
+                    return "complete";
+                  }
+                )
+              )
+            );
+
+            assert.equal(executions, 1);
+
+            assert.equal(
+              results.filter(
+                result => result.status === "completed"
+              ).length,
+              1
+            );
+
+            assert.equal(
+              results.filter(
+                result =>
+                  result.status === "already-running"
+              ).length,
+              19
+            );
+
+            console.log("PASS: Concurrent refresh protection");
+
+            const failedTask =
+              await runBltiTestWithRefreshLock(
+                adapter,
+                async () => {
+                  throw new Error("Fictional task failure");
+                }
+              );
+
+            assert.equal(failedTask.status, "failed");
+            assert.equal(failedTask.lockReleased, true);
+
+            console.log("PASS: Failed task releases lock");
+
+            adapter.simulateAcquireFailure();
+
+            const failedAcquire =
+              await runBltiTestWithRefreshLock(
+                adapter,
+                async () => "unexpected"
+              );
+
+            assert.equal(failedAcquire.status, "failed");
+            assert.equal(failedAcquire.lockAcquired, false);
+
+            console.log("PASS: Acquisition failure");
+
+            adapter.simulateVerifyFailure();
+
+            let verificationTaskCalled = false;
+
+            const failedVerify =
+              await runBltiTestWithRefreshLock(
+                adapter,
+                async () => {
+                  verificationTaskCalled = true;
+                  return "unexpected";
+                }
+              );
+
+            assert.equal(failedVerify.status, "failed");
+            assert.equal(verificationTaskCalled, false);
+            assert.equal(failedVerify.lockReleased, true);
+
+            console.log("PASS: Verification failure");
+
+            adapter.simulateReleaseFailure();
+
+            const failedRelease =
+              await runBltiTestWithRefreshLock(
+                adapter,
+                async () => "discarded"
+              );
+
+            assert.equal(failedRelease.status, "failed");
+            assert.equal(failedRelease.value, null);
+
+            const blocked =
+              await runBltiTestWithRefreshLock(
+                adapter,
+                async () => "unexpected"
+              );
+
+            assert.equal(blocked.status, "already-running");
+
+            now += 301000;
+
+            const recovered =
+              await runBltiTestWithRefreshLock(
+                adapter,
+                async () => "recovered"
+              );
+
+            assert.equal(recovered.status, "completed");
+
+            console.log("PASS: Release failure recovery");
+
+            const lost =
+              await runBltiTestWithRefreshLock(
+                adapter,
+                async verify => {
+                  now += 2000;
+                  assert.equal(await verify(), false);
+                  return "discarded";
+                },
+                1
+              );
+
+            assert.equal(lost.status, "lock-lost");
+            assert.equal(lost.value, null);
+
+            console.log("PASS: Expired task result discarded");
+
+            const invalid =
+              await runBltiTestWithRefreshLock(
+                adapter,
+                async () => "unexpected",
+                901
+              );
+
+            assert.equal(invalid.status, "blocked");
+
+            let productionCalled = false;
+
+            const productionAdapter = {
+              environment: "production",
+
+              async acquire() {
+                productionCalled = true;
+                return true;
+              },
+
+              async verify() {
+                return true;
+              },
+
+              async release() {
+                return true;
+              },
+            } as unknown as BltiRefreshLockAdapter;
+
+            const production =
+              await runBltiTestWithRefreshLock(
+                productionAdapter,
+                async () => "unexpected"
+              );
+
+            assert.equal(production.status, "blocked");
+            assert.equal(productionCalled, false);
+            assert.equal(production.productionDatabaseWrites, 0);
+            assert.equal(production.officialRulingsEnabled, false);
+
+            console.log("PASS: Production access blocked");
+
+            console.log("SUCCESS: All coordinator tests passed.");
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          npx --yes tsx@4.19.3 .blti-lock-test.ts
+
+      - name: Verify existing refresh safeguards
+        run: |
+          npx --yes tsx@4.19.3 scripts/test-blti-valuation-refresh.ts
+
+  verify-postgresql-lock:
+    name: Verify PostgreSQL Distributed Lock
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        image: postgres:15
+
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: blti_ci_test_only
+          POSTGRES_DB: blti_test
+
+        ports:
+          - 5432:5432
+
+        options: >-
+          --health-cmd "pg_isready -U postgres -d blti_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: blti_ci_test_only
+      PGDATABASE: blti_test
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Verify isolated test database
+        run: |
+          test "$(psql -Atc 'SELECT current_database()')" = "blti_test"
+
+      - name: Create test roles
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          create role anon nologin;
+          create role authenticated nologin;
+          create role service_role nologin bypassrls;
+          SQL
+
+      - name: Install distributed lock migration
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/006_blti_refresh_lock.sql
+
+      - name: Test ownership and expiration
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          do $$
+          declare
+            owner_a uuid :=
+              '00000000-0000-4000-8000-000000000001';
+
+            owner_b uuid :=
+              '00000000-0000-4000-8000-000000000002';
+          begin
+            if not public.blti_acquire_refresh_lock(
+              owner_a, 300
+            ) then
+              raise exception 'Initial acquisition failed';
+            end if;
+
+            if public.blti_acquire_refresh_lock(
+              owner_b, 300
+            ) then
+              raise exception 'Duplicate acquisition allowed';
+            end if;
+
+            if public.blti_release_refresh_lock(
+              owner_b
+            ) then
+              raise exception 'Unauthorized release allowed';
+            end if;
+
+            if not public.blti_verify_refresh_lock(
+              owner_a
+            ) then
+              raise exception 'Valid owner not recognized';
+            end if;
+
+            if not public.blti_release_refresh_lock(
+              owner_a
+            ) then
+              raise exception 'Owner release failed';
+            end if;
+
+            raise notice 'PASS: Exclusive ownership';
+
+            if not public.blti_acquire_refresh_lock(
+              owner_a, 1
+            ) then
+              raise exception 'Short lease acquisition failed';
+            end if;
+
+            perform pg_sleep(1.2);
+
+            if public.blti_verify_refresh_lock(
+              owner_a
+            ) then
+              raise exception 'Expired lease still valid';
+            end if;
+
+            if not public.blti_acquire_refresh_lock(
+              owner_b, 300
+            ) then
+              raise exception 'Expired lease recovery failed';
+            end if;
+
+            if public.blti_release_refresh_lock(
+              owner_a
+            ) then
+              raise exception 'Former owner released new lease';
+            end if;
+
+            if not public.blti_verify_refresh_lock(
+              owner_b
+            ) then
+              raise exception 'New owner verification failed';
+            end if;
+
+            if not public.blti_release_refresh_lock(
+              owner_b
+            ) then
+              raise exception 'New owner release failed';
+            end if;
+
+            raise notice 'PASS: Expiration and ownership recovery';
+          end;
+          $$;
+          SQL
+
+      - name: Test independent database connections
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          workdir="$(mktemp -d)"
+          trap 'rm -rf "$workdir"' EXIT
+
+          pids=()
+
+          for i in $(seq 1 20); do
+            token="$(printf '00000000-0000-4000-8000-%012d' "$i")"
+
+            psql -v ON_ERROR_STOP=1 -Atc \
+              "select public.blti_acquire_refresh_lock('$token', 300)" \
+              > "$workdir/result-$i" &
+
+            pids+=("$!")
+          done
+
+          for pid in "${pids[@]}"; do
+            wait "$pid"
+          done
+
+          winners="$(grep -h '^t$' "$workdir"/result-* | wc -l)"
+          rejected="$(grep -h '^f$' "$workdir"/result-* | wc -l)"
+
+          test "$winners" -eq 1
+          test "$rejected" -eq 19
+
+          echo "PASS: Exactly one database connection acquired the lease"
+
+          test "$(psql -Atc 'select count(*) from public.blti_refresh_locks')" -eq 1
+
+          psql -v ON_ERROR_STOP=1 -c \
+            "select public.blti_release_refresh_lock(owner_token)
+             from public.blti_refresh_locks"
+
+          test "$(psql -Atc 'select count(*) from public.blti_refresh_locks')" -eq 0
+
+      - name: Verify transaction rollback recovery
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          begin;
+
+          select public.blti_acquire_refresh_lock(
+            '00000000-0000-4000-8000-000000000099',
+            300
+          );
+
+          rollback;
+
+          do $$
+          begin
+            if exists (
+              select 1
+              from public.blti_refresh_locks
+            ) then
+              raise exception 'Rolled back lease persisted';
+            end if;
+
+            raise notice 'PASS: Transaction rollback recovery';
+          end;
+          $$;
+          SQL
+
+      - name: Verify security permissions
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          do $$
+          declare
+            v_role text;
+            v_function text;
+            v_privilege text;
+          begin
+            foreach v_role in array
+              array['anon','authenticated','service_role']
+            loop
+              foreach v_function in array
+                array[
+                  'public.blti_acquire_refresh_lock(uuid,integer)',
+                  'public.blti_verify_refresh_lock(uuid)',
+                  'public.blti_release_refresh_lock(uuid)'
+                ]
+              loop
+                if has_function_privilege(
+                  v_role,
+                  v_function,
+                  'EXECUTE'
+                ) then
+                  raise exception 'Unexpected function access';
+                end if;
+              end loop;
+
+              foreach v_privilege in array
+                array['SELECT','INSERT','UPDATE','DELETE']
+              loop
+                if has_table_privilege(
+                  v_role,
+                  'public.blti_refresh_locks',
+                  v_privilege
+                ) then
+                  raise exception 'Unexpected lock table access';
+                end if;
+              end loop;
+            end loop;
+
+            if not exists (
+              select 1
+              from pg_class c
+              join pg_namespace n
+                on n.oid = c.relnamespace
+              where n.nspname = 'public'
+                and c.relname = 'blti_refresh_locks'
+                and c.relrowsecurity
+            ) then
+              raise exception 'Row level security missing';
+            end if;
+
+            raise notice 'PASS: Restricted application access';
+            raise notice 'PASS: Row level security';
+          end;
+          $$;
+          SQL
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "## BLTI Distributed Refresh Lock"
+            echo ""
+            echo "| Validation | Result |"
+            echo "|---|---|"
+            echo "| Lock migration | Passed |"
+            echo "| Exclusive ownership | Passed |"
+            echo "| Independent connection concurrency | Passed |"
+            echo "| Expiration recovery | Passed |"
+            echo "| Unauthorized release protection | Passed |"
+            echo "| Transaction rollback recovery | Passed |"
+            echo "| Restricted application permissions | Passed |"
+            echo "| Row level security | Passed |"
+            echo ""
+            echo "Production database not accessed."
+          } >> "$GITHUB_STEP_SUMMARY"
