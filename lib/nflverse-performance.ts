@@ -3,31 +3,33 @@ import type {
   NflPlayerWeek,
 } from "./nflverse-player-source";
 
+import {
+  LEAGUE_SCORING_SETTINGS,
+} from "./league-scoring-settings";
+
 export const BOYS_FANTASY_SCORING = {
-  version: "1.0-provisional",
+  ...LEAGUE_SCORING_SETTINGS.offense,
 
-  passingYard: 0.04,
+  version:
+    LEAGUE_SCORING_SETTINGS.version,
 
-  passingTouchdown: 6,
+  settingsVerified:
+    LEAGUE_SCORING_SETTINGS
+      .verification
+      .completeSettingsConfirmed,
 
-  interception: -2,
-
-  rushingYard: 0.1,
-
-  rushingTouchdown: 6,
-
-  reception: 1,
-
-  receivingYard: 0.1,
-
-  receivingTouchdown: 6,
-
-  twoPointConversion: 2,
-
-  fumbleLost: -2,
-
-  settingsVerified: false,
+  historicalSettingsVerified:
+    LEAGUE_SCORING_SETTINGS
+      .verification
+      .historicalSettingsConfirmed,
 } as const;
+
+export type ExtendedNflPlayerWeek =
+  NflPlayerWeek & {
+    returnTouchdowns?: number;
+
+    offensiveFumbleReturnTouchdowns?: number;
+  };
 
 function round(value: number) {
   return Math.round(
@@ -47,33 +49,81 @@ function average(values: number[]) {
   );
 }
 
-export function calculateBoysFantasyPoints(
-  game: NflPlayerWeek
+export function calculateBoysFantasyScore(
+  game: ExtendedNflPlayerWeek
 ) {
-  const stats = [
+  const yardage = [
     game.passingYards,
+    game.rushingYards,
+    game.receivingYards,
+  ];
+
+  const counts = [
     game.passingTouchdowns,
     game.interceptions,
     game.passingTwoPointConversions,
-    game.rushingYards,
     game.rushingTouchdowns,
     game.rushingTwoPointConversions,
     game.receptions,
-    game.receivingYards,
     game.receivingTouchdowns,
     game.receivingTwoPointConversions,
     game.fumblesLost,
   ];
 
   if (
-    stats.some(
-      value => !Number.isFinite(value)
+    yardage.some(
+      value =>
+        !Number.isFinite(value) ||
+        !Number.isInteger(value)
+    ) ||
+    counts.some(
+      value =>
+        !Number.isInteger(value) ||
+        value < 0
     )
   ) {
     throw new Error(
       "Invalid player statistics."
     );
   }
+
+  const issues: string[] = [];
+
+  function optionalCount(
+    value: number | undefined,
+    label: string
+  ) {
+    if (value === undefined) {
+      issues.push(
+        `Missing scoring category: ${label}.`
+      );
+
+      return 0;
+    }
+
+    if (
+      !Number.isInteger(value) ||
+      value < 0
+    ) {
+      throw new Error(
+        `Invalid scoring category: ${label}.`
+      );
+    }
+
+    return value;
+  }
+
+  const returnTouchdowns =
+    optionalCount(
+      game.returnTouchdowns,
+      "Return touchdowns"
+    );
+
+  const fumbleReturnTouchdowns =
+    optionalCount(
+      game.offensiveFumbleReturnTouchdowns,
+      "Offensive fumble return touchdowns"
+    );
 
   const scoring =
     BOYS_FANTASY_SCORING;
@@ -111,17 +161,84 @@ export function calculateBoysFantasyPoints(
     game.fumblesLost *
     scoring.fumbleLost;
 
-  return round(
+  const returns =
+    returnTouchdowns *
+    scoring.returnTouchdown;
+
+  const fumbleReturns =
+    fumbleReturnTouchdowns *
+    scoring.offensiveFumbleReturnTouchdown;
+
+  const scoringCategoriesComplete =
+    issues.length === 0;
+
+  const seasonSettingsConfirmed =
+    game.season ===
+    LEAGUE_SCORING_SETTINGS.season;
+
+  if (!seasonSettingsConfirmed) {
+    issues.push(
+      "Historical scoring settings have not been confirmed."
+    );
+  }
+
+  const points = round(
     passing +
     rushing +
     receiving +
     conversions +
-    turnovers
+    turnovers +
+    returns +
+    fumbleReturns
   );
+
+  return {
+    points,
+
+    scoringVersion:
+      scoring.version,
+
+    breakdown: {
+      passing: round(passing),
+
+      rushing: round(rushing),
+
+      receiving: round(receiving),
+
+      conversions: round(conversions),
+
+      turnovers: round(turnovers),
+
+      returns: round(returns),
+
+      fumbleReturns:
+        round(fumbleReturns),
+    },
+
+    scoringCategoriesComplete,
+
+    seasonSettingsConfirmed,
+
+    provisional: true,
+
+    scoringReconciled: false,
+
+    readyForOfficialValuation: false,
+
+    issues,
+  };
+}
+
+export function calculateBoysFantasyPoints(
+  game: ExtendedNflPlayerWeek
+) {
+  return calculateBoysFantasyScore(
+    game
+  ).points;
 }
 
 export function buildNflPerformanceProfiles(
-  games: readonly NflPlayerWeek[],
+  games: readonly ExtendedNflPlayerWeek[],
   season: number,
   throughWeek: number
 ) {
@@ -130,7 +247,8 @@ export function buildNflPerformanceProfiles(
     season < 2020 ||
     !Number.isInteger(throughWeek) ||
     throughWeek < 1 ||
-    throughWeek > 18
+    throughWeek >
+      (season === 2020 ? 17 : 18)
   ) {
     throw new Error(
       "Invalid performance cutoff."
@@ -138,7 +256,10 @@ export function buildNflPerformanceProfiles(
   }
 
   const grouped =
-    new Map<string, NflPlayerWeek[]>();
+    new Map<
+      string,
+      ExtendedNflPlayerWeek[]
+    >();
 
   const seen = new Set<string>();
 
@@ -149,6 +270,34 @@ export function buildNflPerformanceProfiles(
       game.week > throughWeek
     ) {
       continue;
+    }
+
+    if (
+      !game.playerId.trim() ||
+      !Number.isInteger(game.week) ||
+      game.week < 1
+    ) {
+      throw new Error(
+        "Invalid player identity or week."
+      );
+    }
+
+    const workload = [
+      game.targets,
+      game.carries,
+      game.passingAttempts,
+    ];
+
+    if (
+      workload.some(
+        value =>
+          !Number.isInteger(value) ||
+          value < 0
+      )
+    ) {
+      throw new Error(
+        "Invalid player workload."
+      );
     }
 
     const key =
@@ -184,57 +333,59 @@ export function buildNflPerformanceProfiles(
         const latest =
           ordered[ordered.length - 1];
 
-        const recent3 =
-          ordered.slice(-3);
-
         const recent5 =
           ordered.slice(-5);
 
-        const points =
+        const scores =
           ordered.map(
-            calculateBoysFantasyPoints
+            calculateBoysFantasyScore
           );
+
+        const points =
+          scores.map(
+            score => score.points
+          );
+
+        const recent3Points =
+          points.slice(-3);
+
+        const recent5Points =
+          points.slice(-5);
 
         const seasonAverage =
           average(points);
 
         const recent3Average =
-          average(
-            recent3.map(
-              calculateBoysFantasyPoints
-            )
-          );
+          average(recent3Points);
 
         const recent5Average =
-          average(
-            recent5.map(
-              calculateBoysFantasyPoints
-            )
-          );
+          average(recent5Points);
+
+        const exactMean =
+          points.reduce(
+            (total, value) =>
+              total + value,
+            0
+          ) / points.length;
 
         const variance =
           points.reduce(
             (total, value) =>
               total +
-              (
-                value -
-                (seasonAverage ?? 0)
-              ) ** 2,
+              (value - exactMean) ** 2,
             0
           ) / points.length;
 
         const weightedRecent =
-          recent5.reduce(
-            (total, game, i) =>
+          recent5Points.reduce(
+            (total, value, i) =>
               total +
-              calculateBoysFantasyPoints(
-                game
-              ) * (i + 1),
+              value * (i + 1),
             0
           );
 
         const totalWeight =
-          recent5.reduce(
+          recent5Points.reduce(
             (total, _, i) =>
               total + i + 1,
             0
@@ -246,10 +397,17 @@ export function buildNflPerformanceProfiles(
             totalWeight
           );
 
-        const issues: string[] = [];
+        const issues =
+          new Set<string>();
+
+        for (const score of scores) {
+          for (const issue of score.issues) {
+            issues.add(issue);
+          }
+        }
 
         if (ordered.length < 3) {
-          issues.push(
+          issues.add(
             "Limited performance sample."
           );
         }
@@ -258,7 +416,7 @@ export function buildNflPerformanceProfiles(
           latest.week <
           throughWeek - 1
         ) {
-          issues.push(
+          issues.add(
             "No recent recorded player statistics."
           );
         }
@@ -270,10 +428,22 @@ export function buildNflPerformanceProfiles(
               latest.position
           )
         ) {
-          issues.push(
+          issues.add(
             "Player position changed during sample."
           );
         }
+
+        const scoringCategoriesComplete =
+          scores.every(
+            score =>
+              score.scoringCategoriesComplete
+          );
+
+        const seasonSettingsConfirmed =
+          scores.every(
+            score =>
+              score.seasonSettingsConfirmed
+          );
 
         return {
           playerId,
@@ -375,17 +545,25 @@ export function buildNflPerformanceProfiles(
             ),
 
           recordedGameScores:
-            ordered.map(game => ({
+            ordered.map((game, i) => ({
               week: game.week,
 
               points:
-                calculateBoysFantasyPoints(
-                  game
-                ),
+                scores[i].points,
+
+              scoringCategoriesComplete:
+                scores[i]
+                  .scoringCategoriesComplete,
+
+              provisional: true,
             })),
 
           sampleSizeSufficient:
             ordered.length >= 3,
+
+          scoringCategoriesComplete,
+
+          seasonSettingsConfirmed,
 
           availabilityVerified: false,
 
@@ -396,7 +574,8 @@ export function buildNflPerformanceProfiles(
           readyForOfficialValuation:
             false,
 
-          issues,
+          issues:
+            [...issues],
         };
       }
     );
@@ -421,7 +600,20 @@ export function buildNflPerformanceProfiles(
         )
     ),
 
-    totalPlayers: profiles.length,
+    totalPlayers:
+      profiles.length,
+
+    completeScoringProfiles:
+      profiles.filter(
+        player =>
+          player.scoringCategoriesComplete
+      ).length,
+
+    incompleteScoringProfiles:
+      profiles.filter(
+        player =>
+          !player.scoringCategoriesComplete
+      ).length,
 
     officialRulingsEnabled: false,
 
