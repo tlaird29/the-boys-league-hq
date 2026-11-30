@@ -1,0 +1,80 @@
+name: Player Identity Integration Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/trade-player-identity.ts"
+      - "lib/fantasycalc-market-source.ts"
+      - "lib/trade-market-quality.ts"
+      - "lib/nflverse-player-source.ts"
+      - "scripts/test-trade-player-identity.ts"
+      - ".github/workflows/trade-player-identity-test.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  workflow_dispatch:
+    inputs:
+      season:
+        description: "NFL season to verify"
+        required: false
+        default: ""
+        type: string
+
+      through_week:
+        description: "Regular season week cutoff"
+        required: false
+        default: "18"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trade-player-identity-test
+  cancel-in-progress: true
+
+jobs:
+  verify-player-identities:
+    name: Verify Cross-Source Player Identities
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 5
+
+    env:
+      IDENTITY_TEST_WEEK: ${{ inputs.through_week || '18' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Configure NFL season
+        env:
+          REQUESTED_SEASON: ${{ inputs.season }}
+        run: |
+          if [ -n "$REQUESTED_SEASON" ]; then
+            echo "IDENTITY_TEST_SEASON=$REQUESTED_SEASON" >> "$GITHUB_ENV"
+          else
+            echo "IDENTITY_TEST_SEASON=$(date -u +%Y)" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Execute player identity integration test
+        run: npx --yes tsx@4.19.3 scripts/test-trade-player-identity.ts
