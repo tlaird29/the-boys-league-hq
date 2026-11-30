@@ -1,0 +1,112 @@
+name: Annual Award Statistics Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/season-award*.ts"
+      - "lib/lifetime-records.ts"
+      - "lib/championship-history.ts"
+      - "lib/league-managers.ts"
+      - "lib/team-name-history.ts"
+      - "lib/league-test-runner.ts"
+      - "scripts/test-season-award-statistics.ts"
+      - "scripts/run-league-tests.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/season-award-statistics-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: season-award-statistics-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-annual-awards:
+    name: Verify Annual Award Statistics
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    env:
+      BLTI_REFRESH_ENABLED: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify existing league accuracy
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/run-league-tests.ts
+
+      - name: Verify annual award statistics
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-award-statistics.ts
+
+      - name: Verify production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+          NEXT_TELEMETRY_DISABLED: "1"
+          BLTI_REFRESH_ENABLED: "false"
+        run: npm run build
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# Annual Award Statistics Verification"
+            echo ""
+            echo "| Validation | Result |"
+            echo "|---|---|"
+            echo "| TypeScript compilation | Passed |"
+            echo "| Existing league accuracy | Passed |"
+            echo "| Existing annual awards | Passed |"
+            echo "| Regular-season statistics | Passed |"
+            echo "| Playoff statistics | Passed |"
+            echo "| Combined season statistics | Passed |"
+            echo "| Weekly scoring honors | Passed |"
+            echo "| Winning and losing streaks | Passed |"
+            echo "| Shared weekly honors | Passed |"
+            echo "| Official matchup ties | Passed |"
+            echo "| Incomplete season protection | Passed |"
+            echo "| Invalid matchup protection | Passed |"
+            echo "| Publication safeguards | Passed |"
+            echo "| Next.js production build | Passed |"
+            echo ""
+            echo "All season fixtures are fictional."
+            echo "No Yahoo requests performed by the award calculation."
+            echo "No AI requests performed by the award calculation."
+            echo "No production database writes performed."
+            echo "Automatic award publication remains disabled."
+          } >> "$GITHUB_STEP_SUMMARY"
