@@ -1,0 +1,62 @@
+
+name: NFL Data Integration Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/nflverse-*.ts"
+      - "lib/league-scoring-settings.ts"
+      - "lib/league-defense-scoring.ts"
+      - "scripts/test-nflverse-live.ts"
+      - ".github/workflows/nflverse-live-test.yml"
+
+  workflow_dispatch:
+    inputs:
+      season:
+        description: "NFL season to verify"
+        required: true
+        default: "2025"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nflverse-live-test
+  cancel-in-progress: true
+
+jobs:
+  verify-nfl-data:
+    name: Verify NFL Data and League Scoring
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 5
+
+    env:
+      NFLVERSE_TEST_SEASON: ${{ inputs.season || '2025' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Execute live NFL integration test
+        run: npx --yes tsx@4.19.3 scripts/test-nflverse-live.ts
