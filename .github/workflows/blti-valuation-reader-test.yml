@@ -1,0 +1,247 @@
+name: BLTI Valuation Reader Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "scripts/test-blti-*.ts"
+      - "supabase/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/blti-valuation-reader-test.yml"
+
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "scripts/test-blti-*.ts"
+      - "supabase/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/blti-valuation-reader-test.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blti-reader-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-reader:
+    name: Verify BLTI Reader
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 10
+
+    env:
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify storage safeguards
+        run: npx --yes tsx@4.19.3 scripts/test-blti-valuation-storage.ts
+
+      - name: Verify fallback safeguards
+        run: npx --yes tsx@4.19.3 scripts/test-blti-valuation-fallback.ts
+
+      - name: Verify valuation reader
+        run: npx --yes tsx@4.19.3 scripts/test-blti-valuation-reader.ts
+
+  verify-reader-database:
+    name: Verify PostgreSQL Reader Infrastructure
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        image: postgres:15
+
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: blti_ci_test_only
+          POSTGRES_DB: blti_test
+
+        ports:
+          - 5432:5432
+
+        options: >-
+          --health-cmd "pg_isready -U postgres -d blti_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: blti_ci_test_only
+      PGDATABASE: blti_test
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Verify isolated database
+        run: |
+          test "$(psql -Atc 'SELECT current_database()')" = "blti_test"
+
+      - name: Create test roles
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          create role anon nologin;
+          create role authenticated nologin;
+          create role service_role nologin bypassrls;
+          SQL
+
+      - name: Apply valuation storage
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/003_blti_valuation_storage.sql
+
+      - name: Apply atomic writer
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/004_blti_atomic_writer.sql
+
+      - name: Apply valuation reader
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/005_blti_valuation_reader.sql
+
+      - name: Verify reader security and empty responses
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          do $$
+          declare
+            v_role text;
+            v_function text;
+          begin
+            if public.blti_read_valuation_datasets(
+              2026, 12, 10
+            ) is distinct from '[]'::jsonb
+            then
+              raise exception 'Unexpected empty dataset response';
+            end if;
+
+            raise notice 'PASS: Empty valuation database';
+
+            if public.blti_read_player_history(
+              'fictional-player', 2026, 25
+            ) is distinct from '[]'::jsonb
+            then
+              raise exception 'Unexpected empty history response';
+            end if;
+
+            raise notice 'PASS: Empty player history';
+
+            foreach v_role in array
+              array['anon','authenticated','service_role']
+            loop
+              foreach v_function in array
+                array[
+                  'public.blti_read_valuation_datasets(integer,integer,integer)',
+                  'public.blti_read_player_history(text,integer,integer)'
+                ]
+              loop
+                if has_function_privilege(
+                  v_role,
+                  v_function,
+                  'EXECUTE'
+                )
+                then
+                  raise exception 'Unexpected reader execution permission';
+                end if;
+              end loop;
+
+              if has_table_privilege(
+                v_role,
+                'public.blti_valuation_datasets',
+                'INSERT'
+              )
+              or has_table_privilege(
+                v_role,
+                'public.blti_valuation_datasets',
+                'UPDATE'
+              )
+              or has_table_privilege(
+                v_role,
+                'public.blti_valuation_datasets',
+                'DELETE'
+              )
+              then
+                raise exception 'Unexpected dataset write permission';
+              end if;
+            end loop;
+
+            raise notice 'PASS: Application reader permissions restricted';
+
+            if not exists (
+              select 1
+              from pg_class c
+              join pg_namespace n
+                on n.oid = c.relnamespace
+              where n.nspname = 'public'
+                and c.relname = 'blti_valuation_datasets'
+                and c.relrowsecurity
+            )
+            then
+              raise exception 'Dataset row level security missing';
+            end if;
+
+            raise notice 'PASS: Dataset row level security';
+          end;
+          $$;
+          SQL
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "## BLTI Reader Database Verification"
+            echo ""
+            echo "| Validation | Result |"
+            echo "|---|---|"
+            echo "| Dataset table migration | Passed |"
+            echo "| Reader function installation | Passed |"
+            echo "| Empty dataset handling | Passed |"
+            echo "| Empty history handling | Passed |"
+            echo "| Restricted execution permissions | Passed |"
+            echo "| Restricted dataset write permissions | Passed |"
+            echo "| Row level security | Passed |"
+            echo ""
+            echo "Production database not accessed."
+          } >> "$GITHUB_STEP_SUMMARY"
