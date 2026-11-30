@@ -1,0 +1,1135 @@
+name: Website Browser Verification
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "lib/**"
+      - "public/**"
+      - "package.json"
+      - "package-lock.json"
+      - "next.config.*"
+      - "tsconfig.json"
+      - ".github/workflows/website-browser-verification.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-browser-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-website:
+    name: Automated Desktop and Mobile Browser Tests
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 30
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install project dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify archive calendar
+        run: |
+          cat > .archive-calendar-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            getSeasonRecaps,
+            getCurrentArchiveSeason,
+            FIRST_SEASON,
+          } from "./app/season-recaps";
+
+          assert.equal(FIRST_SEASON, 2020);
+
+          assert.equal(
+            getCurrentArchiveSeason(
+              new Date("2026-08-31T23:59:59-06:00")
+            ),
+            2025
+          );
+
+          assert.equal(
+            getCurrentArchiveSeason(
+              new Date("2026-09-01T00:00:00-06:00")
+            ),
+            2026
+          );
+
+          assert.equal(
+            getCurrentArchiveSeason(
+              new Date("2027-08-31T23:59:59-06:00")
+            ),
+            2026
+          );
+
+          assert.equal(
+            getCurrentArchiveSeason(
+              new Date("2027-09-01T00:00:00-06:00")
+            ),
+            2027
+          );
+
+          const recaps = getSeasonRecaps(
+            new Date("2026-11-30T12:00:00-07:00")
+          );
+
+          assert.deepEqual(
+            recaps.map(recap => recap.year),
+            [
+              2026,
+              2025,
+              2024,
+              2023,
+              2022,
+              2021,
+              2020,
+            ]
+          );
+
+          assert.equal(
+            new Set(
+              recaps.map(recap => recap.year)
+            ).size,
+            recaps.length
+          );
+
+          console.log(
+            "PASS: September archive rollover."
+          );
+
+          console.log(
+            "PASS: Complete historical season directory."
+          );
+          TS
+
+          npx --yes tsx@4.19.3 \
+            .archive-calendar-ci.ts
+
+          rm -f .archive-calendar-ci.ts
+
+      - name: Build production website
+        run: npm run build
+
+      - name: Install isolated Playwright dependencies
+        run: |
+          mkdir -p "$RUNNER_TEMP/boys-browser"
+
+          npm install \
+            --prefix "$RUNNER_TEMP/boys-browser" \
+            --no-save \
+            --package-lock=false \
+            @playwright/test@1.58.2
+
+          "$RUNNER_TEMP/boys-browser/node_modules/.bin/playwright" \
+            install --with-deps chromium
+
+      - name: Start isolated production server
+        run: |
+          mkdir -p browser-artifacts
+
+          npm run start -- \
+            --hostname 127.0.0.1 \
+            --port 3100 \
+            > browser-artifacts/server.log 2>&1 &
+
+          echo $! > browser-artifacts/server.pid
+
+          for attempt in $(seq 1 60); do
+            if curl \
+              --fail \
+              --silent \
+              http://127.0.0.1:3100/seasons \
+              > /dev/null; then
+              echo "Production server is ready."
+              exit 0
+            fi
+
+            sleep 2
+          done
+
+          cat browser-artifacts/server.log
+
+          echo "Production server failed to start."
+
+          exit 1
+
+      - name: Create automated browser test suite
+        run: |
+          cat > "$RUNNER_TEMP/boys-browser/playwright.config.cjs" <<'JS'
+          const {
+            defineConfig,
+            devices,
+          } = require("@playwright/test");
+
+          const path = require("node:path");
+
+          const artifactRoot = path.join(
+            process.env.GITHUB_WORKSPACE,
+            "browser-artifacts"
+          );
+
+          module.exports = defineConfig({
+            testDir: "./tests",
+
+            fullyParallel: false,
+
+            workers: 1,
+
+            retries: 0,
+
+            timeout: 45000,
+
+            expect: {
+              timeout: 10000,
+            },
+
+            outputDir: path.join(
+              artifactRoot,
+              "test-results"
+            ),
+
+            reporter: [
+              ["list"],
+              [
+                "html",
+                {
+                  outputFolder: path.join(
+                    artifactRoot,
+                    "html-report"
+                  ),
+                  open: "never",
+                },
+              ],
+            ],
+
+            use: {
+              baseURL:
+                "http://127.0.0.1:3100",
+
+              screenshot:
+                "only-on-failure",
+
+              trace:
+                "retain-on-failure",
+            },
+
+            projects: [
+              {
+                name: "Desktop Chromium",
+
+                use: {
+                  ...devices["Desktop Chrome"],
+
+                  viewport: {
+                    width: 1440,
+                    height: 1000,
+                  },
+                },
+              },
+              {
+                name: "Mobile Chromium",
+
+                use: {
+                  ...devices["Pixel 7"],
+
+                  browserName: "chromium",
+                },
+              },
+            ],
+          });
+          JS
+
+          mkdir -p \
+            "$RUNNER_TEMP/boys-browser/tests"
+
+          cat > "$RUNNER_TEMP/boys-browser/tests/website.spec.cjs" <<'JS'
+          const {
+            test,
+            expect,
+          } = require("@playwright/test");
+
+          const runtimeErrors =
+            new WeakMap();
+
+          test.beforeEach(
+            async ({ page, context }) => {
+              const errors = [];
+
+              runtimeErrors.set(
+                page,
+                errors
+              );
+
+              page.on(
+                "pageerror",
+                error => {
+                  errors.push(
+                    error.message
+                  );
+                }
+              );
+
+              // Browser requests to external
+              // services are blocked.
+              //
+              // No Yahoo authentication,
+              // Supabase production data,
+              // AI requests or email services.
+
+              await context.route(
+                "**/*",
+                async route => {
+                  const url = new URL(
+                    route.request().url()
+                  );
+
+                  if (
+                    url.hostname ===
+                      "127.0.0.1" ||
+                    url.hostname ===
+                      "localhost"
+                  ) {
+                    await route.continue();
+                  } else {
+                    await route.abort();
+                  }
+                }
+              );
+            }
+          );
+
+          test.afterEach(
+            async ({ page }) => {
+              expect(
+                runtimeErrors.get(page),
+                "Unexpected browser runtime errors"
+              ).toEqual([]);
+            }
+          );
+
+          async function openPage(
+            page,
+            path
+          ) {
+            const response =
+              await page.goto(path, {
+                waitUntil: "domcontentloaded",
+              });
+
+            expect(
+              response,
+              `Missing response for ${path}`
+            ).not.toBeNull();
+
+            expect(
+              response.status(),
+              `Unexpected status for ${path}`
+            ).toBe(200);
+
+            await expect(
+              page.locator("main").first()
+            ).toBeVisible();
+          }
+
+          function main(page) {
+            return page.locator("main").first();
+          }
+
+          function playerCards(page) {
+            return page.locator(
+              ".psc-grid .psc-award"
+            );
+          }
+
+          function archiveCards(page) {
+            return page.getByTestId(
+              "season-archive-card"
+            );
+          }
+
+          test(
+            "Annual awards page exposes all three collections",
+            async ({ page }) => {
+              await openPage(
+                page,
+                "/awards"
+              );
+
+              await expect(
+                main(page).getByRole(
+                  "heading",
+                  {
+                    name: "THE ANNUAL AWARDS",
+                    exact: true,
+                  }
+                )
+              ).toBeVisible();
+
+              const collections = [
+                "/awards/weekly",
+                "/awards/managers",
+                "/awards/players",
+              ];
+
+              for (const href of collections) {
+                await expect(
+                  main(page)
+                    .locator(`a[href="${href}"]`)
+                    .first()
+                ).toBeVisible();
+              }
+
+              await expect(
+                main(page).getByText(
+                  "GOAT TROPHY RULES"
+                )
+              ).toBeVisible();
+
+              await expect(
+                main(page).getByText(
+                  "BUM TROPHY RULES"
+                )
+              ).toBeVisible();
+
+              await main(page)
+                .locator(
+                  'a[href="/awards/players"]'
+                )
+                .first()
+                .click();
+
+              await expect(page).toHaveURL(
+                /\/awards\/players\/?$/
+              );
+
+              await expect(
+                main(page).getByRole(
+                  "heading",
+                  {
+                    name: "PLAYER SUPERLATIVES",
+                    exact: true,
+                  }
+                )
+              ).toBeVisible();
+            }
+          );
+
+          test(
+            "Player superlatives display ten pending categories",
+            async ({ page }) => {
+              await openPage(
+                page,
+                "/awards/players"
+              );
+
+              await expect(
+                playerCards(page)
+              ).toHaveCount(10);
+
+              await expect(
+                main(page).getByText(
+                  "PLAYER SUPERLATIVES PENDING",
+                  { exact: true }
+                )
+              ).toBeVisible();
+
+              await expect(
+                page.locator(
+                  ".psc-player-name"
+                )
+              ).toHaveCount(0);
+
+              await expect(
+                page.locator(
+                  ".psc-value"
+                )
+              ).toHaveCount(0);
+
+              await expect(
+                main(page).getByText(
+                  "AWAITING VERIFIED RESULTS",
+                  { exact: true }
+                )
+              ).toHaveCount(10);
+            }
+          );
+
+          test(
+            "Player position and scope filters work",
+            async ({ page }) => {
+              await openPage(
+                page,
+                "/awards/players"
+              );
+
+              const reset =
+                main(page).getByRole(
+                  "button",
+                  {
+                    name: "Reset Filters",
+                    exact: true,
+                  }
+                );
+
+              await main(page)
+                .getByLabel(
+                  "POSITION",
+                  { exact: true }
+                )
+                .selectOption("QB");
+
+              await expect(
+                playerCards(page)
+              ).toHaveCount(5);
+
+              await reset.click();
+
+              await expect(
+                playerCards(page)
+              ).toHaveCount(10);
+
+              const scope =
+                main(page).getByLabel(
+                  "STATISTICAL SCOPE",
+                  { exact: true }
+                );
+
+              await scope.selectOption(
+                "regular-season"
+              );
+
+              await expect(
+                playerCards(page)
+              ).toHaveCount(1);
+
+              await expect(
+                playerCards(page).first()
+              ).toContainText(
+                "Most Consistent Player"
+              );
+
+              await scope.selectOption(
+                "playoffs"
+              );
+
+              await expect(
+                playerCards(page)
+              ).toHaveCount(1);
+
+              await expect(
+                playerCards(page).first()
+              ).toContainText(
+                "Best Playoff Performer"
+              );
+
+              await scope.selectOption(
+                "combined"
+              );
+
+              await expect(
+                playerCards(page)
+              ).toHaveCount(8);
+
+              await reset.click();
+
+              await expect(
+                playerCards(page)
+              ).toHaveCount(10);
+            }
+          );
+
+          test(
+            "Player season and category filters work",
+            async ({ page }) => {
+              await openPage(
+                page,
+                "/awards/players"
+              );
+
+              await main(page)
+                .getByLabel(
+                  "SEASON",
+                  { exact: true }
+                )
+                .selectOption("2020");
+
+              await expect(
+                playerCards(page)
+              ).toHaveCount(10);
+
+              await main(page)
+                .getByLabel(
+                  "SUPERLATIVE CATEGORY",
+                  { exact: true }
+                )
+                .selectOption(
+                  "best-weekly-performance"
+                );
+
+              await expect(
+                playerCards(page)
+              ).toHaveCount(1);
+
+              await expect(
+                playerCards(page).first()
+              ).toContainText(
+                "Best Individual Weekly Performance"
+              );
+
+              await main(page)
+                .getByRole(
+                  "button",
+                  {
+                    name: "Reset Filters",
+                    exact: true,
+                  }
+                )
+                .click();
+
+              await expect(
+                playerCards(page)
+              ).toHaveCount(10);
+
+              await expect(
+                main(page).getByLabel(
+                  "SEASON",
+                  { exact: true }
+                )
+              ).toHaveValue("all");
+            }
+          );
+
+          test(
+            "Historical awards navigation is functional",
+            async ({ page }) => {
+              const routes = [
+                "/awards/weekly",
+                "/awards/managers",
+                "/awards/players",
+              ];
+
+              for (const route of routes) {
+                await openPage(
+                  page,
+                  "/awards"
+                );
+
+                await main(page)
+                  .locator(
+                    `a[href="${route}"]`
+                  )
+                  .first()
+                  .click();
+
+                await expect(page).toHaveURL(
+                  url =>
+                    url.pathname.replace(
+                      /\/$/,
+                      ""
+                    ) === route
+                );
+
+                await expect(
+                  main(page)
+                    .getByRole("heading", {
+                      level: 1,
+                    })
+                    .first()
+                ).toBeVisible();
+              }
+            }
+          );
+
+          test(
+            "Season archive directory loads historical years",
+            async ({ page }) => {
+              await openPage(
+                page,
+                "/seasons"
+              );
+
+              await expect(
+                main(page).getByRole(
+                  "heading",
+                  {
+                    name: "SEASON ARCHIVES",
+                    exact: true,
+                  }
+                )
+              ).toBeVisible();
+
+              const cards =
+                archiveCards(page);
+
+              await expect(
+                cards.last()
+              ).toHaveAttribute(
+                "data-season",
+                "2020"
+              );
+
+              const years =
+                await cards.evaluateAll(
+                  elements =>
+                    elements.map(
+                      element =>
+                        Number(
+                          element.getAttribute(
+                            "data-season"
+                          )
+                        )
+                    )
+                );
+
+              expect(
+                years.length
+              ).toBeGreaterThanOrEqual(7);
+
+              expect(
+                new Set(years).size
+              ).toBe(years.length);
+
+              expect(years).toEqual(
+                [...years].sort(
+                  (a, b) => b - a
+                )
+              );
+
+              expect(years).toEqual(
+                Array.from(
+                  {
+                    length:
+                      years[0] - 2020 + 1,
+                  },
+                  (_, index) =>
+                    years[0] - index
+                )
+              );
+            }
+          );
+
+          test(
+            "Archive search and sorting work",
+            async ({ page }) => {
+              await openPage(
+                page,
+                "/seasons"
+              );
+
+              const originalCount =
+                await archiveCards(page).count();
+
+              const search =
+                main(page).getByLabel(
+                  "SEARCH SEASONS",
+                  { exact: true }
+                );
+
+              await search.fill("2020");
+
+              await expect(
+                archiveCards(page)
+              ).toHaveCount(1);
+
+              await expect(
+                archiveCards(page).first()
+              ).toHaveAttribute(
+                "data-season",
+                "2020"
+              );
+
+              await search.fill(
+                "no-matching-season-9999"
+              );
+
+              await expect(
+                archiveCards(page)
+              ).toHaveCount(0);
+
+              await expect(
+                page.getByTestId(
+                  "archive-empty"
+                )
+              ).toBeVisible();
+
+              await main(page)
+                .getByRole(
+                  "button",
+                  {
+                    name: "Reset Filters",
+                    exact: true,
+                  }
+                )
+                .click();
+
+              await expect(
+                archiveCards(page)
+              ).toHaveCount(originalCount);
+
+              await main(page)
+                .getByLabel(
+                  "SORT SEASONS",
+                  { exact: true }
+                )
+                .selectOption("oldest");
+
+              await expect(
+                archiveCards(page).first()
+              ).toHaveAttribute(
+                "data-season",
+                "2020"
+              );
+
+              await main(page)
+                .getByLabel(
+                  "SORT SEASONS",
+                  { exact: true }
+                )
+                .selectOption("newest");
+
+              await expect(
+                archiveCards(page).last()
+              ).toHaveAttribute(
+                "data-season",
+                "2020"
+              );
+            }
+          );
+
+          test(
+            "Documentary status filters work",
+            async ({ page }) => {
+              await openPage(
+                page,
+                "/seasons"
+              );
+
+              const allCount =
+                await archiveCards(page).count();
+
+              const status =
+                main(page).getByLabel(
+                  "DOCUMENTARY STATUS",
+                  { exact: true }
+                );
+
+              await status.selectOption(
+                "available"
+              );
+
+              await expect(
+                archiveCards(page)
+              ).toHaveCount(0);
+
+              await expect(
+                page.getByTestId(
+                  "archive-empty"
+                )
+              ).toBeVisible();
+
+              await status.selectOption(
+                "pending"
+              );
+
+              await expect(
+                archiveCards(page)
+              ).toHaveCount(allCount);
+
+              await main(page)
+                .getByRole(
+                  "button",
+                  {
+                    name: "Reset Filters",
+                    exact: true,
+                  }
+                )
+                .click();
+
+              await expect(status)
+                .toHaveValue("all");
+            }
+          );
+
+          test(
+            "Season detail navigation works",
+            async ({ page }) => {
+              await openPage(
+                page,
+                "/seasons"
+              );
+
+              await archiveCards(page)
+                .filter({
+                  has: page.locator(
+                    'a[href="/seasons/2020"]'
+                  ),
+                })
+                .getByRole("link")
+                .click();
+
+              await expect(page).toHaveURL(
+                /\/seasons\/2020\/?$/
+              );
+
+              await expect(
+                main(page).getByRole(
+                  "heading",
+                  {
+                    name: "2020 SEASON ARCHIVE",
+                    exact: true,
+                  }
+                )
+              ).toBeVisible();
+
+              for (const id of [
+                "season-finale",
+                "season-overview",
+                "standings",
+                "playoffs",
+                "season-awards",
+                "hall-of-shame",
+              ]) {
+                await expect(
+                  page.locator(`#${id}`)
+                ).toHaveCount(1);
+              }
+
+              await main(page)
+                .locator(
+                  'nav[aria-label="Season navigation"]'
+                )
+                .getByRole("link", {
+                  name: "All Seasons",
+                  exact: true,
+                })
+                .click();
+
+              await expect(page).toHaveURL(
+                /\/seasons\/?$/
+              );
+            }
+          );
+
+          test(
+            "Invalid historical year returns not found",
+            async ({ page }) => {
+              const response =
+                await page.goto(
+                  "/seasons/1900"
+                );
+
+              expect(
+                response
+              ).not.toBeNull();
+
+              expect(
+                response.status()
+              ).toBe(404);
+            }
+          );
+
+          test(
+            "Historical collection links resolve",
+            async ({ page }) => {
+              const routes = [
+                "/awards",
+                "/awards/weekly",
+                "/awards/managers",
+                "/awards/players",
+                "/rafters",
+                "/records",
+                "/newsletters",
+              ];
+
+              await openPage(
+                page,
+                "/seasons"
+              );
+
+              const collections =
+                page.getByRole(
+                  "region",
+                  {
+                    name: "Historical collections",
+                  }
+                );
+
+              for (const route of routes) {
+                await expect(
+                  collections.locator(
+                    `a[href="${route}"]`
+                  )
+                ).toBeVisible();
+              }
+
+              for (const route of routes) {
+                await openPage(
+                  page,
+                  route
+                );
+              }
+            }
+          );
+
+          test(
+            "New archive and player cards fit the viewport",
+            async ({ page }) => {
+              for (const route of [
+                "/seasons",
+                "/awards/players",
+              ]) {
+                await openPage(
+                  page,
+                  route
+                );
+
+                const selector =
+                  route === "/seasons"
+                    ? ".hsd-season"
+                    : ".psc-award";
+
+                const overflowing =
+                  await page.locator(
+                    selector
+                  ).evaluateAll(
+                    elements =>
+                      elements.filter(
+                        element => {
+                          const bounds =
+                            element
+                              .getBoundingClientRect();
+
+                          return (
+                            bounds.left < -2 ||
+                            bounds.right >
+                              window.innerWidth + 2
+                          );
+                        }
+                      ).length
+                  );
+
+                expect(
+                  overflowing,
+                  `Overflowing cards on ${route}`
+                ).toBe(0);
+              }
+            }
+          );
+          JS
+
+      - name: Execute desktop and mobile browser tests
+        run: |
+          cd "$RUNNER_TEMP/boys-browser"
+
+          ./node_modules/.bin/playwright test \
+            --config=playwright.config.cjs
+
+      - name: Upload browser verification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: website-browser-verification
+          path: browser-artifacts/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Publish successful verification summary
+        if: success()
+        run: |
+          {
+            echo "# Website Browser Verification"
+            echo ""
+            echo "All automated browser tests passed."
+            echo ""
+            echo "| Verification | Result |"
+            echo "|---|---|"
+            echo "| TypeScript | Passed |"
+            echo "| Archive calendar rollover | Passed |"
+            echo "| Production build | Passed |"
+            echo "| Desktop Chromium | Passed |"
+            echo "| Mobile Chromium | Passed |"
+            echo "| Annual awards navigation | Passed |"
+            echo "| Weekly Trophy Room navigation | Passed |"
+            echo "| Manager Superlatives navigation | Passed |"
+            echo "| Player Superlatives navigation | Passed |"
+            echo "| Player category counts | Passed |"
+            echo "| Player position filtering | Passed |"
+            echo "| Player scope filtering | Passed |"
+            echo "| Player season filtering | Passed |"
+            echo "| Player category filtering | Passed |"
+            echo "| Player filter reset | Passed |"
+            echo "| Unverified player result protection | Passed |"
+            echo "| Historical season directory | Passed |"
+            echo "| Archive search | Passed |"
+            echo "| Archive sorting | Passed |"
+            echo "| Documentary filtering | Passed |"
+            echo "| Individual season navigation | Passed |"
+            echo "| Invalid year handling | Passed |"
+            echo "| Historical collection links | Passed |"
+            echo "| Archive and player card viewport fit | Passed |"
+            echo "| Browser runtime errors | None detected |"
+            echo ""
+            echo "## Environment"
+            echo ""
+            echo "- Isolated local production build."
+            echo "- External browser requests blocked."
+            echo "- No production credentials supplied."
+            echo "- No live Yahoo integration."
+            echo "- No production publication."
+            echo "- Browser reports retained for 14 days."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish failed verification summary
+        if: failure()
+        run: |
+          {
+            echo "# Website Browser Verification Failed"
+            echo ""
+            echo "One or more verification steps failed."
+            echo ""
+            echo "Inspect the failed step and download"
+            echo "the website-browser-verification artifact"
+            echo "for available screenshots, traces,"
+            echo "HTML reports and server logs."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop isolated production server
+        if: always()
+        run: |
+          if [ -f browser-artifacts/server.pid ]; then
+            kill "$(cat browser-artifacts/server.pid)" \
+              2>/dev/null || true
+          fi
