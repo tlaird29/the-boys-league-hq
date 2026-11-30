@@ -74,33 +74,19 @@ jobs:
 
           assert.equal(FIRST_SEASON, 2020);
 
-          assert.equal(
-            getCurrentArchiveSeason(
-              new Date("2026-08-31T23:59:59-06:00")
-            ),
-            2025
-          );
+          const boundaries = [
+            ["2026-08-31T23:59:59-06:00", 2025],
+            ["2026-09-01T00:00:00-06:00", 2026],
+            ["2027-08-31T23:59:59-06:00", 2026],
+            ["2027-09-01T00:00:00-06:00", 2027],
+          ] as const;
 
-          assert.equal(
-            getCurrentArchiveSeason(
-              new Date("2026-09-01T00:00:00-06:00")
-            ),
-            2026
-          );
-
-          assert.equal(
-            getCurrentArchiveSeason(
-              new Date("2027-08-31T23:59:59-06:00")
-            ),
-            2026
-          );
-
-          assert.equal(
-            getCurrentArchiveSeason(
-              new Date("2027-09-01T00:00:00-06:00")
-            ),
-            2027
-          );
+          for (const [date, expected] of boundaries) {
+            assert.equal(
+              getCurrentArchiveSeason(new Date(date)),
+              expected
+            );
+          }
 
           const recaps = getSeasonRecaps(
             new Date("2026-11-30T12:00:00-07:00")
@@ -108,35 +94,19 @@ jobs:
 
           assert.deepEqual(
             recaps.map(recap => recap.year),
-            [
-              2026,
-              2025,
-              2024,
-              2023,
-              2022,
-              2021,
-              2020,
-            ]
+            [2026, 2025, 2024, 2023, 2022, 2021, 2020]
           );
 
           assert.equal(
-            new Set(
-              recaps.map(recap => recap.year)
-            ).size,
+            new Set(recaps.map(recap => recap.year)).size,
             recaps.length
           );
 
-          console.log(
-            "PASS: September archive rollover."
-          );
-
-          console.log(
-            "PASS: Complete historical season directory."
-          );
+          console.log("PASS: September archive rollover.");
+          console.log("PASS: Complete historical season directory.");
           TS
 
-          npx --yes tsx@4.19.3 \
-            .archive-calendar-ci.ts
+          npx --yes tsx@4.19.3 .archive-calendar-ci.ts
 
           rm -f .archive-calendar-ci.ts
 
@@ -181,9 +151,7 @@ jobs:
           done
 
           cat browser-artifacts/server.log
-
           echo "Production server failed to start."
-
           exit 1
 
       - name: Create automated browser test suite
@@ -236,14 +204,15 @@ jobs:
             ],
 
             use: {
-              baseURL:
-                "http://127.0.0.1:3100",
+              baseURL: "http://127.0.0.1:3100",
 
-              screenshot:
-                "only-on-failure",
+              actionTimeout: 10000,
 
-              trace:
-                "retain-on-failure",
+              navigationTimeout: 15000,
+
+              screenshot: "only-on-failure",
+
+              trace: "retain-on-failure",
             },
 
             projects: [
@@ -272,8 +241,7 @@ jobs:
           });
           JS
 
-          mkdir -p \
-            "$RUNNER_TEMP/boys-browser/tests"
+          mkdir -p "$RUNNER_TEMP/boys-browser/tests"
 
           cat > "$RUNNER_TEMP/boys-browser/tests/website.spec.cjs" <<'JS'
           const {
@@ -281,73 +249,52 @@ jobs:
             expect,
           } = require("@playwright/test");
 
-          const runtimeErrors =
-            new WeakMap();
+          const runtimeErrors = new WeakMap();
 
-          test.beforeEach(
-            async ({ page, context }) => {
-              const errors = [];
+          test.beforeEach(async ({ page, context }) => {
+            const errors = [];
 
-              runtimeErrors.set(
-                page,
-                errors
+            runtimeErrors.set(page, errors);
+
+            page.on("pageerror", error => {
+              errors.push(error.message);
+            });
+
+            // Prevent external browser requests.
+            // No live Yahoo authentication,
+            // production Supabase data, AI or email.
+
+            await context.route("**/*", async route => {
+              const url = new URL(
+                route.request().url()
               );
 
-              page.on(
-                "pageerror",
-                error => {
-                  errors.push(
-                    error.message
-                  );
-                }
-              );
+              if (
+                url.hostname === "127.0.0.1" ||
+                url.hostname === "localhost"
+              ) {
+                await route.continue();
+              } else {
+                await route.abort();
+              }
+            });
+          });
 
-              // Browser requests to external
-              // services are blocked.
-              //
-              // No Yahoo authentication,
-              // Supabase production data,
-              // AI requests or email services.
+          test.afterEach(async ({ page }) => {
+            expect(
+              runtimeErrors.get(page),
+              "Unexpected browser runtime errors"
+            ).toEqual([]);
+          });
 
-              await context.route(
-                "**/*",
-                async route => {
-                  const url = new URL(
-                    route.request().url()
-                  );
+          function main(page) {
+            return page.locator("main").first();
+          }
 
-                  if (
-                    url.hostname ===
-                      "127.0.0.1" ||
-                    url.hostname ===
-                      "localhost"
-                  ) {
-                    await route.continue();
-                  } else {
-                    await route.abort();
-                  }
-                }
-              );
-            }
-          );
-
-          test.afterEach(
-            async ({ page }) => {
-              expect(
-                runtimeErrors.get(page),
-                "Unexpected browser runtime errors"
-              ).toEqual([]);
-            }
-          );
-
-          async function openPage(
-            page,
-            path
-          ) {
-            const response =
-              await page.goto(path, {
-                waitUntil: "domcontentloaded",
-              });
+          async function openPage(page, path) {
+            const response = await page.goto(path, {
+              waitUntil: "domcontentloaded",
+            });
 
             expect(
               response,
@@ -359,13 +306,7 @@ jobs:
               `Unexpected status for ${path}`
             ).toBe(200);
 
-            await expect(
-              page.locator("main").first()
-            ).toBeVisible();
-          }
-
-          function main(page) {
-            return page.locator("main").first();
+            await expect(main(page)).toBeVisible();
           }
 
           function playerCards(page) {
@@ -380,31 +321,121 @@ jobs:
             );
           }
 
+          function resetButton(page) {
+            return main(page).getByRole("button", {
+              name: "Reset Filters",
+              exact: true,
+            });
+          }
+
+          // The production components wrap their
+          // dropdowns inside label elements.
+          //
+          // Read the visible label text separately
+          // from the nested select option text.
+          //
+          // This avoids exact accessible-label
+          // matching failures caused by nested
+          // option labels.
+
+          async function findFilter(
+            page,
+            labelText,
+            controlType = "select"
+          ) {
+            const labels = main(page)
+              .locator("label")
+              .filter({
+                has: page.locator(controlType),
+              });
+
+            const matchingIndexes =
+              await labels.evaluateAll(
+                (elements, expected) => {
+                  return elements
+                    .map((element, index) => {
+                      const copy =
+                        element.cloneNode(true);
+
+                      copy.querySelectorAll(
+                        "select, input, textarea, button"
+                      ).forEach(control => {
+                        control.remove();
+                      });
+
+                      const text = (
+                        copy.textContent || ""
+                      )
+                        .replace(/\s+/g, " ")
+                        .trim()
+                        .toUpperCase();
+
+                      return text === expected
+                        ? index
+                        : -1;
+                    })
+                    .filter(index => index >= 0);
+                },
+                labelText
+                  .trim()
+                  .toUpperCase()
+              );
+
+            expect(
+              matchingIndexes.length,
+              `Expected one filter labeled ${labelText}`
+            ).toBe(1);
+
+            const control = labels
+              .nth(matchingIndexes[0])
+              .locator(controlType);
+
+            await expect(
+              control,
+              `Filter ${labelText} must exist`
+            ).toHaveCount(1);
+
+            await expect(control).toBeVisible();
+
+            await expect(control).toBeEnabled();
+
+            return control;
+          }
+
+          async function selectFilter(
+            page,
+            labelText,
+            value
+          ) {
+            const control = await findFilter(
+              page,
+              labelText
+            );
+
+            await control.selectOption(value);
+
+            await expect(control).toHaveValue(value);
+
+            return control;
+          }
+
           test(
             "Annual awards page exposes all three collections",
             async ({ page }) => {
-              await openPage(
-                page,
-                "/awards"
-              );
+              await openPage(page, "/awards");
 
               await expect(
-                main(page).getByRole(
-                  "heading",
-                  {
-                    name: "THE ANNUAL AWARDS",
-                    exact: true,
-                  }
-                )
+                main(page).getByRole("heading", {
+                  name: "THE ANNUAL AWARDS",
+                  exact: true,
+                })
               ).toBeVisible();
 
-              const collections = [
+              for (const href of [
                 "/awards/weekly",
                 "/awards/managers",
                 "/awards/players",
-              ];
-
-              for (const href of collections) {
+              ]) {
                 await expect(
                   main(page)
                     .locator(`a[href="${href}"]`)
@@ -436,13 +467,10 @@ jobs:
               );
 
               await expect(
-                main(page).getByRole(
-                  "heading",
-                  {
-                    name: "PLAYER SUPERLATIVES",
-                    exact: true,
-                  }
-                )
+                main(page).getByRole("heading", {
+                  name: "PLAYER SUPERLATIVES",
+                  exact: true,
+                })
               ).toBeVisible();
             }
           );
@@ -467,15 +495,11 @@ jobs:
               ).toBeVisible();
 
               await expect(
-                page.locator(
-                  ".psc-player-name"
-                )
+                page.locator(".psc-player-name")
               ).toHaveCount(0);
 
               await expect(
-                page.locator(
-                  ".psc-value"
-                )
+                page.locator(".psc-value")
               ).toHaveCount(0);
 
               await expect(
@@ -495,39 +519,25 @@ jobs:
                 "/awards/players"
               );
 
-              const reset =
-                main(page).getByRole(
-                  "button",
-                  {
-                    name: "Reset Filters",
-                    exact: true,
-                  }
-                );
-
-              await main(page)
-                .getByLabel(
-                  "POSITION",
-                  { exact: true }
-                )
-                .selectOption("QB");
+              await selectFilter(
+                page,
+                "POSITION",
+                "QB"
+              );
 
               await expect(
                 playerCards(page)
               ).toHaveCount(5);
 
-              await reset.click();
+              await resetButton(page).click();
 
               await expect(
                 playerCards(page)
               ).toHaveCount(10);
 
-              const scope =
-                main(page).getByLabel(
-                  "STATISTICAL SCOPE",
-                  { exact: true }
-                );
-
-              await scope.selectOption(
+              await selectFilter(
+                page,
+                "STATISTICAL SCOPE",
                 "regular-season"
               );
 
@@ -541,7 +551,9 @@ jobs:
                 "Most Consistent Player"
               );
 
-              await scope.selectOption(
+              await selectFilter(
+                page,
+                "STATISTICAL SCOPE",
                 "playoffs"
               );
 
@@ -555,7 +567,9 @@ jobs:
                 "Best Playoff Performer"
               );
 
-              await scope.selectOption(
+              await selectFilter(
+                page,
+                "STATISTICAL SCOPE",
                 "combined"
               );
 
@@ -563,7 +577,7 @@ jobs:
                 playerCards(page)
               ).toHaveCount(8);
 
-              await reset.click();
+              await resetButton(page).click();
 
               await expect(
                 playerCards(page)
@@ -579,25 +593,21 @@ jobs:
                 "/awards/players"
               );
 
-              await main(page)
-                .getByLabel(
-                  "SEASON",
-                  { exact: true }
-                )
-                .selectOption("2020");
+              await selectFilter(
+                page,
+                "SEASON",
+                "2020"
+              );
 
               await expect(
                 playerCards(page)
               ).toHaveCount(10);
 
-              await main(page)
-                .getByLabel(
-                  "SUPERLATIVE CATEGORY",
-                  { exact: true }
-                )
-                .selectOption(
-                  "best-weekly-performance"
-                );
+              await selectFilter(
+                page,
+                "SUPERLATIVE CATEGORY",
+                "best-weekly-performance"
+              );
 
               await expect(
                 playerCards(page)
@@ -609,48 +619,33 @@ jobs:
                 "Best Individual Weekly Performance"
               );
 
-              await main(page)
-                .getByRole(
-                  "button",
-                  {
-                    name: "Reset Filters",
-                    exact: true,
-                  }
-                )
-                .click();
+              await resetButton(page).click();
 
               await expect(
                 playerCards(page)
               ).toHaveCount(10);
 
-              await expect(
-                main(page).getByLabel(
-                  "SEASON",
-                  { exact: true }
-                )
-              ).toHaveValue("all");
+              const season = await findFilter(
+                page,
+                "SEASON"
+              );
+
+              await expect(season).toHaveValue("all");
             }
           );
 
           test(
             "Historical awards navigation is functional",
             async ({ page }) => {
-              const routes = [
+              for (const route of [
                 "/awards/weekly",
                 "/awards/managers",
                 "/awards/players",
-              ];
-
-              for (const route of routes) {
-                await openPage(
-                  page,
-                  "/awards"
-                );
+              ]) {
+                await openPage(page, "/awards");
 
                 await main(page)
-                  .locator(
-                    `a[href="${route}"]`
-                  )
+                  .locator(`a[href="${route}"]`)
                   .first()
                   .click();
 
@@ -676,23 +671,16 @@ jobs:
           test(
             "Season archive directory loads historical years",
             async ({ page }) => {
-              await openPage(
-                page,
-                "/seasons"
-              );
+              await openPage(page, "/seasons");
 
               await expect(
-                main(page).getByRole(
-                  "heading",
-                  {
-                    name: "SEASON ARCHIVES",
-                    exact: true,
-                  }
-                )
+                main(page).getByRole("heading", {
+                  name: "SEASON ARCHIVES",
+                  exact: true,
+                })
               ).toBeVisible();
 
-              const cards =
-                archiveCards(page);
+              const cards = archiveCards(page);
 
               await expect(
                 cards.last()
@@ -704,13 +692,12 @@ jobs:
               const years =
                 await cards.evaluateAll(
                   elements =>
-                    elements.map(
-                      element =>
-                        Number(
-                          element.getAttribute(
-                            "data-season"
-                          )
+                    elements.map(element =>
+                      Number(
+                        element.getAttribute(
+                          "data-season"
                         )
+                      )
                     )
                 );
 
@@ -723,19 +710,15 @@ jobs:
               ).toBe(years.length);
 
               expect(years).toEqual(
-                [...years].sort(
-                  (a, b) => b - a
-                )
+                [...years].sort((a, b) => b - a)
               );
 
               expect(years).toEqual(
                 Array.from(
                   {
-                    length:
-                      years[0] - 2020 + 1,
+                    length: years[0] - 2020 + 1,
                   },
-                  (_, index) =>
-                    years[0] - index
+                  (_, index) => years[0] - index
                 )
               );
             }
@@ -744,19 +727,15 @@ jobs:
           test(
             "Archive search and sorting work",
             async ({ page }) => {
-              await openPage(
-                page,
-                "/seasons"
-              );
+              await openPage(page, "/seasons");
 
               const originalCount =
                 await archiveCards(page).count();
 
-              const search =
-                main(page).getByLabel(
-                  "SEARCH SEASONS",
-                  { exact: true }
-                );
+              const search = main(page).getByLabel(
+                "SEARCH SEASONS",
+                { exact: true }
+              );
 
               await search.fill("2020");
 
@@ -780,31 +759,20 @@ jobs:
               ).toHaveCount(0);
 
               await expect(
-                page.getByTestId(
-                  "archive-empty"
-                )
+                page.getByTestId("archive-empty")
               ).toBeVisible();
 
-              await main(page)
-                .getByRole(
-                  "button",
-                  {
-                    name: "Reset Filters",
-                    exact: true,
-                  }
-                )
-                .click();
+              await resetButton(page).click();
 
               await expect(
                 archiveCards(page)
               ).toHaveCount(originalCount);
 
-              await main(page)
-                .getByLabel(
-                  "SORT SEASONS",
-                  { exact: true }
-                )
-                .selectOption("oldest");
+              await selectFilter(
+                page,
+                "SORT SEASONS",
+                "oldest"
+              );
 
               await expect(
                 archiveCards(page).first()
@@ -813,12 +781,11 @@ jobs:
                 "2020"
               );
 
-              await main(page)
-                .getByLabel(
-                  "SORT SEASONS",
-                  { exact: true }
-                )
-                .selectOption("newest");
+              await selectFilter(
+                page,
+                "SORT SEASONS",
+                "newest"
+              );
 
               await expect(
                 archiveCards(page).last()
@@ -832,21 +799,14 @@ jobs:
           test(
             "Documentary status filters work",
             async ({ page }) => {
-              await openPage(
-                page,
-                "/seasons"
-              );
+              await openPage(page, "/seasons");
 
               const allCount =
                 await archiveCards(page).count();
 
-              const status =
-                main(page).getByLabel(
-                  "DOCUMENTARY STATUS",
-                  { exact: true }
-                );
-
-              await status.selectOption(
+              await selectFilter(
+                page,
+                "DOCUMENTARY STATUS",
                 "available"
               );
 
@@ -855,12 +815,12 @@ jobs:
               ).toHaveCount(0);
 
               await expect(
-                page.getByTestId(
-                  "archive-empty"
-                )
+                page.getByTestId("archive-empty")
               ).toBeVisible();
 
-              await status.selectOption(
+              await selectFilter(
+                page,
+                "DOCUMENTARY STATUS",
                 "pending"
               );
 
@@ -868,28 +828,21 @@ jobs:
                 archiveCards(page)
               ).toHaveCount(allCount);
 
-              await main(page)
-                .getByRole(
-                  "button",
-                  {
-                    name: "Reset Filters",
-                    exact: true,
-                  }
-                )
-                .click();
+              await resetButton(page).click();
 
-              await expect(status)
-                .toHaveValue("all");
+              const status = await findFilter(
+                page,
+                "DOCUMENTARY STATUS"
+              );
+
+              await expect(status).toHaveValue("all");
             }
           );
 
           test(
             "Season detail navigation works",
             async ({ page }) => {
-              await openPage(
-                page,
-                "/seasons"
-              );
+              await openPage(page, "/seasons");
 
               await archiveCards(page)
                 .filter({
@@ -905,13 +858,10 @@ jobs:
               );
 
               await expect(
-                main(page).getByRole(
-                  "heading",
-                  {
-                    name: "2020 SEASON ARCHIVE",
-                    exact: true,
-                  }
-                )
+                main(page).getByRole("heading", {
+                  name: "2020 SEASON ARCHIVE",
+                  exact: true,
+                })
               ).toBeVisible();
 
               for (const id of [
@@ -946,18 +896,13 @@ jobs:
           test(
             "Invalid historical year returns not found",
             async ({ page }) => {
-              const response =
-                await page.goto(
-                  "/seasons/1900"
-                );
+              const response = await page.goto(
+                "/seasons/1900"
+              );
 
-              expect(
-                response
-              ).not.toBeNull();
+              expect(response).not.toBeNull();
 
-              expect(
-                response.status()
-              ).toBe(404);
+              expect(response.status()).toBe(404);
             }
           );
 
@@ -974,18 +919,14 @@ jobs:
                 "/newsletters",
               ];
 
-              await openPage(
-                page,
-                "/seasons"
-              );
+              await openPage(page, "/seasons");
 
-              const collections =
-                page.getByRole(
-                  "region",
-                  {
-                    name: "Historical collections",
-                  }
-                );
+              const collections = page.getByRole(
+                "region",
+                {
+                  name: "Historical collections",
+                }
+              );
 
               for (const route of routes) {
                 await expect(
@@ -996,10 +937,7 @@ jobs:
               }
 
               for (const route of routes) {
-                await openPage(
-                  page,
-                  route
-                );
+                await openPage(page, route);
               }
             }
           );
@@ -1011,10 +949,7 @@ jobs:
                 "/seasons",
                 "/awards/players",
               ]) {
-                await openPage(
-                  page,
-                  route
-                );
+                await openPage(page, route);
 
                 const selector =
                   route === "/seasons"
@@ -1022,24 +957,20 @@ jobs:
                     : ".psc-award";
 
                 const overflowing =
-                  await page.locator(
-                    selector
-                  ).evaluateAll(
-                    elements =>
-                      elements.filter(
-                        element => {
-                          const bounds =
-                            element
-                              .getBoundingClientRect();
+                  await page
+                    .locator(selector)
+                    .evaluateAll(elements =>
+                      elements.filter(element => {
+                        const bounds =
+                          element.getBoundingClientRect();
 
-                          return (
-                            bounds.left < -2 ||
-                            bounds.right >
-                              window.innerWidth + 2
-                          );
-                        }
-                      ).length
-                  );
+                        return (
+                          bounds.left < -2 ||
+                          bounds.right >
+                            window.innerWidth + 2
+                        );
+                      }).length
+                    );
 
                 expect(
                   overflowing,
@@ -1105,6 +1036,9 @@ jobs:
             echo "## Environment"
             echo ""
             echo "- Isolated local production build."
+            echo "- Ubuntu 24.04 runner."
+            echo "- Explicit dropdown identification."
+            echo "- Ten-second interaction timeout."
             echo "- External browser requests blocked."
             echo "- No production credentials supplied."
             echo "- No live Yahoo integration."
