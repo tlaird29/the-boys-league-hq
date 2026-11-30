@@ -1,0 +1,576 @@
+name: BLTI Trade Sandbox Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "lib/trade-engine.ts"
+      - "app/trade-hub/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/blti-trade-sandbox-test.yml"
+
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "lib/trade-engine.ts"
+      - "app/trade-hub/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/blti-trade-sandbox-test.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blti-trade-sandbox-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-trade-sandbox:
+    name: Verify BLTI Trade Sandbox
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    env:
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify sandbox catalog and trade evaluation
+        run: |
+          cat > .blti-sandbox-test.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            BLTI_SANDBOX_POLICY,
+            createBltiSandboxDataset,
+            getBltiSandboxCatalog,
+            searchBltiSandboxPlayers,
+            validateBltiSandboxTrade,
+            evaluateBltiSandboxTrade,
+          } from "./lib/blti-trade-sandbox";
+
+          import {
+            TRADE_RULES,
+          } from "./lib/trade-engine";
+
+          let passed = 0;
+
+          function check(
+            condition: boolean,
+            message: string
+          ) {
+            assert.ok(condition, message);
+            passed++;
+            console.log(`PASS: ${message}`);
+          }
+
+          function id(number: number) {
+            return `sandbox-player-${number}`;
+          }
+
+          function evaluate(
+            a: number[],
+            b: number[]
+          ) {
+            return evaluateBltiSandboxTrade({
+              a: a.map(id),
+              b: b.map(id),
+            });
+          }
+
+          function main() {
+            const catalog =
+              getBltiSandboxCatalog();
+
+            check(
+              catalog.length === 60,
+              "Sixty fictional players available"
+            );
+
+            check(
+              new Set(
+                catalog.map(player => player.id)
+              ).size === 60,
+              "All fictional player identities unique"
+            );
+
+            check(
+              catalog.every(player =>
+                player.name.startsWith("Fictional Player") &&
+                player.id.startsWith("sandbox-player-") &&
+                player.team.startsWith("TST-")
+              ),
+              "Catalog contains fictional identities only"
+            );
+
+            check(
+              catalog.every(player =>
+                player.value >= 0 &&
+                player.value <= 100
+              ),
+              "All experimental values within range"
+            );
+
+            check(
+              catalog.every(
+                (player, index) =>
+                  index === 0 ||
+                  catalog[index - 1].value >= player.value
+              ),
+              "Catalog sorted by descending BLTI value"
+            );
+
+            for (const position of [
+              "QB", "RB", "WR", "TE"
+            ]) {
+              const filtered =
+                searchBltiSandboxPlayers(
+                  "",
+                  position
+                );
+
+              check(
+                filtered.length === 15 &&
+                filtered.every(
+                  player => player.position === position
+                ),
+                `Position filter: ${position}`
+              );
+            }
+
+            const team =
+              searchBltiSandboxPlayers(
+                "",
+                "ALL",
+                "TST-A"
+              );
+
+            check(
+              team.length === 12 &&
+              team.every(
+                player => player.team === "TST-A"
+              ),
+              "Fictional team filter"
+            );
+
+            const nameSearch =
+              searchBltiSandboxPlayers(
+                "  FICTIONAL PLAYER 01  "
+              );
+
+            check(
+              nameSearch.length === 1 &&
+              nameSearch[0].id === id(1),
+              "Case-insensitive trimmed player search"
+            );
+
+            const combined =
+              searchBltiSandboxPlayers(
+                "Fictional",
+                "QB",
+                "TST-A"
+              );
+
+            check(
+              combined.length === 3 &&
+              combined.every(
+                player =>
+                  player.position === "QB" &&
+                  player.team === "TST-A"
+              ),
+              "Combined position and team filters"
+            );
+
+            check(
+              searchBltiSandboxPlayers(
+                "nonexistent player"
+              ).length === 0,
+              "Empty search results handled"
+            );
+
+            const dataset =
+              createBltiSandboxDataset();
+
+            check(
+              dataset.totalMarketPlayers === 60 &&
+              dataset.valuedPlayers === 60 &&
+              dataset.unresolvedPlayers === 0,
+              "Fixture dataset counts reconcile"
+            );
+
+            check(
+              dataset.players.every(
+                player =>
+                  player.officialValue === null &&
+                  !player.readyForOfficialValuation
+              ),
+              "No official player valuations"
+            );
+
+            check(
+              BLTI_SANDBOX_POLICY.maximumGap ===
+                TRADE_RULES.maximumGap,
+              "Sandbox uses existing league threshold"
+            );
+
+            check(
+              BLTI_SANDBOX_POLICY.maximumPlayersPerSide ===
+                TRADE_RULES.maximumPlayersPerSide,
+              "Sandbox uses existing package limit"
+            );
+
+            check(
+              BLTI_SANDBOX_POLICY.surplusPlayerDiscount ===
+                TRADE_RULES.surplusPlayerDiscount,
+              "Sandbox uses existing surplus adjustment"
+            );
+
+            const valid =
+              validateBltiSandboxTrade({
+                a: [id(1)],
+                b: [id(2)],
+              });
+
+            check(
+              valid !== null,
+              "Valid trade request accepted"
+            );
+
+            const invalidRequests: unknown[] = [
+              null,
+              undefined,
+              "invalid",
+              [],
+              {},
+              { a: [], b: [id(1)] },
+              { a: [id(1)], b: [] },
+              { a: [id(1)], b: [id(1)] },
+              { a: [id(1), id(1)], b: [id(2)] },
+              {
+                a: [id(1), id(2), id(3), id(4)],
+                b: [id(5)],
+              },
+              { a: [id(999)], b: [id(1)] },
+              { a: ["real-nfl-player"], b: [id(1)] },
+              { a: [123], b: [id(1)] },
+              { a: id(1), b: [id(2)] },
+              { a: [""], b: [id(2)] },
+              { a: [null], b: [id(2)] },
+            ];
+
+            for (
+              const [index, request]
+              of invalidRequests.entries()
+            ) {
+              check(
+                validateBltiSandboxTrade(request) === null,
+                `Invalid trade request ${index + 1} rejected`
+              );
+
+              const result =
+                evaluateBltiSandboxTrade(request);
+
+              check(
+                result.status === "invalid-request" &&
+                result.assessment === null &&
+                result.officialRuling === null,
+                `Invalid trade ${index + 1} cannot evaluate`
+              );
+            }
+
+            const exact =
+              evaluate([1], [2]);
+
+            check(
+              exact.status === "experimental" &&
+              exact.assessment?.gap === 25 &&
+              exact.assessment.withinThreshold,
+              "Exact 25-point boundary accepted experimentally"
+            );
+
+            const above =
+              evaluate([1], [3]);
+
+            check(
+              above.assessment?.gap === 25.01 &&
+              !above.assessment.withinThreshold,
+              "25.01-point separation outside threshold"
+            );
+
+            const below =
+              evaluate([1], [4]);
+
+            check(
+              below.assessment?.gap === 24.99 &&
+              below.assessment.withinThreshold,
+              "24.99-point separation within threshold"
+            );
+
+            const equal =
+              evaluate([7], [8]);
+
+            check(
+              equal.assessment?.gap === 0 &&
+              equal.assessment.higherValueSide === "equal",
+              "Equal-value trade calculated correctly"
+            );
+
+            const uneven =
+              evaluate([2, 5], [1]);
+
+            check(
+              uneven.assessment?.rawA === 85 &&
+              uneven.assessment.adjustedA === 81 &&
+              uneven.assessment.packageDiscountA === 4 &&
+              uneven.assessment.gap === 9,
+              "Two-for-one surplus discount correct"
+            );
+
+            const threeForOne =
+              evaluate([1, 6, 5], [9]);
+
+            check(
+              threeForOne.assessment?.rawA === 150 &&
+              threeForOne.assessment.adjustedA === 138 &&
+              threeForOne.assessment.packageDiscountA === 12 &&
+              threeForOne.assessment.gap === 38,
+              "Three-for-one package adjustment correct"
+            );
+
+            const threeForTwo =
+              evaluate([1, 6, 5], [7, 8]);
+
+            check(
+              threeForTwo.assessment?.rawA === 150 &&
+              threeForTwo.assessment.adjustedA === 146 &&
+              threeForTwo.assessment.packageDiscountA === 4 &&
+              threeForTwo.assessment.gap === 46,
+              "Three-for-two package adjustment correct"
+            );
+
+            const reverse =
+              evaluate([1], [2, 5]);
+
+            check(
+              reverse.assessment?.gap ===
+                uneven.assessment?.gap,
+              "Trade separation symmetric"
+            );
+
+            const reordered =
+              evaluate([5, 2], [1]);
+
+            check(
+              reordered.assessment?.gap ===
+                uneven.assessment?.gap,
+              "Player order does not change separation"
+            );
+
+            const extreme =
+              evaluate([9], [10]);
+
+            check(
+              extreme.assessment?.gap === 100 &&
+              !extreme.assessment.withinThreshold,
+              "Extreme imbalance correctly identified"
+            );
+
+            check(
+              exact.assessment?.goodFaithRecommendation ===
+                "manual-review-required",
+              "Good Faith requires manual review"
+            );
+
+            check(
+              exact.assessment?.lineupCorrection === null &&
+              exact.rosterAnalysisAvailable === false,
+              "Unverified roster adjustments disabled"
+            );
+
+            check(
+              exact.fictionalDataOnly === true &&
+              exact.mode === "fictional-sandbox",
+              "Fictional evaluation explicitly identified"
+            );
+
+            check(
+              exact.officialRuling === null &&
+              exact.officialRulingsEnabled === false &&
+              extreme.officialRuling === null &&
+              extreme.officialRulingsEnabled === false,
+              "Neither approval nor veto can be issued"
+            );
+
+            check(
+              exact.databaseWrites === 0 &&
+              BLTI_SANDBOX_POLICY.databaseWritesEnabled === false,
+              "Sandbox performs no database writes"
+            );
+
+            check(
+              BLTI_SANDBOX_POLICY.productionDataEnabled === false,
+              "Production data remains disabled"
+            );
+
+            check(
+              exact.issues.some(
+                issue => issue.includes("fixed test clock")
+              ),
+              "Simulated freshness explicitly disclosed"
+            );
+
+            console.log(
+              `SUCCESS: ${passed} sandbox tests passed.`
+            );
+          }
+
+          main();
+          TS
+
+          npx --yes tsx@4.19.3 .blti-sandbox-test.ts
+
+          rm -f .blti-sandbox-test.ts
+
+      - name: Verify existing league accuracy
+        run: |
+          npx --yes tsx@4.19.3 scripts/run-league-tests.ts
+
+      - name: Verify existing BLTI readiness safeguards
+        run: |
+          npx --yes tsx@4.19.3 scripts/test-blti-production-readiness.ts
+
+      - name: Verify sandbox interface safeguards
+        run: |
+          node <<'JS'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+
+          const page = fs.readFileSync(
+            "app/trade-hub/sandbox/page.tsx",
+            "utf8"
+          );
+
+          const ui = fs.readFileSync(
+            "app/trade-hub/sandbox/sandbox-interface.tsx",
+            "utf8"
+          );
+
+          const gateway = fs.readFileSync(
+            "lib/blti-trade-sandbox.ts",
+            "utf8"
+          );
+
+          assert.ok(
+            page.includes("FICTIONAL TEST DATA ONLY")
+          );
+
+          assert.ok(
+            page.includes("OFFICIAL RULING: NOT AVAILABLE")
+          );
+
+          assert.ok(
+            page.includes("evaluateBltiSandboxTrade")
+          );
+
+          assert.ok(
+            ui.includes("maximumPlayersPerSide")
+          );
+
+          assert.ok(
+            ui.includes("selected.has")
+          );
+
+          assert.ok(
+            ui.includes("disabled={!canEvaluate}")
+          );
+
+          assert.ok(
+            ui.includes("RESET TRADE")
+          );
+
+          assert.ok(
+            ui.includes('name="evaluate"')
+          );
+
+          assert.ok(
+            gateway.includes("validateBltiSandboxTrade")
+          );
+
+          assert.ok(
+            !gateway.includes("process.env")
+          );
+
+          assert.ok(
+            !gateway.includes("fetch(")
+          );
+
+          assert.ok(
+            !ui.includes("localStorage")
+          );
+
+          assert.ok(
+            !ui.includes("sessionStorage")
+          );
+
+          console.log(
+            "PASS: Sandbox interface source safeguards"
+          );
+          JS
+
+      - name: Verify production build
+        run: npm run build
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "## BLTI Trade Sandbox Verification"
+            echo ""
+            echo "| Validation | Result |"
+            echo "|---|---|"
+            echo "| TypeScript compilation | Passed |"
+            echo "| Fictional player catalog | Passed |"
+            echo "| Search and filtering | Passed |"
+            echo "| Invalid request protection | Passed |"
+            echo "| Duplicate player protection | Passed |"
+            echo "| 25-point boundary | Passed |"
+            echo "| Uneven package calculations | Passed |"
+            echo "| Existing league accuracy | Passed |"
+            echo "| Existing readiness safeguards | Passed |"
+            echo "| Interface source safeguards | Passed |"
+            echo "| Next.js production build | Passed |"
+            echo ""
+            echo "All player data is fictional."
+            echo "No production database operations performed."
+            echo "Official trade rulings remain disabled."
+          } >> "$GITHUB_STEP_SUMMARY"
