@@ -1,0 +1,136 @@
+name: Season Archive Preparation Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/season-archive-preparation.ts"
+      - "lib/season-award*.ts"
+      - "lib/manager-season-superlatives.ts"
+      - "lib/player-season-superlatives.ts"
+      - "lib/player-record*.ts"
+      - "lib/player-season-records.ts"
+      - "lib/player-weekly-records.ts"
+      - "lib/league-managers.ts"
+      - "lib/lifetime-records.ts"
+      - "lib/championship-history.ts"
+      - "scripts/test-season-archive-preparation.ts"
+      - "scripts/test-season-award-statistics.ts"
+      - "scripts/test-season-superlatives.ts"
+      - "scripts/run-league-tests.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/season-archive-preparation-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: season-archive-preparation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-archive-preparation:
+    name: Verify Season Archive Preparation
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    env:
+      BLTI_REFRESH_ENABLED: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify existing league accuracy
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/run-league-tests.ts
+
+      - name: Verify annual award statistics
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-award-statistics.ts
+
+      - name: Verify season superlatives
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-superlatives.ts
+
+      - name: Verify season archive preparation
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-archive-preparation.ts
+
+      - name: Verify production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+          NEXT_TELEMETRY_DISABLED: "1"
+          BLTI_REFRESH_ENABLED: "false"
+        run: npm run build
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# Season Archive Preparation Verification"
+            echo ""
+            echo "| Validation | Result |"
+            echo "|---|---|"
+            echo "| TypeScript compilation | Passed |"
+            echo "| Existing league accuracy | Passed |"
+            echo "| Annual award regression | Passed |"
+            echo "| Season superlatives regression | Passed |"
+            echo "| Complete archive preparation | Passed |"
+            echo "| Fourteen annual awards | Passed |"
+            echo "| Twenty-two superlatives | Passed |"
+            echo "| Historical manager statistics | Passed |"
+            echo "| Weekly GOAT and BUM reconciliation | Passed |"
+            echo "| Regular-season annual trophy counts | Passed |"
+            echo "| Shared weekly trophies | Passed |"
+            echo "| Historical team name preservation | Passed |"
+            echo "| Player lineup reconciliation | Passed |"
+            echo "| Deterministic archive fingerprint | Passed |"
+            echo "| Authorization requirements | Passed |"
+            echo "| Incomplete season protection | Passed |"
+            echo "| Duplicate player protection | Passed |"
+            echo "| Production safeguards | Passed |"
+            echo "| Next.js production build | Passed |"
+            echo ""
+            echo "## Production restrictions"
+            echo ""
+            echo "- All test matchup and player scores are fictional."
+            echo "- Authorization evidence is fictional."
+            echo "- No Yahoo API requests."
+            echo "- No production database writes."
+            echo "- No automatic publication."
+            echo "- Atomic database storage is not yet activated."
+          } >> "$GITHUB_STEP_SUMMARY"
