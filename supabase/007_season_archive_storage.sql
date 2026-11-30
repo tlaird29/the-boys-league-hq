@@ -598,4 +598,4 @@ revoke all on table
   public.season_archive_events
 from public, anon, authenticated, service_role;
 
-commit;v
+commit;
