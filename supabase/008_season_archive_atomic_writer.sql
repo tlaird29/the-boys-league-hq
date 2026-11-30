@@ -142,10 +142,10 @@ begin
     or v_regular_end < v_start_week
     or v_championship_week <> v_regular_end + 3
     or v_championship_week >
-      case
+      (case
         when v_season = 2020 then 17
         else 18
-      end
+      end)
   then
     raise exception 'Invalid season calendar';
   end if;
@@ -375,7 +375,7 @@ begin
         or w.is_playoffs <>
           (w.week > v_regular_end)
         or w.team_count <>
-          case
+          (case
             when w.week <= v_regular_end
               then v_participants
             when w.week = v_regular_end + 1
@@ -383,7 +383,7 @@ begin
             when w.week = v_regular_end + 2
               then 4
             else 2
-          end
+          end)
       )
   )
   then
@@ -423,11 +423,11 @@ begin
       and w.week = t.week
     where t.archive_id = v_archive_id
       and t.score <>
-        case
+        (case
           when t.trophy_type = 'goat'
             then w.highest_score
           else w.lowest_score
-        end
+        end)
   )
   then
     raise exception 'Weekly trophy score mismatch';
@@ -474,7 +474,7 @@ begin
           and t.trophy_type = kinds.trophy_type
           and w.is_playoffs = kinds.is_playoffs
       ) <>
-      case
+      (case
         when kinds.trophy_type = 'goat'
           and not kinds.is_playoffs
           then m.regular_season_goat_trophies
@@ -488,7 +488,7 @@ begin
           then m.playoff_goat_trophies
 
         else m.playoff_bum_trophies
-      end
+      end)
   )
   then
     raise exception 'Manager trophy totals do not reconcile';
@@ -544,7 +544,7 @@ begin
           'last-place'
         )
         or a.selection_method <>
-          case
+          (case
             when a.award_key in (
               'champion',
               'goat-of-year',
@@ -556,13 +556,13 @@ begin
             )
             then 'automatic'
             else 'review'
-          end
+          end)
         or a.status <>
-          case
+          (case
             when a.selection_method = 'automatic'
               then 'calculated'
             else 'awaiting-review'
-          end
+          end)
       )
   )
   then
