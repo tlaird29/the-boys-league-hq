@@ -548,6 +548,11 @@ jobs:
           JS
 
       - name: Verify production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+          NEXT_TELEMETRY_DISABLED: "1"
+          BLTI_REFRESH_ENABLED: "false"
         run: npm run build
 
       - name: Publish verification summary
@@ -570,6 +575,8 @@ jobs:
             echo "| Interface source safeguards | Passed |"
             echo "| Next.js production build | Passed |"
             echo ""
+            echo "Build uses fictional Supabase configuration."
+            echo "No production Supabase credentials supplied."
             echo "All player data is fictional."
             echo "No production database operations performed."
             echo "Official trade rulings remain disabled."
