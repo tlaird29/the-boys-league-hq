@@ -1,0 +1,53 @@
+name: Market Data Integration Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/fantasycalc-market-source.ts"
+      - "lib/trade-market-quality.ts"
+      - "scripts/test-fantasycalc-live.ts"
+      - ".github/workflows/fantasycalc-live-test.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fantasycalc-live-test
+  cancel-in-progress: true
+
+jobs:
+  verify-market-data:
+    name: Verify External Market Data
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Execute live market integration test
+        run: npx --yes tsx@4.19.3 scripts/test-fantasycalc-live.ts
