@@ -1,260 +1,266 @@
 
-import {
-  NextRequest,
-  NextResponse,
-} from "next/server";
+export const NEWSLETTER_EDITORIAL_POLICY = {
+  publicationName:
+    "THE BOYS LEAGUE HQ",
 
-import {
-  getBoiseDate,
-  claimWeeklyRun,
-  finishWeeklyRun,
-} from "../../../../lib/weekly-run-lock";
+  editionName:
+    "WEEKLY EDITION",
 
-import {
-  runLeagueTests,
-} from "../../../../lib/league-test-runner";
+  minimumWords: 1000,
 
-import {
-  emptyNewsletterEvidence,
-  evaluateNewsletterWorkflow,
-} from "../../../../lib/newsletter-workflow";
+  maximumWords: 1400,
 
-export const runtime = "nodejs";
+  expectedMatchups: 5,
 
-export const dynamic =
-  "force-dynamic";
+  expectedManagers: 10,
 
-export const maxDuration = 60;
+  closing:
+    "ICE TF UP! 🏈",
 
-function result(
-  data: Record<string, unknown>,
-  status = 200
-) {
-  return NextResponse.json(data, {
-    status,
+  format:
+    "One continuous newspaper article",
 
-    headers: {
-      "Cache-Control": "no-store",
-    },
-  });
+  headlineCount: 1,
+
+  matchupSubheadings: false,
+
+  separateAwardsHeadings: false,
+
+  separateClosingHeading: false,
+
+  goatDefinition:
+    "Highest-scoring fantasy team of the week",
+
+  bumDefinition:
+    "Lowest-scoring fantasy team of the week",
+
+  playerImpactDefinition:
+    "Verified player contributions that materially " +
+    "affected the outcome of an official matchup",
+
+  commissionerApprovalRequired: true,
+
+  instructions: [
+    "Write an energetic sports-radio-style article " +
+      "with original trash talk and real statistical analysis.",
+
+    "Use one original headline followed by " +
+      "a continuous flowing article.",
+
+    "Cover all five verified matchups.",
+
+    "Mention the relevant managers, fantasy teams, " +
+      "players and verified final scores.",
+
+    "Do not create separate matchup headlines.",
+
+    "Blend GOAT and BUM into the article naturally.",
+
+    "The weekly GOAT is the highest-scoring team.",
+
+    "The weekly BUM is the lowest-scoring team.",
+
+    "Acknowledge tied awards rather than inventing " +
+      "an unsupported tiebreaker.",
+
+    "Distinguish team awards from impactful " +
+      "individual player performances.",
+
+    "Discuss Sunday night and Monday night " +
+      "clutch performances only when game timing " +
+      "and matchup impact are verified.",
+
+    "Do not invent scoring swings, injuries, " +
+      "bench decisions, projections or transactions.",
+
+    "Use league relationships selectively " +
+      "for friendly personalized trash talk.",
+
+    "Avoid repeating previous headlines, " +
+      "opening lines and punchlines.",
+
+    "Use fresh transitions between matchups.",
+
+    "Do not invent quotations or manager reactions.",
+
+    "Do not present fictional test data as " +
+      "actual league results.",
+
+    "Keep Perfect Team as a separate statistical " +
+      "feature outside the continuous article.",
+
+    "Close the article exactly with ICE TF UP! 🏈",
+  ],
+} as const;
+
+export type NewsletterEditorialInput = {
+  headline: string;
+
+  article: string;
+
+  coveredMatchupIds:
+    readonly string[];
+
+  expectedMatchupIds:
+    readonly string[];
+
+  previousHeadlines?:
+    readonly string[];
+};
+
+function normalize(value: string) {
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
-export async function GET(
-  req: NextRequest
+export function validateNewsletterEditorial(
+  input: NewsletterEditorialInput
 ) {
-  const secret =
-    process.env.CRON_SECRET;
+  const issues: string[] = [];
+
+  const headline =
+    input.headline.trim();
+
+  const article =
+    input.article.trim();
+
+  const words =
+    article
+      .split(/\s+/)
+      .filter(
+        word =>
+          /[\p{L}\p{N}]/u.test(word)
+      ).length;
+
+  if (!headline) {
+    issues.push(
+      "An original headline is required."
+    );
+  }
 
   if (
-    !secret ||
-    req.headers.get("authorization") !==
-      `Bearer ${secret}`
+    headline.includes("\n")
   ) {
-    return result(
-      {
-        error: "Unauthorized",
-      },
-      401
+    issues.push(
+      "Only one headline is allowed."
     );
   }
 
-  const now = new Date();
-
-  const weekday =
-    new Intl.DateTimeFormat(
-      "en-US",
-      {
-        timeZone: "America/Boise",
-        weekday: "long",
-      }
-    ).format(now);
-
-  if (weekday !== "Wednesday") {
-    return result({
-      ok: true,
-
-      executed: false,
-
-      reason:
-        "Wednesday-only schedule.",
-    });
-  }
-
-  const runDate =
-    getBoiseDate(now);
-
-  let claimed = false;
-  let finalized = false;
-
-  try {
-    claimed =
-      await claimWeeklyRun(
-        runDate,
-        "dry-run"
-      );
-
-    if (!claimed) {
-      return result({
-        ok: true,
-
-        executed: false,
-
-        reason:
-          "Weekly dry run already claimed.",
-
-        runDate,
-      });
-    }
-
-    // Fictional accuracy tests only.
-    // No Yahoo or AI requests.
-
-    const tests =
-      runLeagueTests();
-
-    const evidence =
-      emptyNewsletterEvidence();
-
-    evidence.accuracyTestsPassed =
-      tests.ok;
-
-    const newsletter =
-      evaluateNewsletterWorkflow(
-        evidence
-      );
-
-    const report = {
-      ...tests,
-
-      executed: true,
-
-      mode:
-        "fictional-dry-run",
-
-      runDate,
-
-      newsletterWorkflow: {
-        stage:
-          newsletter.stage,
-
-        blockers:
-          newsletter.blockers,
-
-        generationReady:
-          newsletter.generationReady,
-
-        deliveryReady:
-          newsletter.deliveryReady,
-
-        publicationReady:
-          newsletter.publicationReady,
-
-        automaticExecutionEnabled:
-          newsletter.automaticExecutionEnabled,
-
-        commissionerApprovalRequired:
-          true,
-      },
-
-      liveProcessing: false,
-
-      recordsPublished: false,
-
-      newsletterGenerated: false,
-
-      newsletterPublished: false,
-
-      yahooRequests: 0,
-
-      aiRequests: 0,
-
-      emailsSent: 0,
-    };
-
-    await finishWeeklyRun(
-      runDate,
-
-      tests.ok
-        ? "completed"
-        : "failed",
-
-      "dry-run"
-    );
-
-    finalized = true;
-
-    if (!tests.ok) {
-      console.error(
-        "Weekly league tests failed.",
-        report
-      );
-
-      return result(
-        report,
-        500
-      );
-    }
-
-    console.info(
-      "Weekly league tests passed.",
-      report
-    );
-
-    return result(report);
-
-  } catch (error) {
-    if (
-      claimed &&
-      !finalized
-    ) {
-      try {
-        await finishWeeklyRun(
-          runDate,
-          "failed",
-          "dry-run"
-        );
-
-      } catch {
-        console.error(
-          "Could not finalize weekly dry run."
-        );
-      }
-    }
-
-    console.error(
-      "Weekly dry run failed.",
-      error instanceof Error
-        ? error.message
-        : "Unexpected error."
-    );
-
-    return result(
-      {
-        ok: false,
-
-        mode:
-          "fictional-dry-run",
-
-        runDate,
-
-        error:
-          "Weekly automation check failed.",
-
-        yahooRequests: 0,
-
-        aiRequests: 0,
-
-        emailsSent: 0,
-
-        liveProcessing: false,
-
-        recordsPublished: false,
-
-        newsletterGenerated: false,
-
-        newsletterPublished: false,
-      },
-      500
+  if (
+    words <
+      NEWSLETTER_EDITORIAL_POLICY.minimumWords ||
+    words >
+      NEWSLETTER_EDITORIAL_POLICY.maximumWords
+  ) {
+    issues.push(
+      `Article contains ${words} words. ` +
+      "Expected 1000–1400."
     );
   }
+
+  if (
+    !article.endsWith(
+      NEWSLETTER_EDITORIAL_POLICY.closing
+    )
+  ) {
+    issues.push(
+      "Required closing phrase is missing."
+    );
+  }
+
+  const expected =
+    new Set(
+      input.expectedMatchupIds
+    );
+
+  const covered =
+    new Set(
+      input.coveredMatchupIds
+    );
+
+  if (
+    expected.size !==
+      NEWSLETTER_EDITORIAL_POLICY.expectedMatchups ||
+    input.expectedMatchupIds.length !==
+      expected.size
+  ) {
+    issues.push(
+      "Exactly five unique official " +
+      "matchups are required."
+    );
+  }
+
+  if (
+    input.coveredMatchupIds.length !==
+      covered.size
+  ) {
+    issues.push(
+      "Duplicate matchup references detected."
+    );
+  }
+
+  for (const id of expected) {
+    if (!covered.has(id)) {
+      issues.push(
+        `Missing matchup reference: ${id}`
+      );
+    }
+  }
+
+  for (const id of covered) {
+    if (!expected.has(id)) {
+      issues.push(
+        `Unexpected matchup reference: ${id}`
+      );
+    }
+  }
+
+  if (
+    input.previousHeadlines?.some(
+      previous =>
+        normalize(previous) ===
+        normalize(headline)
+    )
+  ) {
+    issues.push(
+      "Headline repeats a previous edition."
+    );
+  }
+
+  if (
+    /^\s{0,3}#{1,6}\s+/m.test(article)
+  ) {
+    issues.push(
+      "Article contains additional Markdown headings."
+    );
+  }
+
+  if (
+    /^\s*(?:MATCHUP\s*\d+|GOAT OF THE WEEK|BUM OF THE WEEK|CLOSING)\s*:?\s*$/im
+      .test(article)
+  ) {
+    issues.push(
+      "Article contains separate section headings."
+    );
+  }
+
+  return {
+    valid: issues.length === 0,
+
+    issues,
+
+    wordCount: words,
+
+    matchupsCovered:
+      covered.size,
+
+    factualReviewRequired: true,
+
+    commissionerApprovalRequired: true,
+
+    readyForPublication: false,
+  };
 }

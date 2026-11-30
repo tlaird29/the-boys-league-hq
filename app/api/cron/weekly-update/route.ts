@@ -14,6 +14,11 @@ import {
   runLeagueTests,
 } from "../../../../lib/league-test-runner";
 
+import {
+  emptyNewsletterEvidence,
+  evaluateNewsletterWorkflow,
+} from "../../../../lib/newsletter-workflow";
+
 export const runtime = "nodejs";
 
 export const dynamic =
@@ -67,6 +72,7 @@ export async function GET(
   if (weekday !== "Wednesday") {
     return result({
       ok: true,
+
       executed: false,
 
       reason:
@@ -90,6 +96,7 @@ export async function GET(
     if (!claimed) {
       return result({
         ok: true,
+
         executed: false,
 
         reason:
@@ -99,11 +106,22 @@ export async function GET(
       });
     }
 
-    // All tests use fictional data.
+    // Fictional accuracy tests only.
     // No Yahoo or AI requests.
 
     const tests =
       runLeagueTests();
+
+    const evidence =
+      emptyNewsletterEvidence();
+
+    evidence.accuracyTestsPassed =
+      tests.ok;
+
+    const newsletter =
+      evaluateNewsletterWorkflow(
+        evidence
+      );
 
     const report = {
       ...tests,
@@ -115,14 +133,41 @@ export async function GET(
 
       runDate,
 
+      newsletterWorkflow: {
+        stage:
+          newsletter.stage,
+
+        blockers:
+          newsletter.blockers,
+
+        generationReady:
+          newsletter.generationReady,
+
+        deliveryReady:
+          newsletter.deliveryReady,
+
+        publicationReady:
+          newsletter.publicationReady,
+
+        automaticExecutionEnabled:
+          newsletter.automaticExecutionEnabled,
+
+        commissionerApprovalRequired:
+          true,
+      },
+
       liveProcessing: false,
+
       recordsPublished: false,
 
       newsletterGenerated: false,
+
       newsletterPublished: false,
 
       yahooRequests: 0,
+
       aiRequests: 0,
+
       emailsSent: 0,
     };
 
@@ -176,14 +221,11 @@ export async function GET(
       }
     }
 
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Unexpected weekly automation error.";
-
     console.error(
       "Weekly dry run failed.",
-      message
+      error instanceof Error
+        ? error.message
+        : "Unexpected error."
     );
 
     return result(
@@ -195,16 +237,21 @@ export async function GET(
 
         runDate,
 
-        error: message,
+        error:
+          "Weekly automation check failed.",
 
         yahooRequests: 0,
+
         aiRequests: 0,
+
         emailsSent: 0,
 
         liveProcessing: false,
+
         recordsPublished: false,
 
         newsletterGenerated: false,
+
         newsletterPublished: false,
       },
       500
