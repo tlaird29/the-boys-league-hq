@@ -206,12 +206,15 @@ async function main() {
     "CUSTOM SCORING ACCURACY TESTS"
   );
 
-  const sample = {
+  type ScoringSample =
+    Parameters<typeof calculateBoysFantasyScore>[0];
+
+  const sample: ScoringSample = {
     playerId: "fictional-scoring-test",
 
     playerName: "Scoring Test Player",
 
-    position: "QB" as const,
+    position: "QB",
 
     team: "TEST",
 
@@ -219,7 +222,7 @@ async function main() {
 
     week: 1,
 
-    seasonType: "REG" as const,
+    seasonType: "REG",
 
     passingYards: 0,
 
@@ -257,7 +260,7 @@ async function main() {
   };
 
   function score(
-    changes: Partial<typeof sample>
+    changes: Partial<ScoringSample>
   ) {
     return calculateBoysFantasyScore({
       ...sample,
@@ -397,7 +400,7 @@ async function main() {
       receptions: 5,
       receivingYards: 40,
       fumblesLost: 1,
-    } as Partial<typeof sample>),
+    }),
     23
   );
 
