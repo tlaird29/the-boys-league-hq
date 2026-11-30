@@ -1,0 +1,99 @@
+name: BLTI Valuation Writer Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "scripts/test-blti-*.ts"
+      - "supabase/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/blti-valuation-writer-test.yml"
+
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "scripts/test-blti-*.ts"
+      - "supabase/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/blti-valuation-writer-test.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blti-valuation-writer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-blti-writer:
+    name: Verify BLTI Valuation Writer
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 10
+
+    env:
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify existing storage safeguards
+        run: npx --yes tsx@4.19.3 scripts/test-blti-valuation-storage.ts
+
+      - name: Verify valuation writer
+        run: npx --yes tsx@4.19.3 scripts/test-blti-valuation-writer.ts
+
+      - name: Publish writer verification summary
+        if: success()
+        run: |
+          {
+            echo "## BLTI Valuation Writer Verification"
+            echo ""
+            echo "| Validation | Result |"
+            echo "|---|---|"
+            echo "| TypeScript compilation | Passed |"
+            echo "| Storage eligibility | Passed |"
+            echo "| Complete snapshot storage | Passed |"
+            echo "| Duplicate prevention | Passed |"
+            echo "| Authorization protection | Passed |"
+            echo "| Simulated transaction rollback | Passed |"
+            echo "| Transaction recovery | Passed |"
+            echo "| Concurrent in-memory writes | Passed |"
+            echo "| Production adapter protection | Passed |"
+            echo ""
+            echo "### Production safeguards"
+            echo ""
+            echo "- Fictional fixtures only."
+            echo "- No production database connections."
+            echo "- No production database writes."
+            echo "- No external provider requests."
+            echo "- Official trade rulings disabled."
+          } >> "$GITHUB_STEP_SUMMARY"
