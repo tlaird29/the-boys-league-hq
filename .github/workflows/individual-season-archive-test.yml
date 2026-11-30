@@ -1,0 +1,1209 @@
+name: Individual Season Archive Test
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "app/seasons/**"
+      - "app/components/season-*.tsx"
+      - "app/components/weekly-trophy-collection.tsx"
+      - "app/components/manager-superlative-collection.tsx"
+      - "app/components/player-superlative-collection.tsx"
+      - "app/season-recaps.ts"
+      - "app/season-recap-player.tsx"
+      - "lib/season-award*.ts"
+      - "lib/season-archive*.ts"
+      - "lib/weekly-trophy-collection.ts"
+      - "lib/manager-superlative-collection.ts"
+      - "lib/player-superlative-collection.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "next.config.*"
+      - "tsconfig.json"
+      - ".github/workflows/individual-season-archive-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: individual-season-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-season-archives:
+    name: Individual Season Desktop and Mobile Tests
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 25
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install project dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify league calculations
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/run-league-tests.ts
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-award-statistics.ts
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-superlatives.ts
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-weekly-trophy-collection.ts
+
+      - name: Verify official archive definitions
+        run: |
+          cat > .individual-season-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            SEASON_AWARD_DEFINITIONS,
+          } from "./lib/season-award-types";
+
+          import {
+            MANAGER_SUPERLATIVE_CATEGORIES,
+          } from "./lib/manager-superlative-collection";
+
+          import {
+            PLAYER_SUPERLATIVE_CATEGORIES,
+          } from "./lib/player-superlative-collection";
+
+          import {
+            getSeasonRecaps,
+          } from "./app/season-recaps";
+
+          assert.equal(
+            SEASON_AWARD_DEFINITIONS.length,
+            14
+          );
+
+          assert.equal(
+            SEASON_AWARD_DEFINITIONS.filter(
+              award => award.group === "honors"
+            ).length,
+            8
+          );
+
+          assert.equal(
+            SEASON_AWARD_DEFINITIONS.filter(
+              award => award.group === "shame"
+            ).length,
+            6
+          );
+
+          assert.equal(
+            new Set(
+              SEASON_AWARD_DEFINITIONS.map(
+                award => award.id
+              )
+            ).size,
+            14
+          );
+
+          for (const id of [
+            "goat-of-year",
+            "bum-of-year",
+          ]) {
+            const award =
+              SEASON_AWARD_DEFINITIONS.find(
+                item => item.id === id
+              );
+
+            assert.ok(award);
+
+            assert.equal(
+              award.method,
+              "automatic"
+            );
+
+            assert.match(
+              award.description,
+              /regular-season/
+            );
+          }
+
+          assert.equal(
+            MANAGER_SUPERLATIVE_CATEGORIES.length,
+            12
+          );
+
+          assert.equal(
+            PLAYER_SUPERLATIVE_CATEGORIES.length,
+            10
+          );
+
+          const recaps = getSeasonRecaps(
+            new Date("2026-11-30T12:00:00-07:00")
+          );
+
+          assert.deepEqual(
+            recaps.map(recap => recap.year),
+            [
+              2026,
+              2025,
+              2024,
+              2023,
+              2022,
+              2021,
+              2020,
+            ]
+          );
+
+          console.log(
+            "PASS: Official annual award definitions."
+          );
+
+          console.log(
+            "PASS: Manager and player category definitions."
+          );
+
+          console.log(
+            "PASS: Historical archive season coverage."
+          );
+          TS
+
+          npx --yes tsx@4.19.3 \
+            .individual-season-ci.ts
+
+          rm -f .individual-season-ci.ts
+
+      - name: Build production website
+        run: npm run build
+
+      - name: Install isolated Playwright dependencies
+        run: |
+          mkdir -p "$RUNNER_TEMP/season-browser"
+
+          npm install \
+            --prefix "$RUNNER_TEMP/season-browser" \
+            --no-save \
+            --package-lock=false \
+            @playwright/test@1.58.2
+
+          "$RUNNER_TEMP/season-browser/node_modules/.bin/playwright" \
+            install --with-deps chromium
+
+      - name: Start isolated production server
+        run: |
+          mkdir -p season-browser-artifacts
+
+          npm run start -- \
+            --hostname 127.0.0.1 \
+            --port 3200 \
+            > season-browser-artifacts/server.log 2>&1 &
+
+          echo $! > season-browser-artifacts/server.pid
+
+          for attempt in $(seq 1 60); do
+            if curl \
+              --fail \
+              --silent \
+              http://127.0.0.1:3200/seasons/2020 \
+              > /dev/null; then
+
+              echo "Production server is ready."
+              exit 0
+            fi
+
+            sleep 2
+          done
+
+          cat season-browser-artifacts/server.log
+
+          echo "Production server failed to start."
+
+          exit 1
+
+      - name: Create individual season browser suite
+        run: |
+          cat > "$RUNNER_TEMP/season-browser/playwright.config.cjs" <<'JS'
+          const {
+            defineConfig,
+            devices,
+          } = require("@playwright/test");
+
+          const path = require("node:path");
+
+          const artifactRoot = path.join(
+            process.env.GITHUB_WORKSPACE,
+            "season-browser-artifacts"
+          );
+
+          module.exports = defineConfig({
+            testDir: "./tests",
+
+            fullyParallel: false,
+
+            workers: 1,
+
+            retries: 0,
+
+            timeout: 45000,
+
+            expect: {
+              timeout: 10000,
+            },
+
+            outputDir: path.join(
+              artifactRoot,
+              "test-results"
+            ),
+
+            reporter: [
+              ["list"],
+              [
+                "html",
+                {
+                  outputFolder: path.join(
+                    artifactRoot,
+                    "html-report"
+                  ),
+                  open: "never",
+                },
+              ],
+            ],
+
+            use: {
+              baseURL: "http://127.0.0.1:3200",
+
+              actionTimeout: 10000,
+
+              navigationTimeout: 15000,
+
+              screenshot: "only-on-failure",
+
+              trace: "retain-on-failure",
+            },
+
+            projects: [
+              {
+                name: "Desktop Chromium",
+
+                use: {
+                  ...devices["Desktop Chrome"],
+
+                  viewport: {
+                    width: 1440,
+                    height: 1000,
+                  },
+                },
+              },
+              {
+                name: "Mobile Chromium",
+
+                use: {
+                  ...devices["Pixel 7"],
+
+                  browserName: "chromium",
+                },
+              },
+            ],
+          });
+          JS
+
+          mkdir -p \
+            "$RUNNER_TEMP/season-browser/tests"
+
+          cat > "$RUNNER_TEMP/season-browser/tests/season-archive.spec.cjs" <<'JS'
+          const {
+            test,
+            expect,
+          } = require("@playwright/test");
+
+          const runtimeErrors = new WeakMap();
+
+          const collectionIds = [
+            "weekly-trophies",
+            "manager-superlatives",
+            "player-superlatives",
+          ];
+
+          const sectionIds = [
+            "season-finale",
+            "season-overview",
+            "standings",
+            "playoffs",
+            "season-awards",
+            "hall-of-shame",
+            "weekly-trophies",
+            "manager-superlatives",
+            "player-superlatives",
+            "archive-information",
+          ];
+
+          test.beforeEach(async ({ page, context }) => {
+            const errors = [];
+
+            runtimeErrors.set(page, errors);
+
+            page.on("pageerror", error => {
+              errors.push(error.message);
+            });
+
+            await context.route(
+              "**/*",
+              async route => {
+                const url = new URL(
+                  route.request().url()
+                );
+
+                if (
+                  url.hostname === "127.0.0.1" ||
+                  url.hostname === "localhost"
+                ) {
+                  await route.continue();
+                } else {
+                  await route.abort();
+                }
+              }
+            );
+          });
+
+          test.afterEach(async ({ page }) => {
+            expect(
+              runtimeErrors.get(page),
+              "Unexpected browser runtime errors"
+            ).toEqual([]);
+          });
+
+          function archive(page) {
+            return page.getByTestId(
+              "individual-season-archive"
+            );
+          }
+
+          async function openSeason(
+            page,
+            year = 2020
+          ) {
+            const response = await page.goto(
+              `/seasons/${year}`,
+              {
+                waitUntil: "domcontentloaded",
+              }
+            );
+
+            expect(response).not.toBeNull();
+
+            expect(response.status()).toBe(200);
+
+            await expect(
+              archive(page)
+            ).toBeVisible();
+
+            await expect(
+              archive(page)
+            ).toHaveAttribute(
+              "data-season",
+              String(year)
+            );
+
+            await expect(
+              archive(page).getByRole(
+                "heading",
+                {
+                  name: `${year} SEASON ARCHIVE`,
+                  exact: true,
+                }
+              )
+            ).toBeVisible();
+          }
+
+          function collection(page, id) {
+            return page.getByTestId(id);
+          }
+
+          async function expandCollection(
+            page,
+            id
+          ) {
+            const toggle = page.getByTestId(
+              `${id}-toggle`
+            );
+
+            await expect(toggle).toBeVisible();
+
+            if (
+              await toggle.getAttribute(
+                "aria-expanded"
+              ) !== "true"
+            ) {
+              await toggle.click();
+            }
+
+            await expect(toggle).toHaveAttribute(
+              "aria-expanded",
+              "true"
+            );
+
+            const panel = page.locator(
+              `#${id}-content`
+            );
+
+            await expect(panel).toBeVisible();
+
+            return panel;
+          }
+
+          async function findFilter(
+            root,
+            labelText
+          ) {
+            const labels = root.locator("label")
+              .filter({
+                has: root.page().locator("select"),
+              });
+
+            const indexes =
+              await labels.evaluateAll(
+                (elements, expected) =>
+                  elements
+                    .map((element, index) => {
+                      const copy =
+                        element.cloneNode(true);
+
+                      copy.querySelectorAll(
+                        "select, input, textarea, button"
+                      ).forEach(control => {
+                        control.remove();
+                      });
+
+                      const text = (
+                        copy.textContent || ""
+                      )
+                        .replace(/\s+/g, " ")
+                        .trim()
+                        .toUpperCase();
+
+                      return text === expected
+                        ? index
+                        : -1;
+                    })
+                    .filter(index => index >= 0),
+                labelText.trim().toUpperCase()
+              );
+
+            expect(
+              indexes.length,
+              `Expected one filter labeled ${labelText}`
+            ).toBe(1);
+
+            const select = labels
+              .nth(indexes[0])
+              .locator("select");
+
+            await expect(select).toHaveCount(1);
+
+            await expect(select).toBeVisible();
+
+            return select;
+          }
+
+          test(
+            "Individual archive preserves all ten sections",
+            async ({ page }) => {
+              await openSeason(page);
+
+              const nav = archive(page).getByRole(
+                "navigation",
+                {
+                  name: "Season archive sections",
+                }
+              );
+
+              await expect(
+                nav.getByRole("link")
+              ).toHaveCount(10);
+
+              for (const id of sectionIds) {
+                await expect(
+                  page.locator(`#${id}`)
+                ).toHaveCount(1);
+
+                await expect(
+                  nav.locator(
+                    `a[href="#${id}"]`
+                  )
+                ).toBeVisible();
+              }
+
+              await nav.locator(
+                'a[href="#player-superlatives"]'
+              ).click();
+
+              await expect(page).toHaveURL(
+                /#player-superlatives$/
+              );
+
+              await expect(
+                collection(
+                  page,
+                  "player-superlatives"
+                )
+              ).toBeVisible();
+            }
+          );
+
+          test(
+            "Archive includes all fourteen official annual awards",
+            async ({ page }) => {
+              await openSeason(page);
+
+              const awards = archive(page)
+                .getByTestId(
+                  "season-award-category"
+                );
+
+              await expect(awards)
+                .toHaveCount(14);
+
+              await expect(
+                awards.filter({
+                  has: page.locator(
+                    '[data-testid="season-award-status"]'
+                  ),
+                })
+              ).toHaveCount(14);
+
+              await expect(
+                page.locator(
+                  '#season-awards [data-award-group="honors"]'
+                )
+              ).toHaveCount(8);
+
+              await expect(
+                page.locator(
+                  '#hall-of-shame [data-award-group="shame"]'
+                )
+              ).toHaveCount(6);
+
+              const ids = await awards.evaluateAll(
+                elements =>
+                  elements.map(element =>
+                    element.getAttribute(
+                      "data-award-id"
+                    )
+                  )
+              );
+
+              expect(
+                new Set(ids).size
+              ).toBe(14);
+
+              await expect(
+                page.locator(
+                  '[data-award-id="goat-of-year"]'
+                )
+              ).toContainText(
+                "regular-season"
+              );
+
+              await expect(
+                page.locator(
+                  '[data-award-id="bum-of-year"]'
+                )
+              ).toContainText(
+                "regular-season"
+              );
+            }
+          );
+
+          test(
+            "All historical collections expand and collapse",
+            async ({ page }) => {
+              await openSeason(page);
+
+              for (const id of collectionIds) {
+                const toggle = page.getByTestId(
+                  `${id}-toggle`
+                );
+
+                await expect(toggle).toHaveAttribute(
+                  "aria-expanded",
+                  "false"
+                );
+
+                await expect(
+                  page.locator(`#${id}-content`)
+                ).toBeHidden();
+
+                const panel =
+                  await expandCollection(page, id);
+
+                await expect(panel).toBeVisible();
+
+                await toggle.click();
+
+                await expect(toggle).toHaveAttribute(
+                  "aria-expanded",
+                  "false"
+                );
+
+                await expect(panel).toBeHidden();
+              }
+            }
+          );
+
+          test(
+            "Weekly trophy room remains season-specific",
+            async ({ page }) => {
+              await openSeason(page);
+
+              const panel =
+                await expandCollection(
+                  page,
+                  "weekly-trophies"
+                );
+
+              await expect(
+                panel.locator(".wtc-root")
+              ).toBeVisible();
+
+              await expect(
+                panel.locator(".wtc-feature")
+              ).toHaveCount(2);
+
+              const season =
+                await findFilter(
+                  panel,
+                  "SEASON"
+                );
+
+              const numericOptions =
+                await season.locator("option")
+                  .evaluateAll(elements =>
+                    elements
+                      .map(element => element.value)
+                      .filter(value => /^\d+$/.test(value))
+                  );
+
+              expect(numericOptions)
+                .toEqual(["2020"]);
+
+              await season.selectOption("2020");
+
+              await expect(season)
+                .toHaveValue("2020");
+
+              const totals =
+                await panel.locator(".wtc-total")
+                  .allTextContents();
+
+              expect(
+                totals.map(value => value.trim())
+              ).toEqual(["—", "—"]);
+            }
+          );
+
+          test(
+            "Manager superlatives expose twelve categories",
+            async ({ page }) => {
+              await openSeason(page);
+
+              const panel =
+                await expandCollection(
+                  page,
+                  "manager-superlatives"
+                );
+
+              await expect(
+                panel.locator(".msc-root")
+              ).toBeVisible();
+
+              const season =
+                await findFilter(
+                  panel,
+                  "SEASON"
+                );
+
+              const numericOptions =
+                await season.locator("option")
+                  .evaluateAll(elements =>
+                    elements
+                      .map(element => element.value)
+                      .filter(value => /^\d+$/.test(value))
+                  );
+
+              expect(numericOptions)
+                .toEqual(["2020"]);
+
+              const categorySelects =
+                panel.locator("select").filter({
+                  has: page.locator(
+                    'option[value="best-regular-season-record"]'
+                  ),
+                });
+
+              await expect(categorySelects)
+                .toHaveCount(1);
+
+              const category = categorySelects.first();
+
+              const options =
+                await category.locator("option")
+                  .evaluateAll(elements =>
+                    elements
+                      .map(element => element.value)
+                      .filter(value => value !== "all")
+                  );
+
+              expect(options.length).toBe(12);
+
+              await category.selectOption(
+                "best-regular-season-record"
+              );
+
+              await expect(category).toHaveValue(
+                "best-regular-season-record"
+              );
+
+              await expect(
+                panel.getByText(
+                  "Best Regular-Season Record",
+                  { exact: true }
+                ).filter({
+                  visible: true,
+                }).first()
+              ).toBeVisible();
+
+              await panel.getByRole(
+                "button",
+                {
+                  name: "Reset Filters",
+                  exact: true,
+                }
+              ).click();
+
+              await expect(category)
+                .toHaveValue("all");
+            }
+          );
+
+          test(
+            "Player superlatives filter within the selected season",
+            async ({ page }) => {
+              await openSeason(page);
+
+              const panel =
+                await expandCollection(
+                  page,
+                  "player-superlatives"
+                );
+
+              const cards = panel.locator(
+                ".psc-grid .psc-award"
+              );
+
+              await expect(cards).toHaveCount(10);
+
+              const season =
+                await findFilter(panel, "SEASON");
+
+              const numericOptions =
+                await season.locator("option")
+                  .evaluateAll(elements =>
+                    elements
+                      .map(element => element.value)
+                      .filter(value => /^\d+$/.test(value))
+                  );
+
+              expect(numericOptions)
+                .toEqual(["2020"]);
+
+              await season.selectOption("2020");
+
+              const position =
+                await findFilter(
+                  panel,
+                  "POSITION"
+                );
+
+              await position.selectOption("QB");
+
+              await expect(cards).toHaveCount(5);
+
+              await panel.getByRole(
+                "button",
+                {
+                  name: "Reset Filters",
+                  exact: true,
+                }
+              ).click();
+
+              await expect(cards).toHaveCount(10);
+
+              await expect(
+                panel.locator(".psc-player-name")
+              ).toHaveCount(0);
+
+              await expect(
+                panel.locator(".psc-value")
+              ).toHaveCount(0);
+            }
+          );
+
+          test(
+            "Publication safeguards prevent unverified results",
+            async ({ page }) => {
+              await openSeason(page);
+
+              await expect(
+                archive(page)
+              ).toHaveAttribute(
+                "data-production-retrieval",
+                "false"
+              );
+
+              await expect(
+                archive(page)
+              ).toHaveAttribute(
+                "data-automatic-publication",
+                "false"
+              );
+
+              await expect(
+                page.getByTestId(
+                  "season-archive-status"
+                )
+              ).toHaveAttribute(
+                "data-statistical-status",
+                "pending"
+              );
+
+              const statuses =
+                archive(page).getByTestId(
+                  "season-award-status"
+                );
+
+              await expect(statuses)
+                .toHaveCount(14);
+
+              const statusText =
+                await statuses.allTextContents();
+
+              expect(
+                statusText.every(text =>
+                  text.trim() === "WINNER PENDING" ||
+                  text.trim() === "RECIPIENT PENDING"
+                )
+              ).toBe(true);
+
+              await expect(
+                page.getByTestId(
+                  "archive-publication-notice"
+                )
+              ).toContainText(
+                "automatic publication remain"
+              );
+            }
+          );
+
+          test(
+            "Adjacent season navigation preserves season identity",
+            async ({ page }) => {
+              await openSeason(page, 2020);
+
+              await expandCollection(
+                page,
+                "player-superlatives"
+              );
+
+              const navigation =
+                archive(page).getByRole(
+                  "navigation",
+                  {
+                    name: "Season navigation",
+                    exact: true,
+                  }
+                );
+
+              await navigation.locator(
+                'a[href="/seasons/2021"]'
+              ).click();
+
+              await expect(page).toHaveURL(
+                /\/seasons\/2021\/?$/
+              );
+
+              await expect(
+                archive(page)
+              ).toHaveAttribute(
+                "data-season",
+                "2021"
+              );
+
+              for (const id of collectionIds) {
+                await expect(
+                  collection(page, id)
+                ).toHaveAttribute(
+                  "data-season",
+                  "2021"
+                );
+              }
+
+              await expect(
+                page.getByTestId(
+                  "player-superlatives-toggle"
+                )
+              ).toHaveAttribute(
+                "aria-expanded",
+                "false"
+              );
+
+              const panel =
+                await expandCollection(
+                  page,
+                  "player-superlatives"
+                );
+
+              const season =
+                await findFilter(panel, "SEASON");
+
+              const numericOptions =
+                await season.locator("option")
+                  .evaluateAll(elements =>
+                    elements
+                      .map(element => element.value)
+                      .filter(value => /^\d+$/.test(value))
+                  );
+
+              expect(numericOptions)
+                .toEqual(["2021"]);
+
+              await navigation.locator(
+                'a[href="/seasons/2020"]'
+              ).click();
+
+              await expect(page).toHaveURL(
+                /\/seasons\/2020\/?$/
+              );
+            }
+          );
+
+          test(
+            "Historical collection destinations are functional",
+            async ({ page }) => {
+              await openSeason(page);
+
+              const navigation =
+                archive(page).getByRole(
+                  "navigation",
+                  {
+                    name: "Historical collection navigation",
+                  }
+                );
+
+              const routes = [
+                "/seasons",
+                "/awards",
+                "/awards/weekly",
+                "/awards/managers",
+                "/awards/players",
+                "/newsletters",
+                "/rafters",
+                "/records",
+                "/",
+              ];
+
+              for (const route of routes) {
+                await expect(
+                  navigation.locator(
+                    `a[href="${route}"]`
+                  )
+                ).toBeVisible();
+              }
+
+              const collections = [
+                [
+                  "weekly-trophies",
+                  "/awards/weekly",
+                ],
+                [
+                  "manager-superlatives",
+                  "/awards/managers",
+                ],
+                [
+                  "player-superlatives",
+                  "/awards/players",
+                ],
+              ];
+
+              for (const [id, route] of collections) {
+                await openSeason(page);
+
+                await collection(page, id)
+                  .locator(`a[href="${route}"]`)
+                  .click();
+
+                await expect(page).toHaveURL(
+                  url =>
+                    url.pathname.replace(
+                      /\/$/,
+                      ""
+                    ) === route
+                );
+
+                await expect(
+                  page.locator("main").first()
+                ).toBeVisible();
+              }
+            }
+          );
+
+          test(
+            "Expanded season collections fit the viewport",
+            async ({ page }) => {
+              await openSeason(page);
+
+              for (const id of collectionIds) {
+                await expandCollection(page, id);
+              }
+
+              const selectors = [
+                ".shc-section",
+                ".shc-header",
+                ".shc-actions",
+                '[data-testid="season-award-category"]',
+                ".psc-award",
+              ];
+
+              for (const selector of selectors) {
+                const elements =
+                  archive(page).locator(selector);
+
+                expect(
+                  await elements.count(),
+                  `Missing responsive elements: ${selector}`
+                ).toBeGreaterThan(0);
+
+                const overflowing =
+                  await elements.evaluateAll(
+                    nodes =>
+                      nodes.filter(node => {
+                        const bounds =
+                          node.getBoundingClientRect();
+
+                        return (
+                          bounds.left < -2 ||
+                          bounds.right >
+                            window.innerWidth + 2
+                        );
+                      }).length
+                  );
+
+                expect(
+                  overflowing,
+                  `Overflow detected in ${selector}`
+                ).toBe(0);
+              }
+            }
+          );
+          JS
+
+      - name: Execute individual season browser tests
+        run: |
+          cd "$RUNNER_TEMP/season-browser"
+
+          ./node_modules/.bin/playwright test \
+            --config=playwright.config.cjs
+
+      - name: Upload individual season browser reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: individual-season-browser-verification
+          path: season-browser-artifacts/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Publish successful verification summary
+        if: success()
+        run: |
+          {
+            echo "# Individual Season Archive Verification"
+            echo ""
+            echo "All individual season browser tests passed."
+            echo ""
+            echo "| Verification | Result |"
+            echo "|---|---|"
+            echo "| TypeScript | Passed |"
+            echo "| League calculations | Passed |"
+            echo "| Annual award definitions | Passed |"
+            echo "| Production build | Passed |"
+            echo "| Desktop browser tests | 10/10 passed |"
+            echo "| Mobile browser tests | 10/10 passed |"
+            echo "| Archive section navigation | Passed |"
+            echo "| Fourteen annual awards | Passed |"
+            echo "| Expandable collections | Passed |"
+            echo "| Weekly trophy season isolation | Passed |"
+            echo "| Manager category filters | Passed |"
+            echo "| Player position filters | Passed |"
+            echo "| Unverified result protection | Passed |"
+            echo "| Adjacent season navigation | Passed |"
+            echo "| Historical collection navigation | Passed |"
+            echo "| Responsive archive layouts | Passed |"
+            echo "| Browser runtime errors | None detected |"
+            echo ""
+            echo "## Environment"
+            echo ""
+            echo "- Ubuntu 24.04."
+            echo "- Isolated production website."
+            echo "- External browser requests blocked."
+            echo "- No production credentials."
+            echo "- No live historical retrieval."
+            echo "- No automatic publication."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish failed verification summary
+        if: failure()
+        run: |
+          {
+            echo "# Individual Season Archive Verification Failed"
+            echo ""
+            echo "Inspect the failed workflow step."
+            echo ""
+            echo "Available screenshots, traces, reports"
+            echo "and server logs are stored in the"
+            echo "individual-season-browser-verification artifact."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Stop isolated production server
+        if: always()
+        run: |
+          if [ -f season-browser-artifacts/server.pid ]; then
+            kill "$(cat season-browser-artifacts/server.pid)" \
+              2>/dev/null || true
+          fi
