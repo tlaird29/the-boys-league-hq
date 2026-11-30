@@ -27,6 +27,20 @@ type Props = {
   records?: AllTimeRecords | null;
 };
 
+type DetailRow = {
+  name: string;
+  context: string;
+  value: number;
+};
+
+type DetailSection = {
+  title: string;
+  description: string;
+  unit: string;
+  decimals: number;
+  rows: DetailRow[];
+};
+
 const categories = [
   { id: "allTime", label: "Combined" },
   { id: "regularSeason", label: "Regular Season" },
@@ -41,6 +55,31 @@ const metrics = [
   { id: "winStreak", label: "Winning Streaks" },
   { id: "lossStreak", label: "Losing Streaks" },
 ] as const;
+
+function formatNumber(
+  value: number,
+  decimals = 0
+) {
+  return value.toLocaleString(
+    "en-US",
+    {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    }
+  );
+}
+
+function rankAt(
+  values: readonly number[],
+  index: number
+) {
+  const firstEqual =
+    values.findIndex(
+      value => value === values[index]
+    );
+
+  return firstEqual + 1;
+}
 
 export default function LeagueRecordCategories({
   records = null,
@@ -120,60 +159,160 @@ export default function LeagueRecordCategories({
       metric === "points" ||
       metric === "average"
     ) {
-      return value.toLocaleString(
-        "en-US",
-        {
-          minimumFractionDigits: 2,
-          maximumFractionDigits: 2,
-        }
-      );
+      return formatNumber(value, 2);
     }
 
     return String(value);
   }
 
-  const sections = [
+  const sections: DetailSection[] = [
     {
       title: "HIGHEST WEEKLY SCORES",
       description:
         "The greatest weekly team scoring performances.",
-      count:
-        selected?.highestWeeklyScores.length ?? 0,
+      unit: "POINTS",
+      decimals: 2,
+      rows:
+        selected?.highestWeeklyScores.map(
+          row => ({
+            name: row.managerName,
+            context:
+              `${row.teamName} • ${row.season} W${row.week}`,
+            value: row.points,
+          })
+        ) ?? [],
     },
     {
       title: "LOWEST WEEKLY SCORES",
       description:
         "The performances nobody wants to remember.",
-      count:
-        selected?.lowestWeeklyScores.length ?? 0,
+      unit: "POINTS",
+      decimals: 2,
+      rows:
+        selected?.lowestWeeklyScores.map(
+          row => ({
+            name: row.managerName,
+            context:
+              `${row.teamName} • ${row.season} W${row.week}`,
+            value: row.points,
+          })
+        ) ?? [],
     },
     {
       title: "BIGGEST BLOWOUTS",
       description:
-        "The largest margins of victory in league history.",
-      count:
-        selected?.biggestVictories.length ?? 0,
+        "The largest margins of victory.",
+      unit: "MARGIN",
+      decimals: 2,
+      rows:
+        selected?.biggestVictories.map(
+          row => ({
+            name: row.winnerName,
+            context:
+              `vs. ${row.loserName} • ${row.season} W${row.week} • ${row.winnerPoints.toFixed(2)}–${row.loserPoints.toFixed(2)}`,
+            value: row.margin,
+          })
+        ) ?? [],
+    },
+    {
+      title: "BIGGEST DEFEATS",
+      description:
+        "The largest losing margins.",
+      unit: "MARGIN",
+      decimals: 2,
+      rows:
+        selected?.biggestDefeats.map(
+          row => ({
+            name: row.loserName,
+            context:
+              `vs. ${row.winnerName} • ${row.season} W${row.week} • ${row.loserPoints.toFixed(2)}–${row.winnerPoints.toFixed(2)}`,
+            value: row.margin,
+          })
+        ) ?? [],
     },
     {
       title: "CLOSEST GAMES",
       description:
-        "The narrowest victories in league history.",
-      count:
-        selected?.closestVictories.length ?? 0,
+        "The narrowest victories.",
+      unit: "MARGIN",
+      decimals: 2,
+      rows:
+        selected?.closestVictories.map(
+          row => ({
+            name: row.winnerName,
+            context:
+              `vs. ${row.loserName} • ${row.season} W${row.week} • ${row.winnerPoints.toFixed(2)}–${row.loserPoints.toFixed(2)}`,
+            value: row.margin,
+          })
+        ) ?? [],
     },
     {
       title: "BEST SINGLE-SEASON RECORDS",
       description:
         "The winningest completed seasons.",
-      count:
-        selected?.mostWinsInCompletedSeason.length ?? 0,
+      unit: "WINS",
+      decimals: 0,
+      rows:
+        selected?.mostWinsInCompletedSeason.map(
+          row => ({
+            name: row.managerName,
+            context:
+              `${row.season} • ${row.wins}-${row.losses}-${row.ties}`,
+            value: row.wins,
+          })
+        ) ?? [],
     },
     {
       title: "HIGHEST SCORING SEASONS",
       description:
         "The most fantasy points in completed seasons.",
-      count:
-        selected?.mostPointsInCompletedSeason.length ?? 0,
+      unit: "POINTS",
+      decimals: 2,
+      rows:
+        selected?.mostPointsInCompletedSeason.map(
+          row => ({
+            name: row.managerName,
+            context: String(row.season),
+            value: row.pointsFor,
+          })
+        ) ?? [],
+    },
+    {
+      title: "BEST SEASON SCORING AVERAGES",
+      description:
+        "The highest points per game in completed seasons.",
+      unit: "PPG",
+      decimals: 2,
+      rows:
+        selected?.bestCompletedSeasonScoringAverage
+          .flatMap(row =>
+            row.pointsPerGame == null
+              ? []
+              : [{
+                  name: row.managerName,
+                  context: String(row.season),
+                  value: row.pointsPerGame,
+                }]
+          ) ?? [],
+    },
+    {
+      title: "BEST SEASON WIN PERCENTAGES",
+      description:
+        "The highest winning percentages in completed seasons.",
+      unit: "WIN %",
+      decimals: 2,
+      rows:
+        selected?.bestCompletedSeasonWinPercentage
+          .flatMap(row =>
+            row.winPercentage == null
+              ? []
+              : [{
+                  name: row.managerName,
+                  context:
+                    `${row.season} • ${row.wins}-${row.losses}-${row.ties}`,
+                  value: row.winPercentage,
+                }]
+          ) ?? [],
     },
   ];
 
@@ -224,8 +363,15 @@ export default function LeagueRecordCategories({
           </div>
 
           <h3>
-            {leader?.name ??
-              "Awaiting verified records"}
+            {leader
+              ? managers
+                  .filter(
+                    row =>
+                      row.value === leader.value
+                  )
+                  .map(row => row.name)
+                  .join(" / ")
+              : "Awaiting verified records"}
           </h3>
 
           <p>{metricLabel}</p>
@@ -259,7 +405,9 @@ export default function LeagueRecordCategories({
                 <th>MANAGER</th>
                 <th>GAMES</th>
                 <th>W-L-T</th>
-                <th>{metricLabel.toUpperCase()}</th>
+                <th>
+                  {metricLabel.toUpperCase()}
+                </th>
               </tr>
             </thead>
 
@@ -277,10 +425,19 @@ export default function LeagueRecordCategories({
               ) : (
                 managers.map((manager, index) => (
                   <tr key={manager.id}>
-                    <td>#{index + 1}</td>
+                    <td>
+                      #{rankAt(
+                        managers.map(
+                          row => row.value ?? 0
+                        ),
+                        index
+                      )}
+                    </td>
 
                     <td>
-                      <strong>{manager.name}</strong>
+                      <strong>
+                        {manager.name}
+                      </strong>
                     </td>
 
                     <td>{manager.games}</td>
@@ -306,15 +463,71 @@ export default function LeagueRecordCategories({
         {sections.map(section => (
           <details key={section.title}>
             <summary>
-              <strong>{section.title}</strong>
+              <strong>
+                {section.title}
+              </strong>
 
               <p>{section.description}</p>
             </summary>
 
             <div className="lr-section-body">
-              {section.count > 0
-                ? `${section.count} calculated records. Detailed leaderboard display is pending.`
-                : "Awaiting verified historical results."}
+              {section.rows.length === 0 ? (
+                <p className="lr-empty">
+                  {records
+                    ? "No qualifying records."
+                    : "Awaiting verified historical results."}
+                </p>
+              ) : (
+                <div className="lr-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>RANK</th>
+                        <th>MANAGER</th>
+                        <th>PERFORMANCE</th>
+                        <th>{section.unit}</th>
+                      </tr>
+                    </thead>
+
+                    <tbody>
+                      {section.rows.map(
+                        (row, index) => (
+                          <tr
+                            key={`${section.title}-${index}`}
+                          >
+                            <td>
+                              #{rankAt(
+                                section.rows.map(
+                                  item => item.value
+                                ),
+                                index
+                              )}
+                            </td>
+
+                            <td>
+                              <strong>
+                                {row.name}
+                              </strong>
+                            </td>
+
+                            <td>{row.context}</td>
+
+                            <td className="lr-value">
+                              {formatNumber(
+                                row.value,
+                                section.decimals
+                              )}
+
+                              {section.unit ===
+                                "WIN %" ? "%" : ""}
+                            </td>
+                          </tr>
+                        )
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </details>
         ))}
@@ -456,15 +669,17 @@ export default function LeagueRecordCategories({
           font-size: 13px;
           border-bottom: 1px solid #e2e9e4;
           white-space: nowrap;
+          color: #14251f;
         }
 
         .lr-value {
           color: #197655;
           font-weight: 900;
+          font-variant-numeric: tabular-nums;
         }
 
         .lr-empty {
-          padding: 36px 18px;
+          padding: 30px 18px;
           color: #68736d;
           text-align: center;
           white-space: normal;
@@ -497,7 +712,6 @@ export default function LeagueRecordCategories({
         }
 
         .lr-section-body {
-          padding: 20px;
           border-top: 1px solid #e2e9e4;
           color: #68736d;
           font-size: 13px;

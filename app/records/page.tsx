@@ -21,6 +21,7 @@ import HistoricalDataStatus
 
 import {
   getLeagueDataSnapshot,
+  getPublishableLeagueRecords,
 } from "../../lib/league-data-provider";
 
 export const dynamic = "force-dynamic";
@@ -28,6 +29,11 @@ export const dynamic = "force-dynamic";
 export default async function RecordsPage() {
   const snapshot =
     await getLeagueDataSnapshot();
+
+  const records =
+    getPublishableLeagueRecords(
+      snapshot
+    );
 
   return (
     <main className="shell">
@@ -112,7 +118,9 @@ export default async function RecordsPage() {
           scrollMarginTop: 140,
         }}
       >
-        <LeagueRecordCategories />
+        <LeagueRecordCategories
+          records={records}
+        />
       </div>
 
       <section
@@ -166,7 +174,9 @@ export default async function RecordsPage() {
           </p>
         </div>
 
-        <ManagerCareerTable />
+        <ManagerCareerTable
+          records={records}
+        />
       </section>
 
       <div
@@ -175,7 +185,12 @@ export default async function RecordsPage() {
           scrollMarginTop: 140,
         }}
       >
-        <ChampionshipLegacy />
+        <ChampionshipLegacy
+          history={
+            records?.championshipHistory ??
+            null
+          }
+        />
 
         <div
           style={{
@@ -198,7 +213,9 @@ export default async function RecordsPage() {
           scrollMarginTop: 140,
         }}
       >
-        <ManagerTeamHistory />
+        <ManagerTeamHistory
+          records={records}
+        />
       </div>
 
       <footer

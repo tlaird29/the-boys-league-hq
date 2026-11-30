@@ -16,13 +16,22 @@ type AllTimeRecords =
 
 type Props = {
   records?: AllTimeRecords | null;
-
   games?: readonly HistoricalGame[];
 };
 
+function decimal(
+  value: number | null | undefined
+) {
+  return value == null
+    ? "—"
+    : value.toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+}
+
 export default function ManagerTeamHistory({
   records = null,
-  games = [],
 }: Props) {
   return (
     <section
@@ -46,11 +55,7 @@ export default function ManagerTeamHistory({
         THE BOYS • MANAGER ARCHIVES
       </div>
 
-      <h2
-        style={{
-          margin: "10px 0",
-        }}
-      >
+      <h2 style={{ margin: "10px 0" }}>
         EVERY MANAGER. EVERY ERA.
       </h2>
 
@@ -86,73 +91,61 @@ export default function ManagerTeamHistory({
           const championships =
             profile?.championships;
 
-          const titles =
-            new Set(
-              championships
-                ?.championshipSeasons ?? []
-            );
-
-          const teamNamesByYear =
-            new Map<number, Set<string>>();
-
-          for (const game of games) {
-            for (
-              const team of [game.a, game.b]
-            ) {
-              if (
-                team.managerId !== manager.id
-              ) {
-                continue;
-              }
-
-              const names =
-                teamNamesByYear.get(
-                  game.season
-                ) ?? new Set<string>();
-
-              names.add(team.teamName);
-
-              teamNamesByYear.set(
-                game.season,
-                names
-              );
-            }
-          }
+          const career =
+            stats?.career;
 
           const seasons =
-            [...teamNamesByYear.entries()]
-              .sort(
-                (a, b) => b[0] - a[0]
-              );
+            profile?.teamNames?.bySeason ??
+            [];
 
           const metrics = [
             {
               label: "CAREER WINS",
               value:
-                stats?.career.wins ?? "—",
+                career?.wins ?? "—",
             },
             {
               label: "CAREER POINTS",
               value:
-                stats?.career.pointsFor
-                  .toLocaleString(
-                    "en-US",
-                    {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    }
-                  ) ?? "—",
+                decimal(career?.pointsFor),
             },
             {
               label: "CHAMPIONSHIPS",
               value:
-                championships
-                  ?.championships ?? "—",
+                championships?.championships ??
+                "—",
             },
             {
               label: "PLAYOFF WINS",
               value:
                 stats?.playoffs.wins ?? "—",
+            },
+            {
+              label: "CAREER WIN %",
+              value:
+                career?.winPercentage == null
+                  ? "—"
+                  : `${career.winPercentage.toFixed(1)}%`,
+            },
+            {
+              label: "POINTS PER GAME",
+              value:
+                decimal(
+                  career?.pointsPerGame
+                ),
+            },
+            {
+              label: "LONGEST WIN STREAK",
+              value:
+                stats?.longestWinStreak ??
+                "—",
+            },
+            {
+              label: "FINALS APPEARANCES",
+              value:
+                championships
+                  ?.championshipAppearances ??
+                "—",
             },
           ];
 
@@ -188,13 +181,23 @@ export default function ManagerTeamHistory({
                     COMMISSIONER
                   </span>
                 )}
+
+                {(championships
+                  ?.championships ?? 0) > 0 && (
+                  <span
+                    style={{
+                      color: "#987322",
+                      marginLeft: 12,
+                      fontSize: 12,
+                      fontWeight: 800,
+                    }}
+                  >
+                    🏆 {championships?.championships}
+                  </span>
+                )}
               </summary>
 
-              <div
-                style={{
-                  padding: 18,
-                }}
-              >
+              <div style={{ padding: 18 }}>
                 <div
                   style={{
                     display: "grid",
@@ -237,9 +240,28 @@ export default function ManagerTeamHistory({
                   ))}
                 </div>
 
-                <h3
-                  style={{ marginTop: 24 }}
+                <h3 style={{ marginTop: 24 }}>
+                  CHAMPIONSHIP SEASONS
+                </h3>
+
+                <p
+                  style={{
+                    color: "#987322",
+                    fontWeight: 800,
+                    fontSize: 14,
+                  }}
                 >
+                  {!records
+                    ? "Awaiting verified championship history."
+                    : championships
+                        ?.championshipSeasons.length
+                      ? championships
+                          .championshipSeasons
+                          .join(" • ")
+                      : "No championships recorded."}
+                </p>
+
+                <h3 style={{ marginTop: 24 }}>
                   HISTORICAL TEAM NAMES
                 </h3>
 
@@ -254,46 +276,61 @@ export default function ManagerTeamHistory({
                     name history.
                   </p>
                 ) : (
-                  seasons.map(
-                    ([year, names]) => (
+                  seasons.map(season => (
+                    <div
+                      key={season.season}
+                      style={{
+                        display: "flex",
+                        alignItems: "flex-start",
+                        flexWrap: "wrap",
+                        gap: 16,
+                        padding: "14px 0",
+                        borderBottom:
+                          "1px solid #e2e9e4",
+                      }}
+                    >
+                      <strong>
+                        {season.season}
+                      </strong>
+
                       <div
-                        key={year}
                         style={{
-                          display: "flex",
-                          alignItems: "center",
-                          flexWrap: "wrap",
-                          gap: 16,
-                          padding: "14px 0",
-                          borderBottom:
-                            "1px solid #e2e9e4",
+                          flex: 1,
+                          display: "grid",
+                          gap: 8,
                         }}
                       >
-                        <strong>
-                          {year}
-                        </strong>
+                        {season.teamNames.map(
+                          team => (
+                            <div
+                              key={team.teamName}
+                              style={{
+                                fontSize: 13,
+                                display: "flex",
+                                flexWrap: "wrap",
+                                gap: 10,
+                              }}
+                            >
+                              <span>
+                                {team.teamName}
+                              </span>
 
-                        <span
-                          style={{
-                            flex: 1,
-                            fontSize: 13,
-                          }}
-                        >
-                          {[...names].join(" / ")}
-                        </span>
-
-                        {titles.has(year) && (
-                          <strong
-                            style={{
-                              color: "#987322",
-                              fontSize: 11,
-                            }}
-                          >
-                            🏆 CHAMPION
-                          </strong>
+                              {team.championship && (
+                                <strong
+                                  style={{
+                                    color: "#987322",
+                                    fontSize: 11,
+                                  }}
+                                >
+                                  🏆 CHAMPION
+                                </strong>
+                              )}
+                            </div>
+                          )
                         )}
                       </div>
-                    )
-                  )
+                    </div>
+                  ))
                 )}
               </div>
             </details>
