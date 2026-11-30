@@ -25,7 +25,7 @@ import type {
 } from "./player-record-types";
 
 export const SEASON_ARCHIVE_POLICY = {
-  version: "1.0.0",
+  version: "1.0.1",
   schemaVersion: "1.0.0",
 
   minimumSeason: 2020,
@@ -562,6 +562,16 @@ export function prepareSeasonArchive(
 
           "Unknown annual award recipient."
         );
+
+        if (recipient.week !== undefined &&
+            recipient.week !== null) {
+          requireCondition(
+            Number.isInteger(recipient.week) &&
+            weekPhases.has(recipient.week),
+
+            `Invalid award recipient week: ${award.id}`
+          );
+        }
       }
     }
 
@@ -647,6 +657,18 @@ export function prepareSeasonArchive(
           )
       );
 
+    // --------------------------------------------------
+    // Award recipient identity
+    //
+    // Include the performance week so the same manager
+    // can hold an identical record across multiple weeks.
+    //
+    // Season-wide awards without a specific performance
+    // week retain a null week identifier.
+    //
+    // Never discard legitimate repeated performances.
+    // --------------------------------------------------
+
     const awardRecipients =
       statistics.awards.flatMap(award =>
         award.recipients.map(recipient => ({
@@ -660,6 +682,9 @@ export function prepareSeasonArchive(
 
               player:
                 recipient.playerName ?? null,
+
+              week:
+                recipient.week ?? null,
             }),
 
           manager_key:
@@ -693,6 +718,56 @@ export function prepareSeasonArchive(
             b.recipient_key
           )
       );
+
+    // --------------------------------------------------
+    // Recipient uniqueness safeguards
+    //
+    // Detect genuine duplicate identities before
+    // the payload reaches the database writer.
+    // --------------------------------------------------
+
+    const recipientIdentities =
+      new Set<string>();
+
+    for (const recipient of awardRecipients) {
+      const identity =
+        canonicalArchiveJson([
+          recipient.award_key,
+          recipient.recipient_key,
+        ]);
+
+      requireCondition(
+        !recipientIdentities.has(identity),
+
+        `Duplicate archive award recipient: ` +
+        `${recipient.award_key}, ` +
+        `${recipient.manager_key}, ` +
+        `week ${recipient.week ?? "season"}.`
+      );
+
+      recipientIdentities.add(identity);
+    }
+
+    requireCondition(
+      recipientIdentities.size ===
+        awardRecipients.length,
+
+      "Archive award recipient identities do not reconcile."
+    );
+
+    const expectedRecipientCount =
+      statistics.awards.reduce(
+        (total, award) =>
+          total + award.recipients.length,
+        0
+      );
+
+    requireCondition(
+      awardRecipients.length ===
+        expectedRecipientCount,
+
+      "Archive award recipient count does not reconcile."
+    );
 
     const superlatives = [
       ...managerSuperlatives.superlatives.map(
