@@ -31,7 +31,7 @@ jobs:
   verify-website:
     name: Automated Desktop and Mobile Browser Tests
 
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     timeout-minutes: 30
 
