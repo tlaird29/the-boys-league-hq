@@ -1,62 +1,627 @@
 
-name: NFL Data Integration Test
+import {
+  fetchNflversePlayerWeeks,
+} from "../lib/nflverse-player-source";
 
-on:
-  push:
-    branches:
-      - main
-    paths:
-      - "lib/nflverse-*.ts"
-      - "lib/league-scoring-settings.ts"
-      - "lib/league-defense-scoring.ts"
-      - "scripts/test-nflverse-live.ts"
-      - ".github/workflows/nflverse-live-test.yml"
+import {
+  buildNflPerformanceProfiles,
+  calculateBoysFantasyScore,
+  type ExtendedNflPlayerWeek,
+} from "../lib/nflverse-performance";
 
-  workflow_dispatch:
-    inputs:
-      season:
-        description: "NFL season to verify"
-        required: true
-        default: "2025"
-        type: string
+import {
+  calculateKickerPoints,
+  calculateDefensePointsAllowed,
+  LEAGUE_SCORING_SETTINGS,
+} from "../lib/league-scoring-settings";
 
-permissions:
-  contents: read
+import {
+  calculateBoysDefensePoints,
+} from "../lib/league-defense-scoring";
 
-concurrency:
-  group: nflverse-live-test
-  cancel-in-progress: true
+function assert(
+  condition: boolean,
+  message: string
+) {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
 
-jobs:
-  verify-nfl-data:
-    name: Verify NFL Data and League Scoring
+function check(
+  name: string,
+  actual: number,
+  expected: number
+) {
+  assert(
+    Math.abs(actual - expected) < 0.000001,
+    `${name}: expected ${expected}, received ${actual}`
+  );
 
-    runs-on: ubuntu-latest
+  console.log(
+    `PASS: ${name} (${actual})`
+  );
+}
 
-    timeout-minutes: 5
+function runScoringTests() {
+  console.log(
+    "CUSTOM SCORING ACCURACY TESTS"
+  );
 
-    env:
-      NFLVERSE_TEST_SEASON: ${{ inputs.season || '2025' }}
+  const sample: ExtendedNflPlayerWeek = {
+    playerId: "fictional-scoring-test",
 
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+    playerName: "Scoring Test Player",
 
-      - name: Configure Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
+    position: "QB",
 
-      - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci
-          else
-            npm install
-          fi
+    team: "TEST",
 
-      - name: Verify TypeScript
-        run: npx tsc --noEmit
+    season: 2026,
 
-      - name: Execute live NFL integration test
-        run: npx --yes tsx@4.19.3 scripts/test-nflverse-live.ts
+    week: 1,
+
+    seasonType: "REG",
+
+    passingYards: 0,
+
+    passingTouchdowns: 0,
+
+    interceptions: 0,
+
+    passingAttempts: 0,
+
+    passingTwoPointConversions: 0,
+
+    rushingYards: 0,
+
+    rushingTouchdowns: 0,
+
+    carries: 0,
+
+    rushingTwoPointConversions: 0,
+
+    receptions: 0,
+
+    targets: 0,
+
+    receivingYards: 0,
+
+    receivingTouchdowns: 0,
+
+    receivingTwoPointConversions: 0,
+
+    fumblesLost: 0,
+
+    returnTouchdowns: 0,
+
+    offensiveFumbleReturnTouchdowns: 0,
+  };
+
+  function score(
+    changes: Partial<ExtendedNflPlayerWeek>
+  ) {
+    return calculateBoysFantasyScore({
+      ...sample,
+      ...changes,
+    }).points;
+  }
+
+  check(
+    "Passing touchdown",
+    score({
+      passingTouchdowns: 1,
+    }),
+    6
+  );
+
+  check(
+    "Interception",
+    score({
+      interceptions: 1,
+    }),
+    -1
+  );
+
+  check(
+    "Passing yards",
+    score({
+      passingYards: 275,
+    }),
+    11
+  );
+
+  check(
+    "Fractional passing points",
+    score({
+      passingYards: 253,
+    }),
+    10.12
+  );
+
+  check(
+    "Complete quarterback performance",
+    score({
+      position: "QB",
+      passingYards: 275,
+      passingTouchdowns: 3,
+      interceptions: 1,
+      rushingYards: 25,
+    }),
+    30.5
+  );
+
+  check(
+    "Rushing touchdown",
+    score({
+      rushingTouchdowns: 1,
+    }),
+    6
+  );
+
+  check(
+    "Rushing yards",
+    score({
+      rushingYards: 87,
+    }),
+    8.7
+  );
+
+  check(
+    "Negative rushing yards",
+    score({
+      rushingYards: -5,
+    }),
+    -0.5
+  );
+
+  check(
+    "Full PPR",
+    score({
+      receptions: 8,
+    }),
+    8
+  );
+
+  check(
+    "Receiving yards",
+    score({
+      receivingYards: 125,
+    }),
+    12.5
+  );
+
+  check(
+    "Receiving touchdown",
+    score({
+      receivingTouchdowns: 1,
+    }),
+    6
+  );
+
+  check(
+    "Return touchdown",
+    score({
+      returnTouchdowns: 1,
+    }),
+    6
+  );
+
+  check(
+    "Offensive fumble return touchdown",
+    score({
+      offensiveFumbleReturnTouchdowns: 1,
+    }),
+    6
+  );
+
+  check(
+    "Lost fumble",
+    score({
+      fumblesLost: 1,
+    }),
+    -2
+  );
+
+  check(
+    "Two-point conversion",
+    score({
+      receivingTwoPointConversions: 1,
+    }),
+    2
+  );
+
+  check(
+    "Complete running back performance",
+    score({
+      position: "RB",
+      rushingYards: 100,
+      rushingTouchdowns: 1,
+      receptions: 5,
+      receivingYards: 40,
+      fumblesLost: 1,
+    }),
+    23
+  );
+
+  check(
+    "Complete wide receiver performance",
+    score({
+      position: "WR",
+      receptions: 8,
+      receivingYards: 125,
+      receivingTouchdowns: 2,
+    }),
+    32.5
+  );
+
+  check(
+    "Complete tight end performance",
+    score({
+      position: "TE",
+      receptions: 6,
+      receivingYards: 70,
+      receivingTouchdowns: 1,
+    }),
+    19
+  );
+
+  check(
+    "Fractional field goal scoring",
+    calculateKickerPoints(
+      [57],
+      0,
+      0
+    ),
+    5.7
+  );
+
+  check(
+    "Missed extra point",
+    calculateKickerPoints(
+      [],
+      0,
+      1
+    ),
+    -1
+  );
+
+  check(
+    "Complete kicker performance",
+    calculateKickerPoints(
+      [27, 43, 56],
+      3,
+      1
+    ),
+    14.6
+  );
+
+  const defensiveTiers = [
+    [0, 10],
+    [1, 7],
+    [6, 7],
+    [7, 4],
+    [13, 4],
+    [14, 1],
+    [20, 1],
+    [21, 0],
+    [27, 0],
+    [28, -1],
+    [34, -1],
+    [35, -4],
+    [60, -4],
+  ];
+
+  for (
+    const [allowed, expected]
+    of defensiveTiers
+  ) {
+    check(
+      `Defense allowing ${allowed} points`,
+      calculateDefensePointsAllowed(
+        allowed
+      ),
+      expected
+    );
+  }
+
+  check(
+    "Complete defensive performance",
+    calculateBoysDefensePoints({
+      teamId: "TEST",
+
+      season: 2026,
+
+      week: 1,
+
+      fantasyPointsAllowed: 17,
+
+      sacks: 3,
+
+      interceptions: 1,
+
+      fumbleRecoveries: 1,
+
+      defensiveTouchdowns: 0,
+
+      safeties: 0,
+
+      blockedKicks: 0,
+
+      returnTouchdowns: 0,
+
+      tacklesForLoss: 5,
+
+      extraPointsReturned: 0,
+    }),
+    13
+  );
+
+  const missingCategories =
+    calculateBoysFantasyScore({
+      ...sample,
+
+      returnTouchdowns: undefined,
+
+      offensiveFumbleReturnTouchdowns:
+        undefined,
+    });
+
+  assert(
+    !missingCategories
+      .scoringCategoriesComplete,
+    "Missing categories were not detected."
+  );
+
+  assert(
+    !missingCategories
+      .readyForOfficialValuation,
+    "Incomplete scoring incorrectly authorized."
+  );
+
+  console.log(
+    "PASS: Missing scoring category protection"
+  );
+
+  const historicalScore =
+    calculateBoysFantasyScore({
+      ...sample,
+
+      season: 2025,
+    });
+
+  assert(
+    !historicalScore
+      .seasonSettingsConfirmed,
+    "Unverified historical settings incorrectly confirmed."
+  );
+
+  console.log(
+    "PASS: Historical scoring protection"
+  );
+
+  console.log(
+    "CUSTOM SCORING CHECKS PASSED"
+  );
+
+  console.log(
+    `Scoring version: ${
+      LEAGUE_SCORING_SETTINGS.version
+    }`
+  );
+}
+
+async function runLiveDataTest() {
+  console.log(
+    "================================"
+  );
+
+  console.log(
+    "NFLVERSE LIVE INTEGRATION TEST"
+  );
+
+  const season = Number(
+    process.env.NFLVERSE_TEST_SEASON ??
+    "2025"
+  );
+
+  console.log(
+    `Testing NFL season: ${season}`
+  );
+
+  console.log(
+    "Downloading real NFL statistics..."
+  );
+
+  const dataset =
+    await fetchNflversePlayerWeeks(
+      season
+    );
+
+  console.log(
+    `Source: ${dataset.source}`
+  );
+
+  console.log(
+    `Source URL: ${dataset.sourceUrl}`
+  );
+
+  console.log(
+    `Downloaded bytes: ${dataset.totalBytes}`
+  );
+
+  console.log(
+    `Source rows: ${dataset.sourceRows}`
+  );
+
+  console.log(
+    `Eligible player weeks: ${dataset.playerWeeks}`
+  );
+
+  console.log(
+    `Excluded rows: ${dataset.excludedRows}`
+  );
+
+  console.log(
+    `Source last modified: ${
+      dataset.sourceLastModified ??
+      "Not supplied"
+    }`
+  );
+
+  assert(
+    dataset.playerWeeks > 0,
+    "No NFL player records retrieved."
+  );
+
+  const regularSeason =
+    dataset.players.filter(
+      game => game.seasonType === "REG"
+    );
+
+  assert(
+    regularSeason.length > 0,
+    "No regular-season records retrieved."
+  );
+
+  const throughWeek =
+    Math.max(
+      ...regularSeason.map(
+        game => game.week
+      )
+    );
+
+  const profiles =
+    buildNflPerformanceProfiles(
+      regularSeason,
+      season,
+      throughWeek
+    );
+
+  console.log(
+    `Latest recorded week: ${throughWeek}`
+  );
+
+  console.log(
+    `Unique player profiles: ${profiles.totalPlayers}`
+  );
+
+  console.log(
+    `Complete scoring profiles: ${
+      profiles.completeScoringProfiles
+    }`
+  );
+
+  console.log(
+    `Incomplete scoring profiles: ${
+      profiles.incompleteScoringProfiles
+    }`
+  );
+
+  assert(
+    profiles.totalPlayers >= 100,
+    "Unexpectedly low player coverage."
+  );
+
+  const positions = [
+    "QB",
+    "RB",
+    "WR",
+    "TE",
+  ] as const;
+
+  for (const position of positions) {
+    const players =
+      profiles.players.filter(
+        player =>
+          player.position === position
+      );
+
+    assert(
+      players.length > 0,
+      `Missing position: ${position}`
+    );
+
+    console.log(
+      `${position} coverage: ${players.length}`
+    );
+
+    console.log(
+      `Top provisional weighted averages — ${position}`
+    );
+
+    for (
+      const player of players.slice(0, 5)
+    ) {
+      console.log(
+        `${player.playerName}: ${
+          player.weightedRecentAverage
+        } points across ${
+          player.recordedGames
+        } recorded games`
+      );
+    }
+  }
+
+  assert(
+    profiles.players.every(
+      player =>
+        Number.isFinite(
+          player.weightedRecentAverage
+        )
+    ),
+    "Invalid weighted performance average."
+  );
+
+  assert(
+    profiles.players.every(
+      player =>
+        !player.readyForOfficialValuation
+    ),
+    "Unverified player valuation incorrectly authorized."
+  );
+
+  console.log(
+    "LIVE NFL DATA RETRIEVAL PASSED"
+  );
+}
+
+async function main() {
+  console.log(
+    "THE BOYS LEAGUE HQ"
+  );
+
+  console.log(
+    "================================"
+  );
+
+  runScoringTests();
+
+  await runLiveDataTest();
+
+  console.log(
+    "================================"
+  );
+
+  console.log(
+    "ALL NFL INTEGRATION CHECKS PASSED"
+  );
+
+  console.log(
+    "Official trade rulings remain disabled."
+  );
+
+  console.log(
+    "No Yahoo requests, AI requests or database writes."
+  );
+}
+
+main().catch(error => {
+  console.error(
+    "NFLVERSE INTEGRATION TEST FAILED"
+  );
+
+  console.error(error);
+
+  process.exitCode = 1;
+});
