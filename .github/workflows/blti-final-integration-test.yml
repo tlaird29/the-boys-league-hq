@@ -1,0 +1,203 @@
+name: BLTI Final Integration Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "lib/trade-*.ts"
+      - "app/trade-hub/**"
+      - "app/api/trade-hub/**"
+      - "app/components/blti-status-panel.tsx"
+      - "scripts/test-blti-*.ts"
+      - "supabase/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/blti-final-integration-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blti-final-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-final-integration:
+    name: Verify Final Trade Hub Integration
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 20
+
+    env:
+      BLTI_REFRESH_ENABLED: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify league accuracy
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/run-league-tests.ts
+
+      - name: Verify player identity
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-trade-player-identity.ts
+
+      - name: Verify BLTI normalization
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-blti-normalization.ts
+
+      - name: Verify historical calibration infrastructure
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-blti-historical-calibration.ts
+
+      - name: Verify valuation storage safeguards
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-blti-valuation-storage.ts
+
+      - name: Verify valuation writer infrastructure
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-blti-valuation-writer.ts
+
+      - name: Verify valuation reader infrastructure
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-blti-valuation-reader.ts
+
+      - name: Verify refresh safeguards
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-blti-valuation-refresh.ts
+
+      - name: Verify valuation fallback safeguards
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-blti-valuation-fallback.ts
+
+      - name: Verify production readiness safeguards
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-blti-production-readiness.ts
+
+      - name: Verify final Trade Hub integration
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-blti-final-integration.ts
+
+      - name: Verify required database migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          migrations=(
+            "supabase/003_blti_valuation_storage.sql"
+            "supabase/004_blti_atomic_writer.sql"
+            "supabase/005_blti_valuation_reader.sql"
+            "supabase/006_blti_refresh_lock.sql"
+          )
+
+          for migration in "${migrations[@]}"; do
+            test -s "$migration"
+
+            echo "PASS: $migration exists"
+          done
+
+      - name: Verify required independent test workflows
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          workflows=(
+            ".github/workflows/blti-postgres-transaction-test.yml"
+            ".github/workflows/blti-valuation-writer-test.yml"
+            ".github/workflows/blti-valuation-reader-test.yml"
+            ".github/workflows/blti-refresh-lock-test.yml"
+            ".github/workflows/blti-trade-interface-test.yml"
+            ".github/workflows/blti-trade-integration-test.yml"
+            ".github/workflows/blti-trade-sandbox-test.yml"
+          )
+
+          for workflow in "${workflows[@]}"; do
+            test -s "$workflow"
+
+            echo "PASS: $workflow exists"
+          done
+
+      - name: Verify production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+          NEXT_TELEMETRY_DISABLED: "1"
+          BLTI_REFRESH_ENABLED: "false"
+        run: npm run build
+
+      - name: Publish final integration summary
+        if: success()
+        run: |
+          {
+            echo "# BLTI Final Integration Verification"
+            echo ""
+            echo "| Validation | Result |"
+            echo "|---|---|"
+            echo "| TypeScript compilation | Passed |"
+            echo "| League accuracy regression | Passed |"
+            echo "| Player identity infrastructure | Passed |"
+            echo "| BLTI normalization | Passed |"
+            echo "| Historical calibration infrastructure | Passed |"
+            echo "| Storage safeguards | Passed |"
+            echo "| Writer infrastructure tests | Passed |"
+            echo "| Reader infrastructure tests | Passed |"
+            echo "| Refresh safeguards | Passed |"
+            echo "| Fallback safeguards | Passed |"
+            echo "| Production readiness safeguards | Passed |"
+            echo "| Final fixture integration | Passed |"
+            echo "| Database migration files present | Passed |"
+            echo "| Independent workflow files present | Passed |"
+            echo "| Next.js production build | Passed |"
+            echo ""
+            echo "## Production activation status"
+            echo ""
+            echo "- Live player valuations: Disabled"
+            echo "- Automatic valuation storage: Disabled"
+            echo "- Official trade rulings: Disabled"
+            echo "- Production activation: Blocked"
+            echo ""
+            echo "This workflow verifies pre-production infrastructure."
+            echo "It does not establish external provider authorization."
+            echo "It does not verify live production database operations."
+            echo "Independent database workflow results require separate verification."
+            echo "No production credentials were supplied."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,6 +1,6 @@
-import type {
-  ReactNode,
-} from "react";
+import type { ReactNode } from "react";
+
+import Link from "next/link";
 
 import BltiStatusPanel
   from "../components/blti-status-panel";
@@ -10,6 +10,12 @@ export default function TradeHubLayout({
 }: {
   children: ReactNode;
 }) {
+  const linkStyle = {
+    color: "#fffdf6",
+    fontWeight: 800,
+    textDecoration: "underline",
+  } as const;
+
   return (
     <>
       <nav
@@ -43,16 +49,54 @@ export default function TradeHubLayout({
             DEMONSTRATION MODE
           </strong>
 
-          <a
-            href="#blti-dashboard"
+          <div
             style={{
-              color: "#fffdf6",
-              fontWeight: 800,
-              textDecoration: "underline",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 18,
             }}
           >
-            VIEW BLTI DASHBOARD ↓
-          </a>
+            <Link
+              href="/trade-hub"
+              style={linkStyle}
+            >
+              DEMO EVALUATOR
+            </Link>
+
+            <Link
+              href="/trade-hub/sandbox"
+              style={linkStyle}
+            >
+              BLTI TEST SANDBOX
+            </Link>
+
+            <a
+              href="#blti-dashboard"
+              style={linkStyle}
+            >
+              VIEW BLTI DASHBOARD ↓
+            </a>
+          </div>
+        </div>
+
+        <div
+          style={{
+            background: "#f8f5eb",
+            border: "1px solid #c9c6ba",
+            padding: "12px 16px",
+            fontSize: 12,
+            lineHeight: 1.6,
+            color: "#253027",
+          }}
+        >
+          <strong>
+            PRE-PRODUCTION MODE:
+          </strong>
+          {" "}
+          Live BLTI valuations and official trade
+          rulings are unavailable. The BLTI sandbox
+          uses fictional players and simulated values.
         </div>
       </nav>
 
@@ -73,13 +117,16 @@ export default function TradeHubLayout({
 
         <div
           style={{
-            textAlign: "center",
+            display: "flex",
+            justifyContent: "center",
+            flexWrap: "wrap",
+            gap: 20,
             marginTop: 20,
             fontSize: 12,
           }}
         >
-          <a
-            href="#trade-evaluator"
+          <Link
+            href="/trade-hub#trade-evaluator"
             style={{
               color: "#253027",
               fontWeight: 800,
@@ -87,7 +134,18 @@ export default function TradeHubLayout({
             }}
           >
             ↑ RETURN TO DEMO TRADE EVALUATOR
-          </a>
+          </Link>
+
+          <Link
+            href="/trade-hub/sandbox"
+            style={{
+              color: "#253027",
+              fontWeight: 800,
+              textDecoration: "underline",
+            }}
+          >
+            OPEN FICTIONAL BLTI SANDBOX
+          </Link>
         </div>
       </div>
     </>
