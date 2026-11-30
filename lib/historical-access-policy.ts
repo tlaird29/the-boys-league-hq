@@ -11,19 +11,31 @@ export type HistoricalAccessAction =
   | "documentary-production"
   | "commercial-use";
 
-const AUTHORIZATION = Object.freeze({
-  personalRetrieval: false,
-  historicalRetention: false,
-  aiProcessing: false,
-  leaguePublication: false,
-  automaticImport: false,
-  newsletterDelivery: false,
-  documentaryProduction: false,
-  commercialUse: false,
-});
+export type HistoricalPermissions = {
+  personalRetrieval: boolean;
+  historicalRetention: boolean;
+  aiProcessing: boolean;
+  leaguePublication: boolean;
+  automaticImport: boolean;
+  newsletterDelivery: boolean;
+  documentaryProduction: boolean;
+  commercialUse: boolean;
+};
+
+const AUTHORIZATION: Readonly<HistoricalPermissions> =
+  Object.freeze({
+    personalRetrieval: false,
+    historicalRetention: false,
+    aiProcessing: false,
+    leaguePublication: false,
+    automaticImport: false,
+    newsletterDelivery: false,
+    documentaryProduction: false,
+    commercialUse: false,
+  });
 
 export function getHistoricalAccessPolicy() {
-  const permissions = {
+  const permissions: HistoricalPermissions = {
     ...AUTHORIZATION,
   };
 
