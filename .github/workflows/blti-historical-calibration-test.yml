@@ -1,0 +1,55 @@
+name: BLTI Historical Calibration Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-historical-calibration.ts"
+      - "lib/blti-normalization.ts"
+      - "lib/trade-engine.ts"
+      - "lib/trade-valuation-policy.ts"
+      - "scripts/test-blti-historical-calibration.ts"
+      - ".github/workflows/blti-historical-calibration-test.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blti-historical-calibration-test
+  cancel-in-progress: true
+
+jobs:
+  verify-historical-calibration:
+    name: Verify Historical Trade Calibration
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Execute historical calibration tests
+        run: npx --yes tsx@4.19.3 scripts/test-blti-historical-calibration.ts
