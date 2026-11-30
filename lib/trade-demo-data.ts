@@ -212,4 +212,3 @@ export const DEMO_TRADE: Trade = {
   a: ["gibbs"],
   b: ["lamb", "bowers"],
 };
-v
