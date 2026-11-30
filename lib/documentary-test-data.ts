@@ -1,3 +1,4 @@
+
 import {
   ACTIVE_MANAGERS,
   type ManagerId,
@@ -273,7 +274,7 @@ export function createFictionalScript(
   championshipId: string
 ): DocumentaryScript {
   const narrations = [
-    "Every season begins with a clean scoreboard and a collection of ambitious predictions. This fictional campaign is a demonstration of how a documentary can follow one central storyline without relying on a fixed annual script or inventing events outside the available evidence. The opening establishes the direction of the story.",
+    "Every season begins with a clean scoreboard and a collection of ambitious predictions. This fictional campaign is a demonstration of how a documentary can follow one central storyline without relying on a fixed annual script or inventing events outside the available evidence. The opening establishes the direction of the story. Every subsequent scene must remain grounded in the verified fictional season results.",
 
     "The regular season provides the foundation for everything that follows. Weekly results establish the competitive landscape, while the standings reveal how each manager progresses through the schedule. These developments can be presented through changing graphics, measured scoring contributions and carefully selected evidence that supports the broader narrative of the documentary.",
 
