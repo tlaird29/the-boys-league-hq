@@ -1,0 +1,196 @@
+name: Season Archive Storage Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "supabase/007_season_archive_storage.sql"
+      - "supabase/tests/season_archive_storage_test.sql"
+      - "lib/season-award*.ts"
+      - "lib/manager-season-superlatives.ts"
+      - "lib/player-season-superlatives.ts"
+      - "scripts/test-season-award-statistics.ts"
+      - "scripts/test-season-superlatives.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/season-archive-storage-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: season-archive-storage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-season-archive:
+    name: Verify Season Archive Storage
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: archive_ci_password
+          POSTGRES_DB: archive_ci
+
+        ports:
+          - 5432:5432
+
+        options: >-
+          --health-cmd "pg_isready -U postgres -d archive_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: archive_ci_password
+      PGDATABASE: archive_ci
+
+      BLTI_REFRESH_ENABLED: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify existing league accuracy
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/run-league-tests.ts
+
+      - name: Verify annual award statistics
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-award-statistics.ts
+
+      - name: Verify season superlatives
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-superlatives.ts
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Prepare isolated database roles
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          create extension if not exists pgcrypto;
+
+          create role anon nologin;
+          create role authenticated nologin;
+          create role service_role nologin bypassrls;
+
+          alter default privileges in schema public
+          grant all on tables
+          to anon, authenticated, service_role;
+          SQL
+
+      - name: Apply season archive migration
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/007_season_archive_storage.sql
+
+      - name: Verify migration can be reapplied
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/007_season_archive_storage.sql
+
+      - name: Verify archive database integrity
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/tests/season_archive_storage_test.sql
+
+      - name: Verify test records were rolled back
+        run: |
+          COUNT=$(psql -At -v ON_ERROR_STOP=1 \
+            -c "select count(*) from public.season_archives")
+
+          if [ "$COUNT" != "0" ]; then
+            echo "Unexpected archive test records remain."
+            exit 1
+          fi
+
+          echo "PASS: No archive test records remain."
+
+      - name: Verify production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+          NEXT_TELEMETRY_DISABLED: "1"
+          BLTI_REFRESH_ENABLED: "false"
+        run: npm run build
+
+      - name: Publish archive verification summary
+        if: success()
+        run: |
+          {
+            echo "# Season Archive Storage Verification"
+            echo ""
+            echo "| Validation | Result |"
+            echo "|---|---|"
+            echo "| TypeScript compilation | Passed |"
+            echo "| Existing league accuracy | Passed |"
+            echo "| Annual awards regression | Passed |"
+            echo "| Season superlatives regression | Passed |"
+            echo "| PostgreSQL migration | Passed |"
+            echo "| Migration reapplication | Passed |"
+            echo "| Eight protected archive tables | Passed |"
+            echo "| Application privileges revoked | Passed |"
+            echo "| Duplicate revision prevention | Passed |"
+            echo "| Duplicate source prevention | Passed |"
+            echo "| Incomplete season protection | Passed |"
+            echo "| Authorization requirements | Passed |"
+            echo "| Shared weekly trophies | Passed |"
+            echo "| Shared annual awards | Passed |"
+            echo "| Team-based trophy restrictions | Passed |"
+            echo "| Superlative storage | Passed |"
+            echo "| Archive audit events | Passed |"
+            echo "| Historical revision preservation | Passed |"
+            echo "| Single published revision | Passed |"
+            echo "| Test transaction rollback | Passed |"
+            echo "| Production build | Passed |"
+            echo ""
+            echo "## Production safeguards"
+            echo ""
+            echo "- Isolated PostgreSQL database only."
+            echo "- Fictional test records only."
+            echo "- No production Supabase connections."
+            echo "- No Yahoo API requests."
+            echo "- Application archive access remains disabled."
+            echo "- Production publication remains disabled."
+          } >> "$GITHUB_STEP_SUMMARY"
