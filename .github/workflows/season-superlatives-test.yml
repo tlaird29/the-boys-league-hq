@@ -1,0 +1,123 @@
+name: Season Superlatives Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/manager-season-superlatives.ts"
+      - "lib/player-season-superlatives.ts"
+      - "lib/season-award*.ts"
+      - "lib/player-record*.ts"
+      - "lib/player-season-records.ts"
+      - "lib/player-weekly-records.ts"
+      - "lib/league-managers.ts"
+      - "lib/lifetime-records.ts"
+      - "lib/championship-history.ts"
+      - "scripts/test-season-superlatives.ts"
+      - "scripts/test-season-award-statistics.ts"
+      - "scripts/run-league-tests.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/season-superlatives-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: season-superlatives-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-superlatives:
+    name: Verify Season Superlatives
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    env:
+      BLTI_REFRESH_ENABLED: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify existing league accuracy
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/run-league-tests.ts
+
+      - name: Verify annual award statistics
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-award-statistics.ts
+
+      - name: Verify manager and player superlatives
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-superlatives.ts
+
+      - name: Verify production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+          NEXT_TELEMETRY_DISABLED: "1"
+          BLTI_REFRESH_ENABLED: "false"
+        run: npm run build
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# Season Superlative Verification"
+            echo ""
+            echo "| Validation | Result |"
+            echo "|---|---|"
+            echo "| TypeScript compilation | Passed |"
+            echo "| Existing league accuracy | Passed |"
+            echo "| Annual award regression | Passed |"
+            echo "| Twelve manager superlatives | Passed |"
+            echo "| Ten player superlatives | Passed |"
+            echo "| Positional scoring leaders | Passed |"
+            echo "| Starting-lineup scoring | Passed |"
+            echo "| Player ownership changes | Passed |"
+            echo "| Shared statistical honors | Passed |"
+            echo "| GOAT and BUM trophy consistency | Passed |"
+            echo "| Playoff classification | Passed |"
+            echo "| Incomplete season protection | Passed |"
+            echo "| Player scoring reconciliation | Passed |"
+            echo "| Publication safeguards | Passed |"
+            echo "| Next.js production build | Passed |"
+            echo ""
+            echo "## Production restrictions"
+            echo ""
+            echo "- All matchup scores and player performances are fictional."
+            echo "- No Yahoo requests performed by the calculation engines."
+            echo "- No production database writes performed."
+            echo "- Automatic publication remains disabled."
+          } >> "$GITHUB_STEP_SUMMARY"
