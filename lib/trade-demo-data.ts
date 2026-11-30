@@ -1,0 +1,215 @@
+
+import type {
+  Player,
+  Trade,
+} from "./trade-engine";
+
+export const TRADE_DATA_STATUS = {
+  source: "illustrative-demo",
+  verified: false,
+  live: false,
+  fictionalValuations: true,
+  valuationDate: null,
+  scoringCalibrated: false,
+  officialRulingsEnabled: false,
+  automaticUpdatesEnabled: false,
+  message:
+    "Illustrative player values and " +
+    "sample rosters. Not live Yahoo " +
+    "or RotoTrade data.",
+} as const;
+
+export const DEMO_PLAYERS: Player[] = [
+  {
+    id: "gibbs",
+    name: "Jahmyr Gibbs",
+    pos: "RB",
+    team: "DET",
+    value: 92.7,
+    projection: 20.4,
+  },
+  {
+    id: "bijan",
+    name: "Bijan Robinson",
+    pos: "RB",
+    team: "ATL",
+    value: 89.4,
+    projection: 20.1,
+  },
+  {
+    id: "puka",
+    name: "Puka Nacua",
+    pos: "WR",
+    team: "LAR",
+    value: 82.2,
+    projection: 19.1,
+  },
+  {
+    id: "jsn",
+    name: "Jaxon Smith-Njigba",
+    pos: "WR",
+    team: "SEA",
+    value: 81.3,
+    projection: 18.7,
+  },
+  {
+    id: "lamb",
+    name: "CeeDee Lamb",
+    pos: "WR",
+    team: "DAL",
+    value: 75.1,
+    projection: 18.2,
+  },
+  {
+    id: "jeanty",
+    name: "Ashton Jeanty",
+    pos: "RB",
+    team: "LV",
+    value: 66.1,
+    projection: 16.2,
+  },
+  {
+    id: "allen",
+    name: "Josh Allen",
+    pos: "QB",
+    team: "BUF",
+    value: 51.8,
+    projection: 23.8,
+  },
+  {
+    id: "bowers",
+    name: "Brock Bowers",
+    pos: "TE",
+    team: "LV",
+    value: 49.5,
+    projection: 14.2,
+  },
+  {
+    id: "pickens",
+    name: "George Pickens",
+    pos: "WR",
+    team: "DAL",
+    value: 43.7,
+    projection: 13.5,
+  },
+  {
+    id: "mahomes",
+    name: "Patrick Mahomes",
+    pos: "QB",
+    team: "KC",
+    value: 31.5,
+    projection: 20.1,
+  },
+  {
+    id: "kelce",
+    name: "Travis Kelce",
+    pos: "TE",
+    team: "KC",
+    value: 26,
+    projection: 11.3,
+  },
+  {
+    id: "walker",
+    name: "Kenneth Walker III",
+    pos: "RB",
+    team: "SEA",
+    value: 38,
+    projection: 13.3,
+  },
+  {
+    id: "flowers",
+    name: "Zay Flowers",
+    pos: "WR",
+    team: "BAL",
+    value: 35,
+    projection: 12.7,
+  },
+  {
+    id: "cook",
+    name: "James Cook",
+    pos: "RB",
+    team: "BUF",
+    value: 57,
+    projection: 16,
+  },
+  {
+    id: "mcbride",
+    name: "Trey McBride",
+    pos: "TE",
+    team: "ARI",
+    value: 56,
+    projection: 14.8,
+  },
+  {
+    id: "brown",
+    name: "A.J. Brown",
+    pos: "WR",
+    team: "PHI",
+    value: 47,
+    projection: 14.4,
+  },
+  {
+    id: "kyren",
+    name: "Kyren Williams",
+    pos: "RB",
+    team: "LAR",
+    value: 48,
+    projection: 14.6,
+  },
+  {
+    id: "higgins",
+    name: "Tee Higgins",
+    pos: "WR",
+    team: "CIN",
+    value: 39,
+    projection: 13.1,
+  },
+  {
+    id: "burrow",
+    name: "Joe Burrow",
+    pos: "QB",
+    team: "CIN",
+    value: 34,
+    projection: 21.1,
+  },
+  {
+    id: "laporta",
+    name: "Sam LaPorta",
+    pos: "TE",
+    team: "DET",
+    value: 27,
+    projection: 10.8,
+  },
+];
+
+export const DEMO_ROSTER_A = [
+  "gibbs",
+  "allen",
+  "pickens",
+  "walker",
+  "flowers",
+  "kelce",
+  "kyren",
+  "laporta",
+  "burrow",
+];
+
+export const DEMO_ROSTER_B = [
+  "lamb",
+  "bowers",
+  "bijan",
+  "puka",
+  "mahomes",
+  "jeanty",
+  "higgins",
+  "brown",
+  "cook",
+  "mcbride",
+  "jsn",
+];
+
+export const DEMO_TRADE: Trade = {
+  a: ["gibbs"],
+  b: ["lamb", "bowers"],
+};
+v
