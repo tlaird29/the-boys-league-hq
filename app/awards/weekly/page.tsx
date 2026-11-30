@@ -127,7 +127,7 @@ export default function WeeklyTrophiesPage() {
             letterSpacing: 1,
           }}
         >
-          {2020}–{latestSeason}
+          2020–{latestSeason}
           {" • "}
           OFFICIAL TEAM TROPHY COLLECTION
         </div>
@@ -147,6 +147,13 @@ export default function WeeklyTrophiesPage() {
           className="button"
         >
           Annual Awards
+        </Link>
+
+        <Link
+          href="/awards/managers"
+          className="button"
+        >
+          Manager Superlatives
         </Link>
 
         <Link

@@ -14,9 +14,6 @@ import {
 
 export const dynamic = "force-dynamic";
 
-// Production archive retrieval remains disabled
-// until authorization and activation are complete.
-
 const authorizedEditions:
   readonly AnnualAwardsEdition[] = [];
 
@@ -39,6 +36,25 @@ export default function AwardsPage() {
     2020,
     ...recaps.map(recap => recap.year)
   );
+
+  const destinations = [
+    {
+      href: "/awards/weekly",
+      kicker: "WEEKLY LEAGUE HISTORY",
+      title: "🐐 THE TROPHY ROOM 💀",
+      description:
+        "Explore weekly GOAT and BUM trophies, individual manager collections, historical scoring performances and all-time trophy leaderboards.",
+      button: "ENTER THE TROPHY ROOM →",
+    },
+    {
+      href: "/awards/managers",
+      kicker: "THE NUMBERS DO NOT LIE",
+      title: "🏆 MANAGER SUPERLATIVES",
+      description:
+        "Explore all 12 official manager superlatives, dominant streaks, scoring records, schedule difficulty and historical achievements.",
+      button: "EXPLORE MANAGER RECORDS →",
+    },
+  ];
 
   return (
     <main className="shell">
@@ -142,77 +158,80 @@ export default function AwardsPage() {
       </section>
 
       <section
+        aria-label="Historical awards collections"
         style={{
-          background:
-            "linear-gradient(135deg, #263d32, #14251f)",
-          color: "#ffffff",
-          border: "1px solid #c9a64b",
-          borderRadius: 12,
-          padding: "clamp(22px, 4vw, 34px)",
+          display: "grid",
+          gridTemplateColumns:
+            "repeat(auto-fit, minmax(min(100%, 300px), 1fr))",
+          gap: 18,
           marginTop: 24,
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 24,
         }}
       >
-        <div
-          style={{
-            flex: "1 1 280px",
-          }}
-        >
-          <div
+        {destinations.map(destination => (
+          <article
+            key={destination.href}
             style={{
-              color: "#e9c875",
-              fontSize: 11,
-              fontWeight: 900,
-              letterSpacing: 2,
+              background:
+                "linear-gradient(135deg, #263d32, #14251f)",
+              color: "#ffffff",
+              border: "1px solid #c9a64b",
+              borderRadius: 12,
+              padding: "clamp(22px, 4vw, 34px)",
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "flex-start",
             }}
           >
-            WEEKLY LEAGUE HISTORY
-          </div>
+            <div
+              style={{
+                color: "#e9c875",
+                fontSize: 11,
+                fontWeight: 900,
+                letterSpacing: 2,
+              }}
+            >
+              {destination.kicker}
+            </div>
 
-          <h2
-            style={{
-              fontFamily: "Georgia, serif",
-              fontSize: 32,
-              margin: "12px 0",
-            }}
-          >
-            🐐 THE TROPHY ROOM 💀
-          </h2>
+            <h2
+              style={{
+                fontFamily: "Georgia, serif",
+                fontSize: 30,
+                margin: "12px 0",
+              }}
+            >
+              {destination.title}
+            </h2>
 
-          <p
-            style={{
-              color: "#dce7df",
-              fontSize: 14,
-              lineHeight: 1.8,
-              marginBottom: 0,
-            }}
-          >
-            Explore weekly GOAT and BUM trophies,
-            individual manager collections,
-            historical scoring performances
-            and all-time trophy leaderboards.
-          </p>
-        </div>
+            <p
+              style={{
+                color: "#dce7df",
+                fontSize: 14,
+                lineHeight: 1.8,
+                flex: 1,
+              }}
+            >
+              {destination.description}
+            </p>
 
-        <Link
-          href="/awards/weekly"
-          style={{
-            background: "#48d6a8",
-            color: "#14251f",
-            padding: "14px 22px",
-            borderRadius: 6,
-            fontWeight: 900,
-            fontSize: 14,
-            textDecoration: "none",
-            textAlign: "center",
-          }}
-        >
-          ENTER THE TROPHY ROOM →
-        </Link>
+            <Link
+              href={destination.href}
+              style={{
+                background: "#48d6a8",
+                color: "#14251f",
+                padding: "14px 22px",
+                borderRadius: 6,
+                fontWeight: 900,
+                fontSize: 14,
+                textDecoration: "none",
+                textAlign: "center",
+                marginTop: 14,
+              }}
+            >
+              {destination.button}
+            </Link>
+          </article>
+        ))}
       </section>
 
       <AnnualAwardsCollection
@@ -411,6 +430,13 @@ export default function AwardsPage() {
           className="button"
         >
           Weekly Trophy Room
+        </Link>
+
+        <Link
+          href="/awards/managers"
+          className="button"
+        >
+          Manager Superlatives
         </Link>
 
         <Link

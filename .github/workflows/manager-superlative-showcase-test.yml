@@ -1,0 +1,786 @@
+name: Manager Superlative Showcase Test
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/manager-superlative-collection.ts"
+      - "lib/manager-season-superlatives.ts"
+      - "lib/player-season-superlatives.ts"
+      - "lib/season-award*.ts"
+      - "lib/season-archive*.ts"
+      - "app/awards/**"
+      - "app/components/manager-superlative-collection.tsx"
+      - "scripts/test-season-superlatives.ts"
+      - "scripts/test-weekly-trophy-collection.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/manager-superlative-showcase-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manager-superlative-showcase-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-manager-showcase:
+    name: Verify Manager Superlative Showcase
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 20
+
+    env:
+      BLTI_REFRESH_ENABLED: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify league accuracy
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/run-league-tests.ts
+
+      - name: Verify existing season superlatives
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-superlatives.ts
+
+      - name: Verify weekly trophy collections
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-weekly-trophy-collection.ts
+
+      - name: Verify manager collection regression
+        run: |
+          cat > .manager-collection-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            buildManagerSuperlativeCollection,
+            validateManagerSuperlativeEdition,
+            formatManagerSuperlativeValue,
+            MANAGER_SUPERLATIVE_CATEGORIES,
+            MANAGER_COLLECTION_POLICY,
+            type ManagerSuperlativeEdition,
+          } from "./lib/manager-superlative-collection";
+
+          import type {
+            ManagerSuperlative,
+          } from "./lib/manager-season-superlatives";
+
+          function fixture(
+            season = 2026
+          ): ManagerSuperlativeEdition {
+            const managers = Array.from(
+              { length: 10 },
+              (_, index) => ({
+                managerId: `fixture-${index + 1}`,
+                managerName: `Fixture Manager ${index + 1}`,
+                teamName: `Fixture Team ${index + 1}`,
+              })
+            );
+
+            const regularEnd =
+              season === 2020 ? 13 : 14;
+
+            const superlatives:
+              ManagerSuperlative[] =
+                MANAGER_SUPERLATIVE_CATEGORIES.map(
+                  (category, index) => {
+                    const manager =
+                      managers[index % managers.length];
+
+                    const values: Record<string, number> = {
+                      "best-regular-season-record": 100,
+                      "best-scoring-average": 150,
+                      "longest-winning-streak": 10,
+                      "longest-losing-streak": 8,
+                      "toughest-schedule": 145,
+                      "easiest-schedule": 85,
+                      "best-point-differential": 650,
+                      "worst-point-differential": -650,
+                      "most-goat-trophies": 7,
+                      "most-bum-trophies": 6,
+                      "largest-victory": 70,
+                      "closest-victory": 0,
+                    };
+
+                    return {
+                      id: category.id,
+                      name: category.name,
+                      description: category.description,
+                      unit: category.unit,
+                      scope: category.scope,
+                      status: "calculated",
+
+                      winners: [{
+                        ...manager,
+
+                        value:
+                          values[category.id],
+
+                        ...(
+                          category.scope === "combined"
+                            ? {
+                                week:
+                                  regularEnd + 3,
+
+                                isPlayoffs: true,
+
+                                opponentManagerId:
+                                  managers[
+                                    (index + 1) % managers.length
+                                  ].managerId,
+
+                                opponentTeamName:
+                                  managers[
+                                    (index + 1) % managers.length
+                                  ].teamName,
+                              }
+                            : {}
+                        ),
+                      }],
+                    };
+                  }
+                );
+
+            return {
+              season,
+              seasonComplete: true,
+              historicalCoverageVerified: true,
+              publicationAuthorized: true,
+              startWeek: 1,
+              regularSeasonEndWeek: regularEnd,
+              championshipWeek: regularEnd + 3,
+              managers,
+              superlatives,
+            };
+          }
+
+          const edition = fixture();
+
+          assert.equal(
+            validateManagerSuperlativeEdition(
+              edition
+            ).valid,
+            true
+          );
+
+          const empty =
+            buildManagerSuperlativeCollection([]);
+
+          assert.equal(
+            empty.categories.length,
+            12
+          );
+
+          assert.equal(
+            empty.entries.length,
+            0
+          );
+
+          assert.equal(
+            empty.availableSeasons.length,
+            0
+          );
+
+          const all =
+            buildManagerSuperlativeCollection(
+              [edition]
+            );
+
+          assert.equal(
+            all.entries.length,
+            12
+          );
+
+          assert.equal(
+            all.totalAchievements,
+            12
+          );
+
+          assert.equal(
+            all.totalRecordEntries,
+            12
+          );
+
+          assert.equal(
+            all.managers.length,
+            10
+          );
+
+          const regular =
+            buildManagerSuperlativeCollection(
+              [edition],
+              { scope: "regular-season" }
+            );
+
+          assert.equal(
+            regular.entries.length,
+            10
+          );
+
+          const combined =
+            buildManagerSuperlativeCollection(
+              [edition],
+              { scope: "combined" }
+            );
+
+          assert.equal(
+            combined.entries.length,
+            2
+          );
+
+          assert.ok(
+            combined.entries.every(
+              entry =>
+                entry.winners.every(
+                  winner => winner.isPlayoffs
+                )
+            )
+          );
+
+          const manager =
+            buildManagerSuperlativeCollection(
+              [edition],
+              { managerId: "fixture-1" }
+            );
+
+          assert.equal(
+            manager.totalAchievements,
+            2
+          );
+
+          assert.ok(
+            manager.entries.every(
+              entry =>
+                entry.winners.every(
+                  winner =>
+                    winner.managerId === "fixture-1"
+                )
+            )
+          );
+
+          const category =
+            buildManagerSuperlativeCollection(
+              [edition],
+              {
+                categoryId:
+                  "most-bum-trophies",
+              }
+            );
+
+          assert.equal(
+            category.entries.length,
+            1
+          );
+
+          assert.equal(
+            category.entries[0].winners[0].value,
+            6
+          );
+
+          const historical = fixture(2020);
+
+          const lifetime =
+            buildManagerSuperlativeCollection(
+              [historical, edition]
+            );
+
+          assert.deepEqual(
+            lifetime.availableSeasons,
+            [2026, 2020]
+          );
+
+          assert.equal(
+            lifetime.totalAchievements,
+            24
+          );
+
+          const historicalOnly =
+            buildManagerSuperlativeCollection(
+              [historical, edition],
+              { season: 2020 }
+            );
+
+          assert.equal(
+            historicalOnly.entries.length,
+            12
+          );
+
+          assert.ok(
+            historicalOnly.entries.every(
+              entry => entry.season === 2020
+            )
+          );
+
+          const missingSeason =
+            buildManagerSuperlativeCollection(
+              [edition],
+              { season: 2025 }
+            );
+
+          assert.equal(
+            missingSeason.selectedSeasonCount,
+            0
+          );
+
+          assert.equal(
+            missingSeason.entries.length,
+            0
+          );
+
+          const shared = fixture();
+
+          shared.superlatives[0].winners.push({
+            ...shared.managers[1],
+            value: 100,
+          });
+
+          assert.equal(
+            validateManagerSuperlativeEdition(
+              shared
+            ).valid,
+            true
+          );
+
+          const sharedFiltered =
+            buildManagerSuperlativeCollection(
+              [shared],
+              {
+                managerId: "fixture-2",
+                categoryId:
+                  "best-regular-season-record",
+              }
+            );
+
+          assert.equal(
+            sharedFiltered.entries[0].shared,
+            true
+          );
+
+          assert.equal(
+            sharedFiltered.entries[0].winners.length,
+            1
+          );
+
+          const repeated = fixture();
+
+          const margin =
+            repeated.superlatives.find(
+              award =>
+                award.id === "largest-victory"
+            )!;
+
+          margin.winners.push({
+            ...margin.winners[0],
+            week: 1,
+            isPlayoffs: false,
+            teamName: "Historical Team Name",
+          });
+
+          assert.equal(
+            validateManagerSuperlativeEdition(
+              repeated
+            ).valid,
+            true
+          );
+
+          const repeatedCollection =
+            buildManagerSuperlativeCollection(
+              [repeated]
+            );
+
+          assert.equal(
+            repeatedCollection.totalAchievements,
+            12
+          );
+
+          assert.equal(
+            repeatedCollection.totalRecordEntries,
+            13
+          );
+
+          assert.ok(
+            repeatedCollection.entries.some(
+              entry =>
+                entry.winners.some(
+                  winner =>
+                    winner.teamName ===
+                    "Historical Team Name"
+                )
+            )
+          );
+
+          const unavailable = fixture();
+
+          unavailable.superlatives[2].status =
+            "unavailable";
+
+          unavailable.superlatives[2].winners = [];
+
+          assert.equal(
+            validateManagerSuperlativeEdition(
+              unavailable
+            ).valid,
+            true
+          );
+
+          assert.equal(
+            buildManagerSuperlativeCollection(
+              [unavailable]
+            ).totalAchievements,
+            11
+          );
+
+          const duplicateSeason =
+            buildManagerSuperlativeCollection(
+              [edition, edition]
+            );
+
+          assert.deepEqual(
+            duplicateSeason.rejectedSeasons,
+            [2026]
+          );
+
+          assert.equal(
+            duplicateSeason.entries.length,
+            0
+          );
+
+          const invalidEditions:
+            ManagerSuperlativeEdition[] = [
+              {
+                ...edition,
+                seasonComplete: false,
+              },
+              {
+                ...edition,
+                historicalCoverageVerified: false,
+              },
+              {
+                ...edition,
+                publicationAuthorized: false,
+              },
+              {
+                ...edition,
+                season: 2019,
+              },
+              {
+                ...edition,
+                championshipWeek: 18,
+              },
+              {
+                ...edition,
+                superlatives:
+                  edition.superlatives.slice(1),
+              },
+              {
+                ...edition,
+                managers:
+                  edition.managers.slice(1),
+              },
+            ];
+
+          const duplicate = fixture();
+
+          duplicate.superlatives[0].winners.push({
+            ...duplicate.superlatives[0].winners[0],
+          });
+
+          invalidEditions.push(duplicate);
+
+          const inconsistent = fixture();
+
+          inconsistent.superlatives[0].winners.push({
+            ...inconsistent.managers[1],
+            value: 99,
+          });
+
+          invalidEditions.push(inconsistent);
+
+          const unknown = fixture();
+
+          unknown.superlatives[0].winners[0].managerId =
+            "unknown";
+
+          invalidEditions.push(unknown);
+
+          const nonfinite = fixture();
+
+          nonfinite.superlatives[0].winners[0].value =
+            NaN;
+
+          invalidEditions.push(nonfinite);
+
+          const invalidPercentage = fixture();
+
+          invalidPercentage.superlatives[0].winners[0].value =
+            101;
+
+          invalidEditions.push(invalidPercentage);
+
+          const incorrectScope = fixture();
+
+          incorrectScope.superlatives[0].scope =
+            "combined";
+
+          invalidEditions.push(incorrectScope);
+
+          const incorrectPhase = fixture();
+
+          incorrectPhase.superlatives[10].winners[0].isPlayoffs =
+            false;
+
+          invalidEditions.push(incorrectPhase);
+
+          const invalidTrophyCount = fixture();
+
+          invalidTrophyCount.superlatives[8].winners[0].value =
+            99;
+
+          invalidEditions.push(invalidTrophyCount);
+
+          for (const invalid of invalidEditions) {
+            assert.equal(
+              validateManagerSuperlativeEdition(
+                invalid
+              ).valid,
+              false
+            );
+
+            assert.equal(
+              buildManagerSuperlativeCollection(
+                [invalid]
+              ).entries.length,
+              0
+            );
+          }
+
+          assert.equal(
+            formatManagerSuperlativeValue(
+              100,
+              "%"
+            ),
+            "100.00%"
+          );
+
+          assert.equal(
+            formatManagerSuperlativeValue(
+              -650,
+              "points"
+            ),
+            "-650.00"
+          );
+
+          assert.equal(
+            formatManagerSuperlativeValue(
+              7,
+              "trophies"
+            ),
+            "7"
+          );
+
+          assert.equal(
+            formatManagerSuperlativeValue(
+              0,
+              "points"
+            ),
+            "0.00"
+          );
+
+          assert.equal(
+            MANAGER_COLLECTION_POLICY
+              .productionRetrievalEnabled,
+            false
+          );
+
+          assert.equal(
+            MANAGER_COLLECTION_POLICY
+              .automaticPublicationEnabled,
+            false
+          );
+
+          assert.equal(all.yahooRequests, 0);
+          assert.equal(all.databaseWrites, 0);
+          assert.equal(all.aiRequests, 0);
+          assert.equal(all.emailsSent, 0);
+
+          console.log("PASS: Twelve official categories.");
+          console.log("PASS: Empty archive protection.");
+          console.log("PASS: Historical season filtering.");
+          console.log("PASS: Manager achievement filtering.");
+          console.log("PASS: Category filtering.");
+          console.log("PASS: Statistical scope filtering.");
+          console.log("PASS: Shared winner preservation.");
+          console.log("PASS: Repeated matchup records.");
+          console.log("PASS: Historical team names.");
+          console.log("PASS: Unique achievement counting.");
+          console.log("PASS: Unavailable category handling.");
+          console.log("PASS: Duplicate season protection.");
+          console.log("PASS: Invalid archive protection.");
+          console.log("PASS: Unauthorized archive protection.");
+          console.log("PASS: Value formatting.");
+          console.log("PASS: No external operations.");
+          console.log("ALL MANAGER COLLECTION TESTS PASSED.");
+          TS
+
+          npx --yes tsx@4.19.3 .manager-collection-ci.ts
+
+          rm -f .manager-collection-ci.ts
+
+      - name: Verify awards navigation
+        run: |
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+
+          const annual = fs.readFileSync(
+            "app/awards/page.tsx",
+            "utf8"
+          );
+
+          const weekly = fs.readFileSync(
+            "app/awards/weekly/page.tsx",
+            "utf8"
+          );
+
+          const managers = fs.readFileSync(
+            "app/awards/managers/page.tsx",
+            "utf8"
+          );
+
+          const collection = fs.readFileSync(
+            "app/components/manager-superlative-collection.tsx",
+            "utf8"
+          );
+
+          assert.ok(
+            annual.includes('href="/awards/managers"')
+          );
+
+          assert.ok(
+            annual.includes('href="/awards/weekly"')
+          );
+
+          assert.ok(
+            annual.includes("AnnualAwardsCollection")
+          );
+
+          assert.ok(
+            weekly.includes('href="/awards/managers"')
+          );
+
+          assert.ok(
+            managers.includes('href="/awards"')
+          );
+
+          assert.ok(
+            managers.includes('href="/awards/weekly"')
+          );
+
+          assert.ok(
+            managers.includes("authorizedEditions")
+          );
+
+          assert.ok(
+            collection.includes("SUPERLATIVE CATEGORY")
+          );
+
+          assert.ok(
+            collection.includes("STATISTICAL SCOPE")
+          );
+
+          assert.ok(
+            collection.includes("Reset Filters")
+          );
+
+          assert.ok(
+            collection.includes(
+              "MANAGER SUPERLATIVES PENDING"
+            )
+          );
+
+          assert.ok(
+            collection.includes(
+              "SHARED WINNING RECORD"
+            )
+          );
+
+          console.log(
+            "PASS: Awards navigation and safeguards."
+          );
+          NODE
+
+      - name: Verify production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+          NEXT_TELEMETRY_DISABLED: "1"
+          BLTI_REFRESH_ENABLED: "false"
+        run: npm run build
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# Manager Superlative Showcase"
+            echo ""
+            echo "| Verification | Result |"
+            echo "|---|---|"
+            echo "| TypeScript | Passed |"
+            echo "| League accuracy | Passed |"
+            echo "| Existing superlative calculations | Passed |"
+            echo "| Weekly trophy collections | Passed |"
+            echo "| Twelve manager categories | Passed |"
+            echo "| Season filtering | Passed |"
+            echo "| Manager filtering | Passed |"
+            echo "| Category filtering | Passed |"
+            echo "| Statistical scope filtering | Passed |"
+            echo "| Shared winners | Passed |"
+            echo "| Historical team names | Passed |"
+            echo "| Repeated matchup records | Passed |"
+            echo "| Unique achievement counting | Passed |"
+            echo "| Invalid archive protection | Passed |"
+            echo "| Unauthorized archive protection | Passed |"
+            echo "| Source-level navigation | Passed |"
+            echo "| Production build | Passed |"
+            echo ""
+            echo "## Production restrictions"
+            echo ""
+            echo "- Fictional regression fixtures only."
+            echo "- No Yahoo API requests."
+            echo "- No production database reads or writes."
+            echo "- No AI requests."
+            echo "- No emails sent."
+            echo "- No automatic publication."
+          } >> "$GITHUB_STEP_SUMMARY"
