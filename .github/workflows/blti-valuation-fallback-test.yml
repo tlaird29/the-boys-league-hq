@@ -1,0 +1,60 @@
+name: BLTI Valuation Fallback Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-valuation-fallback.ts"
+      - "lib/blti-valuation-refresh.ts"
+      - "lib/blti-valuation-storage.ts"
+      - "lib/blti-normalization.ts"
+      - "lib/trade-player-identity.ts"
+      - "lib/trade-market-quality.ts"
+      - "scripts/test-blti-valuation-fallback.ts"
+      - ".github/workflows/blti-valuation-fallback-test.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blti-valuation-fallback-test
+  cancel-in-progress: true
+
+jobs:
+  verify-blti-fallback:
+    name: Verify BLTI Fallback Protection
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 5
+
+    env:
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Execute BLTI fallback tests
+        run: npx --yes tsx@4.19.3 scripts/test-blti-valuation-fallback.ts
