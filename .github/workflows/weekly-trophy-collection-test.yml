@@ -1,0 +1,199 @@
+name: Weekly Trophy Collection Test
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/weekly-trophy-collection.ts"
+      - "lib/season-award*.ts"
+      - "lib/season-archive*.ts"
+      - "app/awards/**"
+      - "app/components/weekly-trophy-collection.tsx"
+      - "app/components/annual-awards-collection.tsx"
+      - "app/season-recaps.ts"
+      - "scripts/test-weekly-trophy-collection.ts"
+      - "scripts/test-season-award-statistics.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/weekly-trophy-collection-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-trophy-collection-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-weekly-trophies:
+    name: Verify Weekly Trophy Collections
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 20
+
+    env:
+      BLTI_REFRESH_ENABLED: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify league accuracy
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/run-league-tests.ts
+
+      - name: Verify annual award statistics
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-award-statistics.ts
+
+      - name: Verify weekly trophy collections
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-weekly-trophy-collection.ts
+
+      - name: Verify trophy page navigation
+        run: |
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+
+          const awards = fs.readFileSync(
+            "app/awards/page.tsx",
+            "utf8"
+          );
+
+          const weekly = fs.readFileSync(
+            "app/awards/weekly/page.tsx",
+            "utf8"
+          );
+
+          const collection = fs.readFileSync(
+            "app/components/weekly-trophy-collection.tsx",
+            "utf8"
+          );
+
+          assert.ok(
+            awards.includes('href="/awards/weekly"')
+          );
+
+          assert.ok(
+            awards.includes("AnnualAwardsCollection")
+          );
+
+          assert.ok(
+            weekly.includes('href="/awards"')
+          );
+
+          assert.ok(
+            weekly.includes("WeeklyTrophyCollection")
+          );
+
+          assert.ok(
+            weekly.includes("authorizedEditions")
+          );
+
+          assert.ok(
+            collection.includes("MANAGER COLLECTION")
+          );
+
+          assert.ok(
+            collection.includes("SEASON PHASE")
+          );
+
+          assert.ok(
+            collection.includes("TROPHY TYPE")
+          );
+
+          assert.ok(
+            collection.includes("Reset Filters")
+          );
+
+          assert.ok(
+            collection.includes("Shared Trophy")
+          );
+
+          assert.ok(
+            collection.includes(
+              "TROPHY COLLECTION PENDING"
+            )
+          );
+
+          console.log(
+            "PASS: Trophy page navigation and safeguards."
+          );
+          NODE
+
+      - name: Verify production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+          NEXT_TELEMETRY_DISABLED: "1"
+          BLTI_REFRESH_ENABLED: "false"
+        run: npm run build
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# Weekly Trophy Collection"
+            echo ""
+            echo "| Verification | Result |"
+            echo "|---|---|"
+            echo "| TypeScript | Passed |"
+            echo "| League accuracy | Passed |"
+            echo "| Annual award statistics | Passed |"
+            echo "| Weekly team GOAT trophies | Passed |"
+            echo "| Weekly team BUM trophies | Passed |"
+            echo "| Regular-season totals | Passed |"
+            echo "| Playoff separation | Passed |"
+            echo "| Historical season filtering | Passed |"
+            echo "| Manager collections | Passed |"
+            echo "| Trophy-type filtering | Passed |"
+            echo "| All-time leaderboards | Passed |"
+            echo "| Shared trophy recipients | Passed |"
+            echo "| Shared leaderboard ranks | Passed |"
+            echo "| Historical team names | Passed |"
+            echo "| Duplicate trophy protection | Passed |"
+            echo "| Duplicate season protection | Passed |"
+            echo "| Unauthorized archive protection | Passed |"
+            echo "| Trophy total reconciliation | Passed |"
+            echo "| Source-level navigation checks | Passed |"
+            echo "| Production build | Passed |"
+            echo ""
+            echo "## Production restrictions"
+            echo ""
+            echo "- Fictional regression fixtures only."
+            echo "- No Yahoo API requests."
+            echo "- No production database reads or writes."
+            echo "- No AI requests."
+            echo "- No emails sent."
+            echo "- No automatic publication."
+          } >> "$GITHUB_STEP_SUMMARY"

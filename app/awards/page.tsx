@@ -141,6 +141,80 @@ export default function AwardsPage() {
         </div>
       </section>
 
+      <section
+        style={{
+          background:
+            "linear-gradient(135deg, #263d32, #14251f)",
+          color: "#ffffff",
+          border: "1px solid #c9a64b",
+          borderRadius: 12,
+          padding: "clamp(22px, 4vw, 34px)",
+          marginTop: 24,
+          display: "flex",
+          flexWrap: "wrap",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 24,
+        }}
+      >
+        <div
+          style={{
+            flex: "1 1 280px",
+          }}
+        >
+          <div
+            style={{
+              color: "#e9c875",
+              fontSize: 11,
+              fontWeight: 900,
+              letterSpacing: 2,
+            }}
+          >
+            WEEKLY LEAGUE HISTORY
+          </div>
+
+          <h2
+            style={{
+              fontFamily: "Georgia, serif",
+              fontSize: 32,
+              margin: "12px 0",
+            }}
+          >
+            🐐 THE TROPHY ROOM 💀
+          </h2>
+
+          <p
+            style={{
+              color: "#dce7df",
+              fontSize: 14,
+              lineHeight: 1.8,
+              marginBottom: 0,
+            }}
+          >
+            Explore weekly GOAT and BUM trophies,
+            individual manager collections,
+            historical scoring performances
+            and all-time trophy leaderboards.
+          </p>
+        </div>
+
+        <Link
+          href="/awards/weekly"
+          style={{
+            background: "#48d6a8",
+            color: "#14251f",
+            padding: "14px 22px",
+            borderRadius: 6,
+            fontWeight: 900,
+            fontSize: 14,
+            textDecoration: "none",
+            textAlign: "center",
+          }}
+        >
+          ENTER THE TROPHY ROOM →
+        </Link>
+      </section>
+
       <AnnualAwardsCollection
         recaps={recaps}
         editions={authorizedEditions}
@@ -332,6 +406,13 @@ export default function AwardsPage() {
           marginTop: 28,
         }}
       >
+        <Link
+          href="/awards/weekly"
+          className="button"
+        >
+          Weekly Trophy Room
+        </Link>
+
         <Link
           href="/seasons"
           className="button"
