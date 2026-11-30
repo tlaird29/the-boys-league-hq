@@ -1,9 +1,12 @@
-
 {
   "crons": [
     {
       "path": "/api/cron/weekly-update",
       "schedule": "0 16 * * 3"
+    },
+    {
+      "path": "/api/cron/blti-refresh",
+      "schedule": "0 17 * * 3"
     }
   ]
 }
