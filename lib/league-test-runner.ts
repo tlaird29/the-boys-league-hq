@@ -1,3 +1,4 @@
+
 import {
   runWeeklyInfrastructureTests,
 } from "./weekly-infrastructure-tests";
@@ -25,6 +26,10 @@ import {
 import {
   runDocumentaryTests,
 } from "./documentary-tests";
+
+import {
+  runTradeEngineTests,
+} from "./trade-engine-tests";
 
 type TestResult = {
   name: string;
@@ -170,6 +175,12 @@ export function runLeagueTests() {
       "Season documentary intelligence and script validation",
       25,
       runDocumentaryTests
+    ),
+
+    executeSuite(
+      "Trade scoring and roster validation",
+      25,
+      runTradeEngineTests
     ),
   ];
 
