@@ -16,7 +16,19 @@ import ManagerTeamHistory
 import LeagueRecordCategories
   from "../components/league-record-categories";
 
-export default function RecordsPage() {
+import HistoricalDataStatus
+  from "../components/historical-data-status";
+
+import {
+  getLeagueDataSnapshot,
+} from "../../lib/league-data-provider";
+
+export const dynamic = "force-dynamic";
+
+export default async function RecordsPage() {
+  const snapshot =
+    await getLeagueDataSnapshot();
+
   return (
     <main className="shell">
       <div className="kicker">
@@ -31,6 +43,10 @@ export default function RecordsPage() {
         Every manager&apos;s legacy.
         The complete history of The Boys League.
       </p>
+
+      <HistoricalDataStatus
+        snapshot={snapshot}
+      />
 
       <nav
         aria-label="Record Book sections"
