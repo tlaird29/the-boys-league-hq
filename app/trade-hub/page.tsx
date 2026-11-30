@@ -2,6 +2,7 @@
 "use client";
 
 import Link from "next/link";
+import TradeIntelligencePanel from "../components/trade-intelligence-panel";
 
 import {
   useMemo,
@@ -1277,6 +1278,12 @@ export default function TradeHubPage() {
               waiver replacements and team
               intent are not verified.
             </p>
+       <TradeIntelligencePanel
+  players={DEMO_PLAYERS}
+  rosterA={rosterA}
+  rosterB={rosterB}
+  trade={trade}
+/>
           </section>
 
           <section

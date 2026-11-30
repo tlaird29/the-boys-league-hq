@@ -31,6 +31,10 @@ import {
   runTradeEngineTests,
 } from "./trade-engine-tests";
 
+import {
+  runTradeIntelligenceTests,
+} from "./trade-intelligence-tests";
+
 type TestResult = {
   name: string;
   passed: boolean;
@@ -181,6 +185,12 @@ export function runLeagueTests() {
       "Trade scoring and roster validation",
       25,
       runTradeEngineTests
+    ),
+
+    executeSuite(
+      "Trade intelligence and commissioner protection",
+      15,
+      runTradeIntelligenceTests
     ),
   ];
 
