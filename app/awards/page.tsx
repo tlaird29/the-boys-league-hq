@@ -54,6 +54,14 @@ export default function AwardsPage() {
         "Explore all 12 official manager superlatives, dominant streaks, scoring records, schedule difficulty and historical achievements.",
       button: "EXPLORE MANAGER RECORDS →",
     },
+    {
+      href: "/awards/players",
+      kicker: "THE PLAYERS WHO DELIVERED",
+      title: "🏈 PLAYER SUPERLATIVES",
+      description:
+        "Explore all 10 official player superlatives, positional scoring leaders, historic weekly performances, playoff production and fantasy manager attribution.",
+      button: "EXPLORE PLAYER RECORDS →",
+    },
   ];
 
   return (
@@ -409,6 +417,15 @@ export default function AwardsPage() {
           </p>
 
           <p>
+            Individual player superlatives
+            are calculated separately using
+            verified starting-lineup
+            contributions. They do not
+            replace weekly team GOAT or
+            BUM trophies.
+          </p>
+
+          <p>
             Awards remain unpublished until
             completed-season evidence and
             publication authorization have
@@ -437,6 +454,13 @@ export default function AwardsPage() {
           className="button"
         >
           Manager Superlatives
+        </Link>
+
+        <Link
+          href="/awards/players"
+          className="button"
+        >
+          Player Superlatives
         </Link>
 
         <Link
