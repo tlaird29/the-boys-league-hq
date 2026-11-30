@@ -1,0 +1,224 @@
+name: Season Archive Reader Test
+
+"on":
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: season-archive-reader-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-archive-reader:
+    name: Verify Published Season Archive Reader
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16
+
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: archive_ci_password
+          POSTGRES_DB: archive_ci
+
+        ports:
+          - 5432:5432
+
+        options: >-
+          --health-cmd "pg_isready -U postgres -d archive_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: archive_ci_password
+      PGDATABASE: archive_ci
+      BLTI_REFRESH_ENABLED: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify league accuracy
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/run-league-tests.ts
+
+      - name: Verify annual award statistics
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-award-statistics.ts
+
+      - name: Verify season superlatives
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-superlatives.ts
+
+      - name: Verify archive preparation
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-archive-preparation.ts
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Prepare isolated database roles
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          create extension if not exists pgcrypto;
+
+          create role anon nologin;
+          create role authenticated nologin;
+          create role service_role nologin bypassrls;
+
+          alter default privileges in schema public
+          grant all on tables
+          to anon, authenticated, service_role;
+
+          alter default privileges in schema public
+          grant execute on functions
+          to anon, authenticated, service_role;
+          SQL
+
+      - name: Apply archive storage migration
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/007_season_archive_storage.sql
+
+      - name: Verify archive storage foundation
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/tests/season_archive_storage_test.sql
+
+      - name: Apply atomic archive writer
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/008_season_archive_atomic_writer.sql
+
+      - name: Verify atomic archive writer
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/tests/season_archive_atomic_writer_test.sql
+
+      - name: Apply published archive reader
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/009_season_archive_reader.sql
+
+      - name: Verify reader migration reapplication
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/009_season_archive_reader.sql
+
+      - name: Verify archive reader regression tests
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/tests/season_archive_reader_test.sql
+
+      - name: Verify all test records were rolled back
+        run: |
+          for TABLE in \
+            season_archives \
+            season_archive_managers \
+            season_archive_weeks \
+            season_archive_weekly_trophies \
+            season_archive_awards \
+            season_archive_award_recipients \
+            season_archive_superlatives \
+            season_archive_events
+          do
+            COUNT=$(psql -At -v ON_ERROR_STOP=1 \
+              -c "select count(*) from public.$TABLE")
+
+            if [ "$COUNT" != "0" ]; then
+              echo "Unexpected records in $TABLE"
+              exit 1
+            fi
+
+            echo "PASS: $TABLE is empty"
+          done
+
+      - name: Verify production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+          NEXT_TELEMETRY_DISABLED: "1"
+          BLTI_REFRESH_ENABLED: "false"
+        run: npm run build
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# Season Archive Reader Verification"
+            echo ""
+            echo "| Validation | Result |"
+            echo "|---|---|"
+            echo "| TypeScript compilation | Passed |"
+            echo "| League accuracy | Passed |"
+            echo "| Annual award statistics | Passed |"
+            echo "| Season superlatives | Passed |"
+            echo "| Archive preparation | Passed |"
+            echo "| Archive storage foundation | Passed |"
+            echo "| Atomic writer regression | Passed |"
+            echo "| Reader migration | Passed |"
+            echo "| Migration reapplication | Passed |"
+            echo "| Application execution disabled | Passed |"
+            echo "| Security invoker protection | Passed |"
+            echo "| Empty archive handling | Passed |"
+            echo "| Invalid season rejection | Passed |"
+            echo "| Draft archive protection | Passed |"
+            echo "| Verified archive protection | Passed |"
+            echo "| Published archive retrieval | Passed |"
+            echo "| Private field exclusion | Passed |"
+            echo "| Annual BUM team trophy retrieval | Passed |"
+            echo "| Published archive directory | Passed |"
+            echo "| Newer draft protection | Passed |"
+            echo "| Incomplete annual award protection | Passed |"
+            echo "| Superseded archive protection | Passed |"
+            echo "| Complete test cleanup | Passed |"
+            echo "| Production build | Passed |"
+            echo ""
+            echo "## Production restrictions"
+            echo ""
+            echo "- Fictional archive records only."
+            echo "- Isolated PostgreSQL database only."
+            echo "- No production Supabase connections."
+            echo "- No Yahoo API requests."
+            echo "- No application reader execution privileges."
+            echo "- No automatic publication."
+          } >> "$GITHUB_STEP_SUMMARY"
