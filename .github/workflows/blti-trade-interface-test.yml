@@ -1,0 +1,339 @@
+name: BLTI Trade Interface Test
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "app/trade-hub/**"
+      - "app/components/blti-status-panel.tsx"
+      - "app/components/trade-intelligence-panel.tsx"
+      - "app/api/trade-hub/**"
+      - "lib/blti-*.ts"
+      - "lib/trade-*.ts"
+      - "scripts/test-blti-*.ts"
+      - ".github/workflows/blti-trade-interface-test.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blti-trade-interface-test
+  cancel-in-progress: true
+
+jobs:
+  verify-blti-interface:
+    name: Verify BLTI Trade Interface
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 10
+
+    env:
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify fallback protection
+        run: npx --yes tsx@4.19.3 scripts/test-blti-valuation-fallback.ts
+
+      - name: Verify interface and production safeguards
+        run: |
+          cat > .blti-interface-test.ts <<'EOF'
+          import assert from "node:assert/strict";
+
+          import {
+            readFileSync,
+            existsSync,
+          } from "node:fs";
+
+          import {
+            GET,
+          } from "./app/api/trade-hub/blti/status/route";
+
+          async function main() {
+            const panelPath =
+              "app/components/blti-status-panel.tsx";
+
+            const layoutPath =
+              "app/trade-hub/layout.tsx";
+
+            const pagePath =
+              "app/trade-hub/page.tsx";
+
+            assert.equal(
+              existsSync(panelPath),
+              true
+            );
+
+            assert.equal(
+              existsSync(layoutPath),
+              true
+            );
+
+            assert.equal(
+              existsSync(pagePath),
+              true
+            );
+
+            console.log(
+              "PASS: Trade Hub interface files exist"
+            );
+
+            const panel =
+              readFileSync(panelPath, "utf8");
+
+            const layout =
+              readFileSync(layoutPath, "utf8");
+
+            const page =
+              readFileSync(pagePath, "utf8");
+
+            assert.ok(
+              panel.includes(
+                "/api/trade-hub/blti/status"
+              )
+            );
+
+            assert.ok(
+              panel.includes(
+                'cache: "no-store"'
+              )
+            );
+
+            console.log(
+              "PASS: Status gateway connection configured"
+            );
+
+            assert.ok(
+              panel.includes(
+                "AbortController"
+              )
+            );
+
+            assert.ok(
+              panel.includes(
+                "requestIdRef"
+              )
+            );
+
+            console.log(
+              "PASS: Request timeout and stale response safeguards present"
+            );
+
+            assert.ok(
+              layout.includes(
+                "<BltiStatusPanel"
+              )
+            );
+
+            assert.ok(
+              layout.includes(
+                "{children}"
+              )
+            );
+
+            console.log(
+              "PASS: Dashboard and existing page retained"
+            );
+
+            assert.ok(
+              page.includes(
+                "TradeIntelligencePanel"
+              )
+            );
+
+            assert.ok(
+              page.includes(
+                "DEMO_PLAYERS"
+              )
+            );
+
+            assert.ok(
+              page.includes(
+                "THE GOOD FAITH TRADE"
+              )
+            );
+
+            assert.ok(
+              page.includes(
+                "SESSION TRADE HISTORY"
+              )
+            );
+
+            console.log(
+              "PASS: Existing trade features retained"
+            );
+
+            assert.ok(
+              panel.includes(
+                "LIVE PLAYER VALUATIONS UNAVAILABLE"
+              )
+            );
+
+            assert.ok(
+              panel.includes(
+                "No authorized player"
+              )
+            );
+
+            assert.ok(
+              panel.includes(
+                "demonstration data only"
+              )
+            );
+
+            console.log(
+              "PASS: Unavailable valuation and demo labels present"
+            );
+
+            const response = await GET();
+
+            const body =
+              await response.json();
+
+            assert.equal(
+              response.status,
+              200
+            );
+
+            assert.equal(
+              body.success,
+              true
+            );
+
+            assert.equal(
+              body.availability,
+              "unavailable"
+            );
+
+            assert.equal(
+              body.snapshot,
+              null
+            );
+
+            console.log(
+              "PASS: Production gateway remains unavailable"
+            );
+
+            assert.equal(
+              body.league.teams,
+              10
+            );
+
+            assert.equal(
+              body.league.format,
+              "redraft"
+            );
+
+            assert.equal(
+              body.league.receptionPoints,
+              1
+            );
+
+            assert.equal(
+              body.league.passingTouchdownPoints,
+              6
+            );
+
+            assert.equal(
+              body.league.maximumTradeGap,
+              25
+            );
+
+            assert.equal(
+              body.league.maximumPlayersPerSide,
+              3
+            );
+
+            assert.equal(
+              body.league.surplusPlayerDiscount,
+              0.2
+            );
+
+            console.log(
+              "PASS: League trade settings preserved"
+            );
+
+            assert.equal(
+              body.freshnessPolicy.freshMarketAgeHours,
+              48
+            );
+
+            assert.equal(
+              body.freshnessPolicy.maximumFallbackAgeHours,
+              168
+            );
+
+            assert.equal(
+              body.freshnessPolicy.maximumStatisticalWeekLag,
+              1
+            );
+
+            console.log(
+              "PASS: Freshness policies preserved"
+            );
+
+            assert.equal(
+              body.infrastructure.refreshEnabled,
+              false
+            );
+
+            assert.equal(
+              body.infrastructure.automaticStorageEnabled,
+              false
+            );
+
+            assert.equal(
+              body.production.liveValuationsAvailable,
+              false
+            );
+
+            assert.equal(
+              body.production.experimentalEvaluationAvailable,
+              false
+            );
+
+            assert.equal(
+              body.production.officialRulingsEnabled,
+              false
+            );
+
+            console.log(
+              "PASS: Production activation safeguards preserved"
+            );
+
+            console.log(
+              "SUCCESS: BLTI interface validation passed."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          EOF
+
+          npx --yes tsx@4.19.3 .blti-interface-test.ts
