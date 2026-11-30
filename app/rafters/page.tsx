@@ -1,21 +1,26 @@
 
 import Link from "next/link";
 
+import {
+  getLeagueDataSnapshot,
+  getPublishableLeagueRecords,
+} from "../../lib/league-data-provider";
+
+import {
+  LEAGUE_START_YEAR,
+} from "../../lib/league-managers";
+
+import {
+  getSeasonRecaps,
+} from "../season-recaps";
+
+export const dynamic = "force-dynamic";
+
 type Championship = {
   year: number;
   teamName: string | null;
   managerName: string | null;
 };
-
-const championships: Championship[] = [
-  { year: 2020, teamName: null, managerName: null },
-  { year: 2021, teamName: null, managerName: null },
-  { year: 2022, teamName: null, managerName: null },
-  { year: 2023, teamName: null, managerName: null },
-  { year: 2024, teamName: null, managerName: null },
-  { year: 2025, teamName: null, managerName: null },
-  { year: 2026, teamName: null, managerName: null },
-];
 
 function ChampionshipBanner({
   championship,
@@ -268,7 +273,7 @@ function ChampionshipBanner({
               color: colors.gold,
             }}
           >
-            ★
+            {confirmed ? "★" : "☆"}
           </div>
         </div>
       </div>
@@ -444,7 +449,56 @@ function StadiumBackdrop() {
   );
 }
 
-export default function RaftersPage() {
+export default async function RaftersPage() {
+  const snapshot =
+    await getLeagueDataSnapshot();
+
+  const records =
+    getPublishableLeagueRecords(
+      snapshot
+    );
+
+  const verifiedChampions =
+    records?.championshipHistory.rafters ??
+    [];
+
+  const years = [
+    ...new Set(
+      getSeasonRecaps()
+        .map(season => season.year)
+        .filter(
+          year =>
+            year >= LEAGUE_START_YEAR
+        )
+    ),
+  ].sort((a, b) => a - b);
+
+  const championships:
+    Championship[] =
+    years.map(year => {
+      const champion =
+        verifiedChampions.find(
+          entry => entry.year === year
+        );
+
+      return {
+        year,
+
+        teamName:
+          champion?.teamName ?? null,
+
+        managerName:
+          champion?.managerName ?? null,
+      };
+    });
+
+  const confirmedCount =
+    championships.filter(
+      championship =>
+        championship.teamName &&
+        championship.managerName
+    ).length;
+
   return (
     <main
       style={{
@@ -513,6 +567,25 @@ export default function RaftersPage() {
             <br />
             Championships live forever.
           </p>
+
+          <div
+            style={{
+              marginTop: 24,
+              display: "inline-block",
+              padding: "10px 18px",
+              border:
+                "1px solid #b4ead944",
+              borderRadius: 999,
+              color: "#e3c77d",
+              fontSize: 11,
+              fontWeight: 800,
+              letterSpacing: 1.5,
+            }}
+          >
+            {records
+              ? `${confirmedCount} VERIFIED CHAMPIONSHIPS`
+              : "HISTORICAL VERIFICATION PENDING"}
+          </div>
         </div>
 
         <div
@@ -531,12 +604,14 @@ export default function RaftersPage() {
             padding: "0 8px 30px",
           }}
         >
-          {championships.map(championship => (
-            <ChampionshipBanner
-              key={championship.year}
-              championship={championship}
-            />
-          ))}
+          {championships.map(
+            championship => (
+              <ChampionshipBanner
+                key={championship.year}
+                championship={championship}
+              />
+            )
+          )}
         </div>
 
         <div
@@ -579,15 +654,41 @@ export default function RaftersPage() {
             Every season. Every champion.
             Every legacy.
             <br />
-            Championship names will be
-            displayed once officially verified.
+
+            Championship names are
+            displayed only after official
+            verification and authorization.
           </p>
         </div>
       </section>
 
-      <div style={{ marginTop: 24 }}>
-        <Link href="/" className="button">
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: 12,
+          marginTop: 24,
+        }}
+      >
+        <Link
+          href="/"
+          className="button"
+        >
           Back to Dashboard
+        </Link>
+
+        <Link
+          href="/records"
+          className="button"
+        >
+          Championship Records
+        </Link>
+
+        <Link
+          href="/seasons"
+          className="button"
+        >
+          Season Archives
         </Link>
       </div>
     </main>

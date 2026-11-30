@@ -7,17 +7,16 @@ import {
 } from "../../lib/league-managers";
 
 import {
-  calculateLifetimeRecords,
-  type HistoricalGame,
-} from "../../lib/lifetime-records";
-
-import {
   calculateRivalryRecords,
 } from "../../lib/rivalry-records";
 
 import {
   buildRivalryLeaderboards,
 } from "../../lib/rivalry-leaderboards";
+
+import {
+  getLeagueMatchupSnapshot,
+} from "../../lib/league-matchup-provider";
 
 import RivalryComparison
   from "../components/rivalry-comparison";
@@ -28,184 +27,23 @@ import RivalryMatrix
 import RivalryLeaderboards
   from "../components/rivalry-leaderboards";
 
+import ManagerCareerTable
+  from "../components/manager-career-table";
+
 export const dynamic = "force-dynamic";
 
-// Live historical data remains disconnected
-// until verification and authorization.
-//
-// Do not replace this with an unrestricted
-// Yahoo retrieval or persistent data source.
+export default async function RivalriesPage() {
+  const snapshot =
+    await getLeagueMatchupSnapshot();
 
-const historicalGames:
-  readonly HistoricalGame[] = [];
-
-const historicalCoverageVerified = false;
-
-const publicationAuthorized = false;
-
-function CareerStandings({
-  games,
-  verified,
-}: {
-  games: readonly HistoricalGame[];
-  verified: boolean;
-}) {
-  const results =
-    calculateLifetimeRecords(
-      verified ? games : []
-    );
-
-  return (
-    <section
-      className="card"
-      style={{ marginTop: 24 }}
-    >
-      <div className="label">
-        ALL-TIME MATCHUP HISTORY
-      </div>
-
-      <h2 style={{ marginTop: 10 }}>
-        MANAGER CAREER STANDINGS
-      </h2>
-
-      <p
-        className="muted"
-        style={{ lineHeight: 1.7 }}
-      >
-        Career records for the active
-        managers, including official
-        historical games against
-        former league members.
-      </p>
-
-      <div
-        style={{
-          overflowX: "auto",
-          marginTop: 20,
-        }}
-      >
-        <table
-          style={{
-            width: "100%",
-            minWidth: 850,
-            borderCollapse: "collapse",
-            textAlign: "left",
-            fontVariantNumeric:
-              "tabular-nums",
-          }}
-        >
-          <thead>
-            <tr>
-              {[
-                "MANAGER",
-                "WINS",
-                "LOSSES",
-                "TIES",
-                "WIN %",
-                "GAMES",
-                "POINTS FOR",
-                "PLAYOFF WINS",
-              ].map(heading => (
-                <th
-                  key={heading}
-                  scope="col"
-                  style={{
-                    background: "#edf5f0",
-                    color: "#52665a",
-                    padding: "14px 12px",
-                    fontSize: 11,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {heading}
-                </th>
-              ))}
-            </tr>
-          </thead>
-
-          <tbody>
-            {results.managers.map(
-              manager => {
-                const career =
-                  manager.career;
-
-                const hasGames =
-                  verified &&
-                  career.games > 0;
-
-                const cells = [
-                  career.wins,
-                  career.losses,
-                  career.ties,
-
-                  career.winPercentage === null
-                    ? "—"
-                    : `${career.winPercentage
-                        .toFixed(1)}%`,
-
-                  career.games,
-
-                  career.pointsFor
-                    .toFixed(2),
-
-                  manager.playoffs.wins,
-                ];
-
-                return (
-                  <tr
-                    key={manager.managerId}
-                    style={{
-                      borderBottom:
-                        "1px solid #e2e9e4",
-                    }}
-                  >
-                    <td
-                      style={{
-                        padding: "14px 12px",
-                        fontWeight: 800,
-                        fontSize: 13,
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {manager.name}
-                    </td>
-
-                    {cells.map(
-                      (value, index) => (
-                        <td
-                          key={index}
-                          style={{
-                            padding: "14px 12px",
-                            fontSize: 13,
-                            whiteSpace: "nowrap",
-                          }}
-                        >
-                          {hasGames
-                            ? value
-                            : "—"}
-                        </td>
-                      )
-                    )}
-                  </tr>
-                );
-              }
-            )}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-}
-
-export default function RivalriesPage() {
   const mayUseHistoricalData =
-    historicalCoverageVerified &&
-    publicationAuthorized;
+    snapshot.verified &&
+    snapshot.publicationAuthorized;
 
   const rivalryResults =
     calculateRivalryRecords(
       mayUseHistoricalData
-        ? historicalGames
+        ? snapshot.games
         : [],
       mayUseHistoricalData
     );
@@ -438,12 +276,11 @@ export default function RivalriesPage() {
             Historical results pending.
           </strong>
 
-          {" "}The rivalry interface is
-          available, but historical
-          statistics will remain empty
-          until the required data
-          verification and publication
-          authorization are complete.
+          {" "}Rivalry statistics will
+          populate after individual
+          historical matchups have been
+          verified and authorized for
+          publication.
         </div>
       )}
 
@@ -479,21 +316,30 @@ export default function RivalriesPage() {
         />
       </div>
 
-      <div
+      <section
         id="career-standings"
         className="rivalry-anchor"
+        style={{ marginTop: 24 }}
       >
-        <CareerStandings
-          games={
-            mayUseHistoricalData
-              ? historicalGames
-              : []
-          }
-          verified={
-            rivalryResults.verified
-          }
+        <div className="kicker">
+          ALL-TIME MATCHUP HISTORY
+        </div>
+
+        <h2>
+          MANAGER CAREER STANDINGS
+        </h2>
+
+        <p className="muted">
+          The same career statistics
+          displayed in the official
+          Record Book, including eligible
+          games against former managers.
+        </p>
+
+        <ManagerCareerTable
+          records={snapshot.records}
         />
-      </div>
+      </section>
 
       <div
         id="rivalry-records"
@@ -514,11 +360,7 @@ export default function RivalriesPage() {
 
         <h2>RIVALRY TRACKING RULES</h2>
 
-        <div
-          style={{
-            lineHeight: 1.8,
-          }}
-        >
+        <div style={{ lineHeight: 1.8 }}>
           <p className="muted">
             Historical records begin
             with the 2020 season.
