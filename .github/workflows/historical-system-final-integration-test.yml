@@ -4,7 +4,6 @@ name: Historical System Final Integration Test
   push:
     branches:
       - main
-
     paths:
       - "app/**"
       - "lib/**"
@@ -222,7 +221,7 @@ jobs:
 
       - name: Apply historical archive migrations
         run: |
-          set -o pipefail
+          set -euo pipefail
 
           for MIGRATION in \
             supabase/007_season_archive_storage.sql \
@@ -278,6 +277,7 @@ jobs:
             v_definition text;
             v_unique boolean;
             v_valid boolean;
+            v_function_oid oid;
 
           begin
 
@@ -370,15 +370,16 @@ jobs:
             end loop;
 
             foreach v_function in array array[
-              'public.season_archive_write(jsonb)',
+              'public.season_archive_write(jsonb, text)',
               'public.season_archive_read(integer)',
               'public.season_archive_list()'
             ]
             loop
 
-              if to_regprocedure(
-                v_function
-              ) is null then
+              v_function_oid :=
+                to_regprocedure(v_function);
+
+              if v_function_oid is null then
 
                 raise exception
                   'Required archive function missing: %',
@@ -389,8 +390,7 @@ jobs:
               if exists (
                 select 1
                 from pg_proc p
-                where p.oid =
-                  to_regprocedure(v_function)
+                where p.oid = v_function_oid
                   and p.prosecdef
               ) then
 
@@ -409,7 +409,7 @@ jobs:
 
                 if has_function_privilege(
                   v_role,
-                  v_function,
+                  v_function_oid,
                   'EXECUTE'
                 ) then
 
@@ -477,6 +477,8 @@ jobs:
 
       - name: Verify isolated database starts empty
         run: |
+          set -euo pipefail
+
           for TABLE in \
             season_archives \
             season_archive_managers \
@@ -513,6 +515,8 @@ jobs:
 
       - name: Verify complete integration cleanup
         run: |
+          set -euo pipefail
+
           for TABLE in \
             season_archives \
             season_archive_managers \
