@@ -11,6 +11,10 @@ import {
   getScheduledPostseasonStatus,
 } from "../../../../lib/postseason-processing";
 
+import {
+  getDocumentaryCoordinatorStatus,
+} from "../../../../lib/documentary-coordinator";
+
 export const runtime = "nodejs";
 
 export const dynamic = "force-dynamic";
@@ -18,8 +22,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const RESPONSE_HEADERS = {
-  "Cache-Control":
-    "no-store, max-age=0",
+  "Cache-Control": "no-store, max-age=0",
 };
 
 function authorized(
@@ -60,9 +63,7 @@ export async function GET(
 
   if (
     !authorized(
-      request.headers.get(
-        "authorization"
-      ),
+      request.headers.get("authorization"),
       secret
     )
   ) {
@@ -72,7 +73,6 @@ export async function GET(
       },
       {
         status: 401,
-
         headers: RESPONSE_HEADERS,
       }
     );
@@ -82,6 +82,9 @@ export async function GET(
     const status =
       getScheduledPostseasonStatus();
 
+    const documentaries =
+      getDocumentaryCoordinatorStatus();
+
     return NextResponse.json(
       {
         job: "season-finale",
@@ -90,14 +93,38 @@ export async function GET(
           "readiness-check-only",
 
         ...status,
+
+        documentaries: {
+          status: documentaries.status,
+
+          currentSeason:
+            documentaries.currentSeason,
+
+          infrastructure:
+            documentaries.infrastructure,
+
+          activationRequirements:
+            documentaries.activationRequirements,
+
+          queue:
+            documentaries.queue,
+
+          productionActivationEnabled: false,
+          readyForExecution: false,
+          readyForPublication: false,
+          narrationRequests: 0,
+          renderingRequests: 0,
+          databaseWrites: 0,
+          storageWrites: 0,
+          emailsSent: 0,
+          amountSpentCents: 0,
+        },
       },
       {
         status: 200,
-
         headers: RESPONSE_HEADERS,
       }
     );
-
   } catch {
     console.error(
       "Postseason readiness check failed."
@@ -110,7 +137,6 @@ export async function GET(
       },
       {
         status: 500,
-
         headers: RESPONSE_HEADERS,
       }
     );

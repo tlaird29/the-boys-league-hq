@@ -1,0 +1,710 @@
+name: Documentary Final Integration Test
+
+"on":
+  push:
+    branches:
+      - main
+
+    paths:
+      - "lib/documentary-*.ts"
+      - "lib/season-video-*.ts"
+      - "lib/season-storylines.ts"
+      - "lib/postseason-processing.ts"
+      - "app/api/documentaries/**"
+      - "app/api/cron/season-finale/**"
+      - "app/season-recaps.ts"
+      - "app/season-recap-player.tsx"
+      - "scripts/test-documentary-*.ts"
+      - "supabase/011_documentary_storage.sql"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/documentary-final-integration-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: documentary-final-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-documentary:
+    name: Final Documentary Integration
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:16
+
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: documentary_test
+
+        ports:
+          - 5432:5432
+
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+      CRON_SECRET: "isolated-documentary-ci-secret"
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: documentary_test
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Prepare verification reports
+        run: |
+          mkdir -p documentary-final-artifacts
+
+      - name: Verify TypeScript
+        run: |
+          set -o pipefail
+
+          npx tsc --noEmit \
+            2>&1 | tee documentary-final-artifacts/typescript.log
+
+      - name: Verify existing documentary systems
+        run: |
+          set -euo pipefail
+
+          for script in \
+            scripts/run-league-tests.ts \
+            scripts/test-historical-system-integration.ts \
+            scripts/test-postseason-processing.ts \
+            scripts/test-documentary-production.ts \
+            scripts/test-documentary-script.ts \
+            scripts/test-documentary-media.ts
+          do
+            name="$(basename "$script" .ts)"
+
+            npx --yes tsx@4.19.3 "$script" \
+              2>&1 | tee "documentary-final-artifacts/$name.log"
+          done
+
+      - name: Verify execution and coordinator safeguards
+        run: |
+          set -euo pipefail
+
+          cat > documentary-final-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            reviewDocumentaryArtifact,
+            hashDocumentaryMedia,
+            inspectDocumentaryVideo,
+            DOCUMENTARY_EXECUTION_POLICY,
+          } from "./lib/documentary-execution";
+
+          import {
+            getDocumentaryObjectPath,
+            validateDocumentaryStorageRecord,
+            evaluateDocumentaryPlayback,
+            type DocumentaryStorageRecord,
+          } from "./lib/documentary-storage";
+
+          import {
+            getDocumentaryCoordinatorStatus,
+            coordinateDocumentaryProduction,
+          } from "./lib/documentary-coordinator";
+
+          import {
+            getCurrentArchiveSeason,
+          } from "./app/season-recaps";
+
+          const fingerprint = "a".repeat(64);
+
+          const now =
+            new Date("2027-01-20T18:00:00Z");
+
+          const review = {
+            commissionerAuthenticated: true,
+            commissionerAuthorized: true,
+            reviewerId: "synthetic-commissioner",
+            decision: "approve" as const,
+            artifactFingerprint: fingerprint,
+            notes: "Approved for synthetic testing.",
+            reviewedAt: now,
+          };
+
+          assert.equal(
+            reviewDocumentaryArtifact(
+              fingerprint,
+              review
+            ).status,
+            "approved"
+          );
+
+          assert.equal(
+            reviewDocumentaryArtifact(
+              fingerprint,
+              {
+                ...review,
+                commissionerAuthenticated: false,
+              }
+            ).status,
+            "blocked"
+          );
+
+          assert.equal(
+            reviewDocumentaryArtifact(
+              fingerprint,
+              {
+                ...review,
+                commissionerAuthorized: false,
+              }
+            ).status,
+            "blocked"
+          );
+
+          assert.equal(
+            reviewDocumentaryArtifact(
+              fingerprint,
+              {
+                ...review,
+                artifactFingerprint: "b".repeat(64),
+              }
+            ).status,
+            "blocked"
+          );
+
+          assert.equal(
+            reviewDocumentaryArtifact(
+              fingerprint,
+              {
+                ...review,
+                decision: "request-revision",
+                notes: "",
+              }
+            ).status,
+            "blocked"
+          );
+
+          const revision =
+            reviewDocumentaryArtifact(
+              fingerprint,
+              {
+                ...review,
+                decision: "request-revision",
+                notes: "Revise the championship introduction.",
+              }
+            );
+
+          assert.equal(
+            revision.status,
+            "revision-requested"
+          );
+
+          assert.equal(revision.approval, null);
+
+          const path =
+            getDocumentaryObjectPath(
+              2026,
+              1,
+              fingerprint
+            );
+
+          assert.equal(
+            path,
+            `2026/revision-1/${fingerprint}.mp4`
+          );
+
+          assert.throws(() =>
+            getDocumentaryObjectPath(
+              2026,
+              1,
+              "../../invalid"
+            )
+          );
+
+          const record: DocumentaryStorageRecord = {
+            season: 2026,
+            revision: 1,
+            sourceFingerprint: "b".repeat(64),
+            videoFingerprint: fingerprint,
+            objectPath: path,
+            byteLength: 1000000,
+            contentType: "video/mp4",
+            status: "draft",
+            mediaVerified: false,
+            finalApprovalFingerprint: null,
+            publicationAuthorized: false,
+            publishedAt: null,
+          };
+
+          assert.deepEqual(
+            validateDocumentaryStorageRecord(record),
+            []
+          );
+
+          assert.ok(
+            validateDocumentaryStorageRecord({
+              ...record,
+              objectPath: "../../private.mp4",
+            }).length > 0
+          );
+
+          assert.ok(
+            validateDocumentaryStorageRecord({
+              ...record,
+              status: "published",
+            }).length > 0
+          );
+
+          const published: DocumentaryStorageRecord = {
+            ...record,
+            status: "published",
+            mediaVerified: true,
+            finalApprovalFingerprint: fingerprint,
+            publicationAuthorized: true,
+            publishedAt: now.toISOString(),
+          };
+
+          assert.deepEqual(
+            validateDocumentaryStorageRecord(published),
+            []
+          );
+
+          const playback =
+            evaluateDocumentaryPlayback(published);
+
+          assert.equal(
+            playback.status,
+            "awaiting-playback-activation"
+          );
+
+          assert.equal(playback.videoUrl, null);
+          assert.equal(playback.downloadUrl, null);
+          assert.equal(playback.playbackEnabled, false);
+
+          const bytes =
+            Buffer.from("synthetic test bytes");
+
+          const inspection =
+            inspectDocumentaryVideo(
+              bytes,
+              {
+                contentFingerprint:
+                  hashDocumentaryMedia(bytes),
+                width: 1920,
+                height: 1080,
+                fps: 30,
+                frameCount: 3600,
+                durationMs: 120000,
+                videoCodec: "h264",
+                audioCodec: "aac",
+                audioPresent: true,
+                container: "mp4",
+              }
+            );
+
+          assert.equal(
+            inspection.status,
+            "blocked"
+          );
+
+          assert.equal(
+            inspection.actualMediaVerified,
+            false
+          );
+
+          const coordinator =
+            getDocumentaryCoordinatorStatus(now);
+
+          assert.equal(
+            coordinator.currentSeason,
+            2026
+          );
+
+          assert.equal(
+            coordinator.queue.length,
+            7
+          );
+
+          assert.equal(
+            coordinator.productionActivationEnabled,
+            false
+          );
+
+          assert.equal(
+            coordinator.liveIntegrationVerified,
+            false
+          );
+
+          assert.equal(
+            coordinator.amountSpentCents,
+            0
+          );
+
+          assert.equal(
+            coordinator.databaseWrites,
+            0
+          );
+
+          assert.equal(
+            coordinator.storageWrites,
+            0
+          );
+
+          assert.equal(
+            coordinator.renderingRequests,
+            0
+          );
+
+          assert.equal(
+            coordinator.narrationRequests,
+            0
+          );
+
+          assert.equal(
+            coordinator.emailsSent,
+            0
+          );
+
+          assert.equal(
+            DOCUMENTARY_EXECUTION_POLICY.productionEnabled,
+            false
+          );
+
+          assert.equal(
+            DOCUMENTARY_EXECUTION_POLICY.authorizedBudgetCents,
+            0
+          );
+
+          const waiting =
+            coordinateDocumentaryProduction({
+              season: 2026,
+              now,
+              evidence: null,
+            });
+
+          assert.equal(
+            waiting.production.stage,
+            "historical-evidence"
+          );
+
+          assert.equal(
+            waiting.production.status,
+            "waiting"
+          );
+
+          assert.equal(
+            getCurrentArchiveSeason(
+              new Date("2027-09-15T18:00:00Z")
+            ),
+            2027
+          );
+
+          console.log(
+            "SUCCESS: Documentary final safeguards passed."
+          );
+
+          console.log("Actual media generated: false");
+          console.log("Production activation: false");
+          console.log("Production spending: $0.00");
+          TS
+
+          npx --yes tsx@4.19.3 documentary-final-ci.ts \
+            2>&1 | tee documentary-final-artifacts/integration.log
+
+          rm documentary-final-ci.ts
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Prepare isolated database roles
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          create role anon nologin;
+          create role authenticated nologin;
+          create role service_role nologin;
+          SQL
+
+      - name: Verify documentary storage migration
+        run: |
+          set -o pipefail
+
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/011_documentary_storage.sql \
+            2>&1 | tee documentary-final-artifacts/storage.log
+
+      - name: Verify storage permissions and constraints
+        run: |
+          set -euo pipefail
+
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          do $$
+          declare
+              role_name text;
+              operation_name text;
+          begin
+              if not exists (
+                  select 1
+                  from pg_class c
+                  join pg_namespace n
+                      on n.oid = c.relnamespace
+                  where n.nspname = 'public'
+                    and c.relname = 'documentary_storage_registry'
+                    and c.relrowsecurity = true
+              ) then
+                  raise exception
+                      'Documentary registry RLS is not enabled.';
+              end if;
+
+              foreach role_name in array
+                  array[
+                      'anon',
+                      'authenticated',
+                      'service_role'
+                  ]
+              loop
+                  foreach operation_name in array
+                      array[
+                          'SELECT',
+                          'INSERT',
+                          'UPDATE',
+                          'DELETE'
+                      ]
+                  loop
+                      if has_table_privilege(
+                          role_name,
+                          'public.documentary_storage_registry',
+                          operation_name
+                      ) then
+                          raise exception
+                              'Unexpected privilege: % %',
+                              role_name,
+                              operation_name;
+                      end if;
+                  end loop;
+              end loop;
+
+              if exists (
+                  select 1
+                  from pg_proc p
+                  join pg_namespace n
+                      on n.oid = p.pronamespace
+                  where n.nspname = 'public'
+                    and p.proname =
+                        'protect_documentary_storage_revision'
+                    and p.prosecdef = true
+              ) then
+                  raise exception
+                      'Unexpected security definer function.';
+              end if;
+          end;
+          $$;
+
+          begin;
+
+          insert into public.documentary_storage_registry (
+              season,
+              revision,
+              source_fingerprint,
+              video_fingerprint,
+              object_path,
+              byte_length
+          )
+          values (
+              2026,
+              1,
+              repeat('a', 64),
+              repeat('b', 64),
+              '2026/revision-1/'
+                  || repeat('b', 64)
+                  || '.mp4',
+              1000000
+          );
+
+          do $$
+          begin
+              begin
+                  update public.documentary_storage_registry
+                  set status = 'published'
+                  where season = 2026
+                    and revision = 1;
+
+                  raise exception
+                      'Unauthorized publication was accepted.';
+
+              exception
+                  when check_violation then
+                      null;
+              end;
+          end;
+          $$;
+
+          update public.documentary_storage_registry
+          set
+              status = 'published',
+              media_verified = true,
+              final_approval_fingerprint = repeat('b', 64),
+              publication_authorized = true,
+              published_at = now()
+          where season = 2026
+            and revision = 1;
+
+          do $$
+          declare
+              rejected boolean := false;
+          begin
+              begin
+                  delete from public.documentary_storage_registry
+                  where season = 2026
+                    and revision = 1;
+              exception
+                  when raise_exception then
+                      rejected := true;
+              end;
+
+              if not rejected then
+                  raise exception
+                      'Published revision deletion was accepted.';
+              end if;
+          end;
+          $$;
+
+          rollback;
+
+          select
+              'PASS: Documentary storage permissions and constraints verified.'
+              as result;
+          SQL
+
+      - name: Verify production website build
+        run: |
+          set -o pipefail
+
+          npm run build \
+            2>&1 | tee documentary-final-artifacts/build.log
+
+      - name: Verify deployed-style readiness endpoints locally
+        run: |
+          set -euo pipefail
+
+          npm run start -- --port 3100 \
+            > documentary-final-artifacts/server.log 2>&1 &
+
+          SERVER_PID=$!
+
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+
+          for attempt in $(seq 1 60); do
+            if curl -fsS \
+              http://localhost:3100/api/documentaries/readiness \
+              > documentary-final-artifacts/readiness.json
+            then
+              break
+            fi
+
+            sleep 2
+          done
+
+          node -e '
+            const assert = require("node:assert/strict");
+            const data = require("./documentary-final-artifacts/readiness.json");
+
+            assert.equal(data.system, "documentary-production");
+            assert.equal(data.productionActivationEnabled, false);
+            assert.equal(data.readyForPublication, false);
+            assert.equal(data.amountSpentCents, 0);
+            assert.equal(data.storageWrites, 0);
+            assert.equal(data.databaseWrites, 0);
+
+            console.log("PASS: Documentary readiness endpoint.");
+          '
+
+          STATUS=$(curl -s \
+            -o /dev/null \
+            -w "%{http_code}" \
+            http://localhost:3100/api/cron/season-finale)
+
+          test "$STATUS" = "401"
+
+          curl -fsS \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            http://localhost:3100/api/cron/season-finale \
+            > documentary-final-artifacts/cron.json
+
+          node -e '
+            const assert = require("node:assert/strict");
+            const data = require("./documentary-final-artifacts/cron.json");
+
+            assert.equal(data.job, "season-finale");
+            assert.equal(data.documentaries.readyForExecution, false);
+            assert.equal(data.documentaries.readyForPublication, false);
+            assert.equal(data.documentaries.amountSpentCents, 0);
+
+            console.log("PASS: Authorized postseason coordination.");
+          '
+
+      - name: Upload verification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: documentary-final-verification
+          path: documentary-final-artifacts/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# The Boys League HQ"
+            echo "## Documentary Preproduction Integration Verified"
+            echo ""
+            echo "- Existing documentary regression tests passed."
+            echo "- Commissioner review validation passed."
+            echo "- Media execution safeguards passed."
+            echo "- Private storage registry verified."
+            echo "- Database role restrictions verified."
+            echo "- Published revision protection verified."
+            echo "- Playback authorization safeguards passed."
+            echo "- Postseason coordinator verified."
+            echo "- Production website build passed."
+            echo "- Local readiness endpoint verified."
+            echo "- Cron authorization verified."
+            echo ""
+            echo "Actual media production remains disabled."
+            echo "Live historical integration remains pending."
+            echo "Production spending: zero."
+          } >> "$GITHUB_STEP_SUMMARY"
