@@ -1,0 +1,201 @@
+name: Documentary Production Test
+
+"on":
+  push:
+    branches:
+      - main
+
+    paths:
+      - "lib/documentary-*.ts"
+      - "lib/season-video-*.ts"
+      - "lib/season-documentary-*.ts"
+      - "lib/season-storylines.ts"
+      - "lib/season-archive-*.ts"
+      - "lib/postseason-processing.ts"
+      - "app/season-recaps.ts"
+      - "app/commissioner/documentaries/**"
+      - "app/commissioner/season-finales/**"
+      - "app/seasons/**"
+      - "scripts/test-documentary-*.ts"
+      - "scripts/test-postseason-processing.ts"
+      - "scripts/test-historical-system-integration.ts"
+      - "scripts/run-league-tests.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/documentary-production-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: documentary-production-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-documentary-production:
+    name: Documentary Architecture and Safeguards
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 20
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Prepare documentary verification reports
+        run: |
+          mkdir -p documentary-test-artifacts
+
+      - name: Verify TypeScript
+        run: |
+          set -o pipefail
+
+          npx tsc --noEmit \
+            2>&1 | tee documentary-test-artifacts/typescript.log
+
+      - name: Verify league accuracy
+        run: |
+          set -o pipefail
+
+          npx --yes tsx@4.19.3 \
+            scripts/run-league-tests.ts \
+            2>&1 | tee documentary-test-artifacts/league-accuracy.log
+
+      - name: Verify historical system compatibility
+        run: |
+          set -o pipefail
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-historical-system-integration.ts \
+            2>&1 | tee documentary-test-artifacts/historical-integration.log
+
+      - name: Verify postseason coordination
+        run: |
+          set -o pipefail
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-postseason-processing.ts \
+            2>&1 | tee documentary-test-artifacts/postseason.log
+
+      - name: Verify documentary production architecture
+        run: |
+          set -o pipefail
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-documentary-production.ts \
+            2>&1 | tee documentary-test-artifacts/documentary-production.log
+
+      - name: Verify production website build
+        run: |
+          set -o pipefail
+
+          npm run build \
+            2>&1 | tee documentary-test-artifacts/production-build.log
+
+      - name: Upload documentary verification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: documentary-production-verification
+          path: documentary-test-artifacts/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Publish successful verification summary
+        if: success()
+        run: |
+          {
+            echo "# The Boys League HQ"
+            echo "## Documentary Production Architecture Verified"
+            echo ""
+            echo "### Production specifications"
+            echo ""
+            echo "- Target duration: 120 seconds"
+            echo "- Resolution: 1920 x 1080"
+            echo "- Frame rate: 30 FPS"
+            echo "- Video format: MP4"
+            echo "- Video codec: H.264"
+            echo "- Audio codec: AAC"
+            echo "- Narration target: 260 to 290 words"
+            echo "- Dynamic storyboard: 5 to 10 scenes"
+            echo ""
+            echo "### Verification coverage"
+            echo ""
+            echo "- Historical evidence requirements"
+            echo "- Completed season protection"
+            echo "- Archive identity and revision protection"
+            echo "- Deterministic production identity"
+            echo "- Duplicate production planning protection"
+            echo "- Commissioner script approval"
+            echo "- Narration dependency validation"
+            echo "- Graphics dependency validation"
+            echo "- Media usage authorization"
+            echo "- Video asset dependency validation"
+            echo "- Commissioner final video approval"
+            echo "- Publication authorization"
+            echo "- Edited script invalidation"
+            echo "- Outdated asset rejection"
+            echo "- Production spending safeguards"
+            echo "- Historical system compatibility"
+            echo "- Postseason compatibility"
+            echo "- Production website build"
+            echo ""
+            echo "### Production restrictions"
+            echo ""
+            echo "- Fictional test fixtures only."
+            echo "- No live Yahoo requests."
+            echo "- No AI requests."
+            echo "- No narration requests."
+            echo "- No rendering requests."
+            echo "- No production database writes."
+            echo "- No production storage writes."
+            echo "- No emails sent."
+            echo "- No automatic publication."
+            echo "- Authorized production budget: zero."
+            echo "- Production spending: zero."
+            echo ""
+            echo "The documentary architecture is verified."
+            echo "External production execution remains disabled."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish failed verification summary
+        if: failure()
+        run: |
+          {
+            echo "# Documentary Production Verification Failed"
+            echo ""
+            echo "Inspect the failed workflow step."
+            echo ""
+            echo "Available verification logs are stored in"
+            echo "the documentary-production-verification artifact."
+            echo ""
+            echo "Do not activate documentary production"
+            echo "until all verification steps pass."
+          } >> "$GITHUB_STEP_SUMMARY"
