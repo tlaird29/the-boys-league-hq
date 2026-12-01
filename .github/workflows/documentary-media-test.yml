@@ -1,0 +1,251 @@
+name: Documentary Media Engine Test
+
+"on":
+  push:
+    branches:
+      - main
+
+    paths:
+      - "lib/documentary-*.ts"
+      - "lib/season-video-*.ts"
+      - "lib/season-storylines.ts"
+      - "lib/season-documentary-*.ts"
+      - "lib/season-archive-*.ts"
+      - "app/season-recaps.ts"
+      - "scripts/test-documentary-*.ts"
+      - "scripts/test-historical-system-integration.ts"
+      - "scripts/test-postseason-processing.ts"
+      - "scripts/run-league-tests.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/documentary-media-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: documentary-media-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-documentary-media:
+    name: Narration, Graphics and Composition Verification
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 25
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Prepare verification reports
+        run: |
+          mkdir -p documentary-media-artifacts
+
+      - name: Verify TypeScript
+        run: |
+          set -o pipefail
+
+          npx tsc --noEmit \
+            2>&1 | tee documentary-media-artifacts/typescript.log
+
+      - name: Verify league accuracy
+        run: |
+          set -o pipefail
+
+          npx --yes tsx@4.19.3 \
+            scripts/run-league-tests.ts \
+            2>&1 | tee documentary-media-artifacts/league.log
+
+      - name: Verify historical system integration
+        run: |
+          set -o pipefail
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-historical-system-integration.ts \
+            2>&1 | tee documentary-media-artifacts/historical.log
+
+      - name: Verify postseason coordination
+        run: |
+          set -o pipefail
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-postseason-processing.ts \
+            2>&1 | tee documentary-media-artifacts/postseason.log
+
+      - name: Verify documentary production safeguards
+        run: |
+          set -o pipefail
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-documentary-production.ts \
+            2>&1 | tee documentary-media-artifacts/production.log
+
+      - name: Verify documentary editorial engine
+        run: |
+          set -o pipefail
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-documentary-script.ts \
+            2>&1 | tee documentary-media-artifacts/editorial.log
+
+      - name: Verify narration graphics and composition
+        run: |
+          set -o pipefail
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-documentary-media.ts \
+            2>&1 | tee documentary-media-artifacts/media.log
+
+      - name: Verify media output specifications
+        run: |
+          set -euo pipefail
+
+          REPORT="documentary-media-artifacts/media.log"
+
+          grep -q "EXAMPLE DOCUMENTARY MEDIA TIMELINE" "$REPORT"
+
+          grep -q "Duration: 120 seconds" "$REPORT"
+
+          grep -q "Frames: 3600" "$REPORT"
+
+          grep -q "Resolution: 1920x1080" "$REPORT"
+
+          grep -q "FPS: 30" "$REPORT"
+
+          grep -q "Actual audio generated: false" "$REPORT"
+
+          grep -q "Actual video rendered: false" "$REPORT"
+
+          grep -q "Production activation: false" "$REPORT"
+
+          grep -q "Narration requests: 0" "$REPORT"
+
+          grep -q "Rendering requests: 0" "$REPORT"
+
+          grep -q "Database writes: 0" "$REPORT"
+
+          grep -q "Storage writes: 0" "$REPORT"
+
+          grep -Fq 'Production spending: $0.00' "$REPORT"
+
+          echo "PASS: Media specifications and production restrictions verified."
+
+      - name: Verify production website build
+        run: |
+          set -o pipefail
+
+          npm run build \
+            2>&1 | tee documentary-media-artifacts/build.log
+
+      - name: Upload documentary media reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: documentary-media-verification
+          path: documentary-media-artifacts/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Publish successful verification summary
+        if: success()
+        run: |
+          REPORT="documentary-media-artifacts/media.log"
+
+          {
+            echo "# The Boys League HQ"
+            echo "## Combined Documentary Media Engine Verified"
+            echo ""
+            echo "### Regression results"
+            echo ""
+            grep '^SUCCESS:' "$REPORT"
+            echo ""
+            echo "### Media specifications"
+            echo ""
+            grep '^Duration:' "$REPORT"
+            grep '^Frames:' "$REPORT"
+            grep '^Resolution:' "$REPORT"
+            grep '^FPS:' "$REPORT"
+            echo ""
+            echo "### Narration planning"
+            echo ""
+            echo "- Original announcer voice configuration"
+            echo "- Script approval requirements"
+            echo "- Pronunciation controls"
+            echo "- Scene-specific delivery"
+            echo "- Narration pacing and pause budgets"
+            echo "- Audio measurement validation"
+            echo ""
+            echo "### Graphics planning"
+            echo ""
+            echo "- League branding"
+            echo "- Evidence-linked graphics"
+            echo "- Championship banner animation instructions"
+            echo "- Safe display area"
+            echo "- Scene transitions"
+            echo "- Graphics measurement validation"
+            echo ""
+            echo "### Video composition"
+            echo ""
+            echo "- Continuous 3600-frame timeline"
+            echo "- Audio and graphics synchronization"
+            echo "- MP4 H264 AAC output specification"
+            echo "- Revision-specific output identity"
+            echo "- Simulated rendering handoff"
+            echo "- Outdated asset rejection"
+            echo ""
+            echo "### Production restrictions"
+            echo ""
+            echo "- Synthetic test fixtures only."
+            echo "- No actual audio generation."
+            echo "- No actual video rendering."
+            echo "- No external media requests."
+            echo "- No production database writes."
+            echo "- No production storage writes."
+            echo "- No automatic publication."
+            echo "- Production spending: zero."
+            echo ""
+            echo "Media planning is verified."
+            echo "Actual media production remains disabled."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish failed verification summary
+        if: failure()
+        run: |
+          {
+            echo "# Documentary Media Verification Failed"
+            echo ""
+            echo "Inspect the failed workflow step."
+            echo ""
+            echo "Available logs are stored in"
+            echo "the documentary-media-verification artifact."
+            echo ""
+            echo "Do not activate media production."
+          } >> "$GITHUB_STEP_SUMMARY"
