@@ -1,0 +1,613 @@
+name: Final Production Readiness Audit
+
+"on":
+  push:
+    branches:
+      - main
+
+    paths:
+      - "app/**"
+      - "lib/**"
+      - "scripts/**"
+      - "supabase/**"
+      - "vercel.json"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/final-production-audit.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: final-production-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  final-audit:
+    name: Final Production Audit
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 40
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+      NEWSLETTER_VERIFIED_DELIVERY: "disabled"
+      CRON_SECRET: "isolated-production-audit-secret"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Prepare audit reports
+        run: |
+          mkdir -p final-production-audit-artifacts
+
+      - name: Verify TypeScript
+        run: |
+          set -o pipefail
+
+          npx tsc --noEmit \
+            2>&1 | tee \
+            final-production-audit-artifacts/typescript.log
+
+      - name: Verify master production audit
+        run: |
+          set -o pipefail
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            scripts/test-final-production-audit.ts \
+            2>&1 | tee \
+            final-production-audit-artifacts/master-audit.log
+
+      - name: Verify historical and league systems
+        run: |
+          set -euo pipefail
+
+          for script in \
+            scripts/run-league-tests.ts \
+            scripts/test-historical-system-integration.ts \
+            scripts/test-season-award-statistics.ts \
+            scripts/test-season-superlatives.ts \
+            scripts/test-season-archive-preparation.ts \
+            scripts/test-weekly-trophy-collection.ts \
+            scripts/test-postseason-processing.ts
+          do
+            name="$(basename "$script" .ts)"
+
+            npx --yes tsx@4.19.3 "$script" \
+              2>&1 | tee \
+              "final-production-audit-artifacts/$name.log"
+          done
+
+      - name: Verify trade intelligence systems
+        run: |
+          set -euo pipefail
+
+          for script in \
+            scripts/test-trade-player-identity.ts \
+            scripts/test-blti-normalization.ts \
+            scripts/test-blti-historical-calibration.ts \
+            scripts/test-blti-valuation-storage.ts \
+            scripts/test-blti-valuation-writer.ts \
+            scripts/test-blti-valuation-reader.ts \
+            scripts/test-blti-valuation-refresh.ts \
+            scripts/test-blti-valuation-fallback.ts \
+            scripts/test-blti-production-readiness.ts \
+            scripts/test-blti-final-integration.ts
+          do
+            name="$(basename "$script" .ts)"
+
+            npx --yes tsx@4.19.3 "$script" \
+              2>&1 | tee \
+              "final-production-audit-artifacts/$name.log"
+          done
+
+      - name: Verify documentary and website systems
+        run: |
+          set -euo pipefail
+
+          for script in \
+            scripts/test-documentary-production.ts \
+            scripts/test-documentary-script.ts \
+            scripts/test-documentary-media.ts \
+            scripts/test-website-final-integration.ts
+          do
+            name="$(basename "$script" .ts)"
+
+            npx --yes tsx@4.19.3 "$script" \
+              2>&1 | tee \
+              "final-production-audit-artifacts/$name.log"
+          done
+
+      - name: Verify migration inventory
+        run: |
+          set -euo pipefail
+
+          for file in \
+            supabase/002_yahoo_connections.sql \
+            supabase/003_blti_valuation_storage.sql \
+            supabase/004_blti_atomic_writer.sql \
+            supabase/005_blti_valuation_reader.sql \
+            supabase/006_blti_refresh_lock.sql \
+            supabase/007_season_archive_storage.sql \
+            supabase/008_season_archive_atomic_writer.sql \
+            supabase/009_season_archive_reader.sql \
+            supabase/010_season_archive_recipient_identity.sql \
+            supabase/011_documentary_storage.sql \
+            supabase/tests/production_security_audit.sql
+          do
+            test -s "$file"
+
+            echo "PASS: $file"
+          done
+
+      - name: Collect dependency security report
+        run: |
+          set +e
+
+          npm audit --omit=dev --json \
+            > final-production-audit-artifacts/dependency-audit.json
+
+          AUDIT_STATUS=$?
+
+          set -e
+
+          echo "$AUDIT_STATUS" \
+            > final-production-audit-artifacts/dependency-audit-status.txt
+
+          node <<'JS'
+          const fs = require("node:fs");
+
+          const report = JSON.parse(
+            fs.readFileSync(
+              "final-production-audit-artifacts/dependency-audit.json",
+              "utf8"
+            )
+          );
+
+          if (
+            report.error ||
+            !report.metadata?.vulnerabilities
+          ) {
+            console.log(
+              "::warning::Dependency audit unavailable. Manual review required."
+            );
+
+            process.exit(0);
+          }
+
+          const counts =
+            report.metadata.vulnerabilities;
+
+          console.log(
+            "Dependency advisory counts:",
+            JSON.stringify(counts)
+          );
+
+          if (
+            counts.high > 0 ||
+            counts.critical > 0
+          ) {
+            console.log(
+              "::warning::High or critical dependency advisories require review before activation."
+            );
+          }
+          JS
+
+      - name: Verify production build
+        run: |
+          set -o pipefail
+
+          npm run build \
+            2>&1 | tee \
+            final-production-audit-artifacts/build.log
+
+      - name: Install isolated Playwright
+        run: |
+          npm install \
+            --prefix /tmp/final-production-browser \
+            playwright@1.58.2
+
+          /tmp/final-production-browser/node_modules/.bin/playwright \
+            install --with-deps chromium
+
+      - name: Verify final audit security and browser guards
+        run: |
+          set -euo pipefail
+
+          npm run start -- --port 3100 \
+            > final-production-audit-artifacts/server.log 2>&1 &
+
+          SERVER_PID=$!
+
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+
+          for attempt in $(seq 1 60); do
+            if curl -fsS \
+              http://localhost:3100/api/documentaries/readiness \
+              > /dev/null
+            then
+              break
+            fi
+
+            sleep 2
+          done
+
+          cat > /tmp/final-production-browser/verify.cjs <<'JS'
+          const assert =
+            require("node:assert/strict");
+
+          const fs =
+            require("node:fs");
+
+          const path =
+            require("node:path");
+
+          const {
+            chromium,
+            devices,
+          } = require("playwright");
+
+          const base =
+            "http://localhost:3100";
+
+          const output =
+            path.join(
+              process.cwd(),
+              "final-production-audit-artifacts"
+            );
+
+          async function run() {
+            const browser =
+              await chromium.launch({
+                headless: true,
+              });
+
+            try {
+              const desktop =
+                await browser.newContext({
+                  viewport: {
+                    width: 1440,
+                    height: 1000,
+                  },
+                });
+
+              const page =
+                await desktop.newPage();
+
+              for (const route of [
+                "/commissioner",
+                "/commissioner/system",
+                "/commissioner/production-audit",
+                "/commissioner/documentaries",
+              ]) {
+                const response =
+                  await page.goto(
+                    `${base}${route}`
+                  );
+
+                assert.ok(response);
+
+                assert.equal(
+                  response.status(),
+                  200
+                );
+
+                await page.getByRole(
+                  "heading",
+                  {
+                    name: "COMMISSIONER SIGN IN REQUIRED",
+                    exact: true,
+                  }
+                ).waitFor();
+
+                console.log(
+                  `PASS: Protected page ${route}`
+                );
+              }
+
+              await page.goto(
+                `${base}/commissioner/production-audit`
+              );
+
+              await page.screenshot({
+                path: path.join(
+                  output,
+                  "desktop-audit-authentication.png"
+                ),
+                fullPage: true,
+              });
+
+              const auditApi =
+                await desktop.request.get(
+                  `${base}/api/commissioner/production-audit`
+                );
+
+              assert.equal(
+                auditApi.status(),
+                401
+              );
+
+              assert.ok(
+                auditApi.headers()[
+                  "cache-control"
+                ].includes("no-store")
+              );
+
+              const auditError =
+                await auditApi.json();
+
+              assert.equal(
+                auditError.error,
+                "Unauthorized"
+              );
+
+              console.log(
+                "PASS: Protected audit API"
+              );
+
+              for (const route of [
+                "/api/cron/weekly-update",
+                "/api/cron/blti-refresh",
+                "/api/cron/season-finale",
+                "/api/cron/newsletter-email",
+              ]) {
+                const response =
+                  await desktop.request.get(
+                    `${base}${route}`
+                  );
+
+                assert.equal(
+                  response.status(),
+                  401,
+                  `Cron authentication failed: ${route}`
+                );
+
+                const wrongSecret =
+                  await desktop.request.get(
+                    `${base}${route}`,
+                    {
+                      headers: {
+                        Authorization:
+                          "Bearer incorrect-secret",
+                      },
+                    }
+                  );
+
+                assert.equal(
+                  wrongSecret.status(),
+                  401
+                );
+
+                console.log(
+                  `PASS: Cron authentication ${route}`
+                );
+              }
+
+              const headers = {
+                Authorization:
+                  `Bearer ${process.env.CRON_SECRET}`,
+              };
+
+              const newsletter =
+                await desktop.request.get(
+                  `${base}/api/cron/newsletter-email`,
+                  { headers }
+                );
+
+              assert.equal(
+                newsletter.status(),
+                200
+              );
+
+              const newsletterReport =
+                await newsletter.json();
+
+              assert.equal(
+                newsletterReport.deliveryEnabled,
+                false
+              );
+
+              assert.equal(
+                newsletterReport.emailsSent,
+                0
+              );
+
+              assert.equal(
+                newsletterReport.executed,
+                false
+              );
+
+              fs.writeFileSync(
+                path.join(
+                  output,
+                  "newsletter-readiness.json"
+                ),
+                JSON.stringify(
+                  newsletterReport,
+                  null,
+                  2
+                )
+              );
+
+              const documentary =
+                await desktop.request.get(
+                  `${base}/api/documentaries/readiness`
+                );
+
+              assert.equal(
+                documentary.status(),
+                200
+              );
+
+              const documentaryReport =
+                await documentary.json();
+
+              assert.equal(
+                documentaryReport
+                  .productionActivationEnabled,
+                false
+              );
+
+              assert.equal(
+                documentaryReport
+                  .readyForPublication,
+                false
+              );
+
+              assert.equal(
+                documentaryReport
+                  .amountSpentCents,
+                0
+              );
+
+              const finale =
+                await desktop.request.get(
+                  `${base}/api/cron/season-finale`,
+                  { headers }
+                );
+
+              assert.equal(
+                finale.status(),
+                200
+              );
+
+              const finaleReport =
+                await finale.json();
+
+              assert.equal(
+                finaleReport.documentaries
+                  .readyForExecution,
+                false
+              );
+
+              assert.equal(
+                finaleReport.documentaries
+                  .amountSpentCents,
+                0
+              );
+
+              console.log(
+                "PASS: Authorized readiness-only endpoints"
+              );
+
+              await desktop.close();
+
+              const mobile =
+                await browser.newContext({
+                  ...devices["Pixel 7"],
+                });
+
+              const phone =
+                await mobile.newPage();
+
+              await phone.goto(
+                `${base}/commissioner/production-audit`
+              );
+
+              await phone.getByRole(
+                "heading",
+                {
+                  name: "COMMISSIONER SIGN IN REQUIRED",
+                  exact: true,
+                }
+              ).waitFor();
+
+              await phone.screenshot({
+                path: path.join(
+                  output,
+                  "mobile-audit-authentication.png"
+                ),
+                fullPage: true,
+              });
+
+              console.log(
+                "PASS: Mobile audit authentication"
+              );
+
+              await mobile.close();
+
+              console.log(
+                "SUCCESS: Final production audit browser checks passed."
+              );
+            } finally {
+              await browser.close();
+            }
+          }
+
+          run().catch(error => {
+            console.error(error);
+
+            process.exitCode = 1;
+          });
+          JS
+
+          node /tmp/final-production-browser/verify.cjs \
+            2>&1 | tee \
+            final-production-audit-artifacts/browser.log
+
+      - name: Upload production audit reports
+        if: always()
+        uses: actions/upload-artifact@v4
+
+        with:
+          name: final-production-audit
+          path: final-production-audit-artifacts/
+          retention-days: 30
+          if-no-files-found: ignore
+
+      - name: Publish final audit summary
+        if: success()
+        run: |
+          {
+            echo "# The Boys League HQ"
+            echo "## Final Preproduction Readiness Audit"
+            echo ""
+            echo "- TypeScript validation passed."
+            echo "- Master activation checklist verified."
+            echo "- Historical regression tests passed."
+            echo "- Trade intelligence regression tests passed."
+            echo "- Documentary regression tests passed."
+            echo "- Website integration tests passed."
+            echo "- Migration inventory verified."
+            echo "- Production build passed."
+            echo "- Commissioner authentication guards passed."
+            echo "- Cron authentication guards passed."
+            echo "- Readiness-only endpoint checks passed."
+            echo ""
+            echo "## Outstanding verification"
+            echo ""
+            echo "- Review dependency audit report."
+            echo "- Inspect production database permissions."
+            echo "- Verify authenticated live workflows."
+            echo "- Verify provider authorizations."
+            echo "- Complete operational integrations."
+            echo ""
+            echo "Preproduction audit passed."
+            echo "Live production activation remains blocked."
+          } >> "$GITHUB_STEP_SUMMARY"
