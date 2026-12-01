@@ -4,7 +4,6 @@ name: Final Production Readiness Audit
   push:
     branches:
       - main
-
     paths:
       - "app/**"
       - "lib/**"
@@ -62,6 +61,16 @@ jobs:
             npm install
           fi
 
+      - name: Install isolated audit dependency
+        run: |
+          npm install \
+            --no-save \
+            --package-lock=false \
+            server-only@0.0.1
+
+          NODE_OPTIONS="--conditions=react-server" \
+            node -e "require('server-only'); console.log('Server-only audit dependency verified.')"
+
       - name: Prepare audit reports
         run: |
           mkdir -p final-production-audit-artifacts
@@ -99,7 +108,8 @@ jobs:
           do
             name="$(basename "$script" .ts)"
 
-            npx --yes tsx@4.19.3 "$script" \
+            NODE_OPTIONS="--conditions=react-server" \
+              npx --yes tsx@4.19.3 "$script" \
               2>&1 | tee \
               "final-production-audit-artifacts/$name.log"
           done
@@ -122,7 +132,8 @@ jobs:
           do
             name="$(basename "$script" .ts)"
 
-            npx --yes tsx@4.19.3 "$script" \
+            NODE_OPTIONS="--conditions=react-server" \
+              npx --yes tsx@4.19.3 "$script" \
               2>&1 | tee \
               "final-production-audit-artifacts/$name.log"
           done
@@ -139,7 +150,8 @@ jobs:
           do
             name="$(basename "$script" .ts)"
 
-            npx --yes tsx@4.19.3 "$script" \
+            NODE_OPTIONS="--conditions=react-server" \
+              npx --yes tsx@4.19.3 "$script" \
               2>&1 | tee \
               "final-production-audit-artifacts/$name.log"
           done
@@ -257,6 +269,10 @@ jobs:
 
             sleep 2
           done
+
+          curl -fsS \
+            http://localhost:3100/api/documentaries/readiness \
+            > /dev/null
 
           cat > /tmp/final-production-browser/verify.cjs <<'JS'
           const assert =
@@ -588,6 +604,7 @@ jobs:
             echo "# The Boys League HQ"
             echo "## Final Preproduction Readiness Audit"
             echo ""
+            echo "- Server-only audit dependency verified."
             echo "- TypeScript validation passed."
             echo "- Master activation checklist verified."
             echo "- Historical regression tests passed."
