@@ -7,6 +7,10 @@
     {
       "path": "/api/cron/blti-refresh",
       "schedule": "0 17 * * 3"
+    },
+    {
+      "path": "/api/cron/season-finale",
+      "schedule": "0 18 * * 3"
     }
   ]
 }

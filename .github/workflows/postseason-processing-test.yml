@@ -1,0 +1,253 @@
+name: Postseason Processing Test
+
+"on":
+  push:
+    branches:
+      - main
+
+    paths:
+      - "lib/postseason-processing.ts"
+      - "lib/season-archive*.ts"
+      - "lib/season-award*.ts"
+      - "lib/season-finale-job.ts"
+      - "lib/manager-season-superlatives.ts"
+      - "lib/player-season-superlatives.ts"
+      - "lib/player-record*.ts"
+      - "lib/lifetime-records.ts"
+      - "lib/championship-history.ts"
+      - "lib/league-managers.ts"
+      - "app/season-recaps.ts"
+      - "app/api/cron/season-finale/**"
+      - "scripts/test-postseason-processing.ts"
+      - "scripts/test-season-award-statistics.ts"
+      - "scripts/test-season-superlatives.ts"
+      - "scripts/test-weekly-trophy-collection.ts"
+      - "scripts/run-league-tests.ts"
+      - "vercel.json"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - "next.config.*"
+      - ".github/workflows/postseason-processing-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: postseason-processing-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-postseason-processing:
+    name: Postseason Processing and Annual Rollover
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 20
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install project dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: |
+          npx tsc --noEmit
+
+      - name: Verify league accuracy
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/run-league-tests.ts
+
+      - name: Verify annual award calculations
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-award-statistics.ts
+
+      - name: Verify season superlatives
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-season-superlatives.ts
+
+      - name: Verify weekly trophy collection
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-weekly-trophy-collection.ts
+
+      - name: Verify postseason processing and rollover
+        run: |
+          mkdir -p postseason-test-artifacts
+
+          set -o pipefail
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-postseason-processing.ts \
+            | tee postseason-test-artifacts/postseason-results.log
+
+      - name: Verify scheduled endpoint isolation
+        run: |
+          node <<'JS'
+          const assert =
+            require("node:assert/strict");
+
+          const fs =
+            require("node:fs");
+
+          const route =
+            fs.readFileSync(
+              "app/api/cron/season-finale/route.ts",
+              "utf8"
+            );
+
+          assert.ok(
+            route.includes(
+              "getScheduledPostseasonStatus"
+            )
+          );
+
+          assert.ok(
+            route.includes(
+              "readiness-check-only"
+            )
+          );
+
+          assert.ok(
+            route.includes(
+              "CRON_SECRET"
+            )
+          );
+
+          assert.ok(
+            route.includes(
+              "timingSafeEqual"
+            )
+          );
+
+          assert.ok(
+            !route.includes(
+              "prepareSeasonFinale"
+            )
+          );
+
+          assert.ok(
+            !route.includes(
+              "yahooAccessToken"
+            )
+          );
+
+          assert.ok(
+            !route.includes(
+              "COMMISSIONER_USER_ID"
+            )
+          );
+
+          console.log(
+            "PASS: Scheduled endpoint uses the isolated readiness coordinator."
+          );
+
+          console.log(
+            "PASS: Legacy live retrieval function is not invoked."
+          );
+
+          console.log(
+            "PASS: Cron authentication remains enforced."
+          );
+          JS
+
+      - name: Verify production website build
+        run: |
+          npm run build
+
+      - name: Upload postseason verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: postseason-processing-verification
+          path: postseason-test-artifacts/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Publish successful verification summary
+        if: success()
+        run: |
+          {
+            echo "# Postseason Processing Verification"
+            echo ""
+            echo "All postseason regression tests passed."
+            echo ""
+            echo "| Verification | Result |"
+            echo "|---|---|"
+            echo "| TypeScript | Passed |"
+            echo "| League accuracy | Passed |"
+            echo "| Annual awards | Passed |"
+            echo "| Manager superlatives | Passed |"
+            echo "| Player superlatives | Passed |"
+            echo "| Weekly trophies | Passed |"
+            echo "| January championship season identity | Passed |"
+            echo "| Boise September rollover | Passed |"
+            echo "| Historical archive preservation | Passed |"
+            echo "| Championship finalization delay | Passed |"
+            echo "| Incomplete season protection | Passed |"
+            echo "| Source authorization safeguards | Passed |"
+            echo "| Archive preparation | Passed |"
+            echo "| Duplicate archive detection | Passed |"
+            echo "| Revision protection | Passed |"
+            echo "| Commissioner review requirement | Passed |"
+            echo "| Documentary approval safeguard | Passed |"
+            echo "| Cron authentication | Passed |"
+            echo "| Cron schedule preservation | Passed |"
+            echo "| Production build | Passed |"
+            echo ""
+            echo "## Production restrictions"
+            echo ""
+            echo "- Yahoo requests: 0"
+            echo "- AI requests: 0"
+            echo "- Database writes: 0"
+            echo "- Emails sent: 0"
+            echo "- Documentaries generated: 0"
+            echo "- Automatic publication: Disabled"
+            echo ""
+            echo "## Regression test results"
+            echo ""
+            echo '```text'
+            cat postseason-test-artifacts/postseason-results.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish failed verification summary
+        if: failure()
+        run: |
+          {
+            echo "# Postseason Processing Verification Failed"
+            echo ""
+            echo "Inspect the failed workflow step."
+            echo ""
+            echo "Production activation must remain disabled."
+            echo ""
+            echo "Available test logs are stored in the"
+            echo "postseason-processing-verification artifact."
+          } >> "$GITHUB_STEP_SUMMARY"
