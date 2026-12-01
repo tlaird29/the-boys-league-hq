@@ -1,0 +1,558 @@
+name: Website Final Integration Test
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "lib/**"
+      - "scripts/test-website-final-integration.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/website-final-integration-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-final-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-website:
+    name: Final Website Integration
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 35
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+      CRON_SECRET: "isolated-website-ci-secret"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Prepare verification reports
+        run: |
+          mkdir -p website-final-artifacts
+
+      - name: Verify TypeScript
+        run: |
+          set -o pipefail
+
+          npx tsc --noEmit \
+            2>&1 | tee website-final-artifacts/typescript.log
+
+      - name: Verify website integration
+        run: |
+          set -o pipefail
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-website-final-integration.ts \
+            2>&1 | tee website-final-artifacts/integration.log
+
+      - name: Verify existing league systems
+        run: |
+          set -euo pipefail
+
+          for script in \
+            scripts/run-league-tests.ts \
+            scripts/test-historical-system-integration.ts \
+            scripts/test-postseason-processing.ts \
+            scripts/test-documentary-production.ts \
+            scripts/test-documentary-script.ts \
+            scripts/test-documentary-media.ts
+          do
+            name="$(basename "$script" .ts)"
+
+            npx --yes tsx@4.19.3 "$script" \
+              2>&1 | tee "website-final-artifacts/$name.log"
+          done
+
+      - name: Verify production build
+        run: |
+          set -o pipefail
+
+          npm run build \
+            2>&1 | tee website-final-artifacts/build.log
+
+      - name: Install isolated Playwright
+        run: |
+          npm install \
+            --prefix /tmp/website-final-browser \
+            playwright@1.58.2
+
+          /tmp/website-final-browser/node_modules/.bin/playwright \
+            install --with-deps chromium
+
+      - name: Verify desktop and mobile website
+        run: |
+          set -euo pipefail
+
+          npm run start -- --port 3100 \
+            > website-final-artifacts/server.log 2>&1 &
+
+          SERVER_PID=$!
+
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+
+          for attempt in $(seq 1 60); do
+            if curl -fsS \
+              http://localhost:3100/api/documentaries/readiness \
+              > /dev/null
+            then
+              break
+            fi
+
+            sleep 2
+          done
+
+          cat > /tmp/website-final-browser/verify.cjs <<'JS'
+          const assert = require("node:assert/strict");
+          const path = require("node:path");
+          const fs = require("node:fs");
+
+          const {
+            chromium,
+            devices,
+          } = require("playwright");
+
+          const base = "http://localhost:3100";
+
+          const output = path.join(
+            process.cwd(),
+            "website-final-artifacts"
+          );
+
+          const publicRoutes = [
+            "/",
+            "/records",
+            "/rafters",
+            "/awards",
+            "/rivalries",
+            "/managers",
+            "/seasons",
+            "/newsletters",
+            "/trade-hub",
+            "/trade-hub/sandbox",
+          ];
+
+          async function run() {
+            const browser = await chromium.launch({
+              headless: true,
+            });
+
+            try {
+              const desktop = await browser.newContext({
+                viewport: {
+                  width: 1440,
+                  height: 1000,
+                },
+              });
+
+              const page = await desktop.newPage();
+
+              for (const route of publicRoutes) {
+                const response = await page.goto(
+                  `${base}${route}`,
+                  {
+                    waitUntil: "domcontentloaded",
+                  }
+                );
+
+                assert.ok(response);
+
+                assert.equal(
+                  response.status(),
+                  200,
+                  `Public route failed: ${route}`
+                );
+
+                assert.ok(
+                  (await page.locator("body").innerText())
+                    .trim().length > 0,
+                  `Empty route: ${route}`
+                );
+
+                console.log(`PASS: Desktop ${route}`);
+              }
+
+              await page.goto(`${base}/records`);
+
+              const navigation = page.getByRole(
+                "navigation",
+                {
+                  name: "League navigation",
+                  exact: true,
+                }
+              );
+
+              await navigation.waitFor({
+                state: "visible",
+              });
+
+              assert.equal(
+                await navigation
+                  .getByRole("link", {
+                    name: "Record Book",
+                    exact: true,
+                  })
+                  .getAttribute("aria-current"),
+                "page"
+              );
+
+              await navigation
+                .getByRole("link", {
+                  name: "Newsletters",
+                  exact: true,
+                })
+                .click();
+
+              await page.waitForURL(
+                `${base}/newsletters`
+              );
+
+              assert.equal(
+                await navigation
+                  .getByRole("link", {
+                    name: "Newsletters",
+                    exact: true,
+                  })
+                  .getAttribute("aria-current"),
+                "page"
+              );
+
+              await page.screenshot({
+                path: path.join(
+                  output,
+                  "desktop-newsletters.png"
+                ),
+                fullPage: true,
+              });
+
+              console.log(
+                "PASS: Desktop navigation and active links"
+              );
+
+              for (const route of [
+                "/commissioner",
+                "/commissioner/system",
+                "/commissioner/documentaries",
+              ]) {
+                const response = await page.goto(
+                  `${base}${route}`
+                );
+
+                assert.ok(response);
+
+                assert.equal(
+                  response.status(),
+                  200
+                );
+
+                await page.getByRole("heading", {
+                  name: "COMMISSIONER SIGN IN REQUIRED",
+                  exact: true,
+                }).waitFor();
+
+                assert.equal(
+                  await page.getByRole("link", {
+                    name: "Commissioner Sign In",
+                    exact: true,
+                  }).getAttribute("href"),
+                  "/login"
+                );
+
+                console.log(
+                  `PASS: Authentication guard ${route}`
+                );
+              }
+
+              const privateResponse =
+                await desktop.request.get(
+                  `${base}/api/commissioner/documentaries`
+                );
+
+              assert.equal(
+                privateResponse.status(),
+                401
+              );
+
+              const privateWrite =
+                await desktop.request.post(
+                  `${base}/api/commissioner/documentaries`,
+                  {
+                    data: {
+                      action: "create",
+                      previewId: "dominant",
+                    },
+                  }
+                );
+
+              assert.equal(
+                privateWrite.status(),
+                401
+              );
+
+              console.log(
+                "PASS: Unauthorized documentary API access rejected"
+              );
+
+              const documentaryResponse =
+                await desktop.request.get(
+                  `${base}/api/documentaries/readiness`
+                );
+
+              assert.equal(
+                documentaryResponse.status(),
+                200
+              );
+
+              const documentary =
+                await documentaryResponse.json();
+
+              assert.equal(
+                documentary.productionActivationEnabled,
+                false
+              );
+
+              assert.equal(
+                documentary.readyForPublication,
+                false
+              );
+
+              assert.equal(
+                documentary.amountSpentCents,
+                0
+              );
+
+              assert.equal(
+                documentary.databaseWrites,
+                0
+              );
+
+              const tradeResponse =
+                await desktop.request.get(
+                  `${base}/api/trade-hub/blti/readiness`
+                );
+
+              assert.equal(
+                tradeResponse.status(),
+                200
+              );
+
+              const trade =
+                await tradeResponse.json();
+
+              fs.writeFileSync(
+                path.join(
+                  output,
+                  "trade-readiness.json"
+                ),
+                JSON.stringify(trade, null, 2)
+              );
+
+              fs.writeFileSync(
+                path.join(
+                  output,
+                  "documentary-readiness.json"
+                ),
+                JSON.stringify(documentary, null, 2)
+              );
+
+              const cron =
+                await desktop.request.get(
+                  `${base}/api/cron/season-finale`
+                );
+
+              assert.equal(cron.status(), 401);
+
+              console.log(
+                "PASS: Readiness APIs and cron authentication"
+              );
+
+              await desktop.close();
+
+              const mobile = await browser.newContext({
+                ...devices["Pixel 7"],
+              });
+
+              const phone = await mobile.newPage();
+
+              await phone.goto(`${base}/records`);
+
+              const menu = phone.getByRole("button", {
+                name: "MENU",
+                exact: true,
+              });
+
+              await menu.waitFor({
+                state: "visible",
+              });
+
+              assert.equal(
+                await menu.getAttribute("aria-expanded"),
+                "false"
+              );
+
+              await menu.click();
+
+              const mobileNavigation =
+                phone.getByRole("navigation", {
+                  name: "League navigation",
+                  exact: true,
+                });
+
+              await mobileNavigation.waitFor({
+                state: "visible",
+              });
+
+              assert.equal(
+                await mobileNavigation
+                  .getByRole("link")
+                  .count(),
+                10
+              );
+
+              await phone.screenshot({
+                path: path.join(
+                  output,
+                  "mobile-navigation.png"
+                ),
+              });
+
+              await mobileNavigation
+                .getByRole("link", {
+                  name: "Season Archives",
+                  exact: true,
+                })
+                .click();
+
+              await phone.waitForURL(
+                `${base}/seasons`
+              );
+
+              await phone.getByRole("button", {
+                name: "MENU",
+                exact: true,
+              }).waitFor();
+
+              assert.equal(
+                await phone
+                  .getByRole("button", {
+                    name: "MENU",
+                    exact: true,
+                  })
+                  .getAttribute("aria-expanded"),
+                "false"
+              );
+
+              await phone.screenshot({
+                path: path.join(
+                  output,
+                  "mobile-season-archives.png"
+                ),
+                fullPage: true,
+              });
+
+              console.log(
+                "PASS: Mobile navigation opens, navigates and closes"
+              );
+
+              await phone.goto(
+                `${base}/commissioner/system`
+              );
+
+              await phone.getByRole("heading", {
+                name: "COMMISSIONER SIGN IN REQUIRED",
+                exact: true,
+              }).waitFor();
+
+              await phone.screenshot({
+                path: path.join(
+                  output,
+                  "mobile-commissioner-guard.png"
+                ),
+                fullPage: true,
+              });
+
+              console.log(
+                "PASS: Mobile commissioner authentication"
+              );
+
+              await mobile.close();
+
+              console.log(
+                "SUCCESS: Final website browser verification passed."
+              );
+            } finally {
+              await browser.close();
+            }
+          }
+
+          run().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          JS
+
+          node /tmp/website-final-browser/verify.cjs \
+            2>&1 | tee website-final-artifacts/browser.log
+
+      - name: Upload verification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: website-final-verification
+          path: website-final-artifacts/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# The Boys League HQ"
+            echo "## Final Website Integration"
+            echo ""
+            echo "- TypeScript verification passed."
+            echo "- Website directory tests passed."
+            echo "- Existing league regression tests passed."
+            echo "- Production build passed."
+            echo "- Public route checks passed."
+            echo "- Desktop navigation passed."
+            echo "- Mobile navigation passed."
+            echo "- Unauthenticated commissioner guards passed."
+            echo "- Unauthorized documentary API requests rejected."
+            echo "- Readiness endpoint checks passed."
+            echo "- Cron authentication check passed."
+            echo ""
+            echo "Authenticated production workflows require separate verification."
+            echo "Live activation remains disabled."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -6,6 +6,12 @@ import {
   commissioner,
 } from "../../lib/server-auth";
 
+import {
+  COMMISSIONER_SECTIONS,
+} from "../../lib/website-directory";
+
+export const dynamic = "force-dynamic";
+
 export default async function CommissionerPage() {
   const user = await commissioner();
 
@@ -16,7 +22,9 @@ export default async function CommissionerPage() {
           THE BOYS • COMMISSIONER
         </div>
 
-        <h1>COMMISSIONER SIGN IN REQUIRED</h1>
+        <h1>
+          COMMISSIONER SIGN IN REQUIRED
+        </h1>
 
         <Link
           href="/login"
@@ -28,124 +36,121 @@ export default async function CommissionerPage() {
     );
   }
 
-  const tools = [
-    {
-      label: "WEEKLY NEWSPAPER",
-      title: "📰 Newsletter Editor",
-      description:
-        "Edit storylines, regenerate sections, restore revisions, and approve newsletters for publication.",
-      href: "/commissioner/newsletters",
-      button: "OPEN NEWSLETTER EDITOR",
-    },
-    {
-      label: "AUTOMATIC SPORTS JOURNALISM",
-      title: "✍️ Article Writer",
-      description:
-        "Generate complete sports-column newsletters using player impacts, matchup analysis, game timing, and original league trash talk.",
-      href: "/commissioner/article-writer",
-      button: "OPEN ARTICLE WRITER",
-    },
-    {
-      label: "PLAYER IMPACT ENGINE",
-      title: "🏈 Matchup Analysis Lab",
-      description:
-        "Review matchup scores, player MVPs, projection busts, bench opportunities, positional advantages, and awards using fictional test data.",
-      href: "/commissioner/analysis-lab",
-      button: "OPEN ANALYSIS LAB",
-    },
-    {
-      label: "ORIGINAL PRODUCTIONS",
-      title: "🎬 Documentary HQ",
-      description:
-        "Preview season storylines, documentary narration, dynamic storyboards, supporting evidence and commissioner review. Currently in fictional preview mode.",
-      href: "/commissioner/documentaries",
-      button: "OPEN DOCUMENTARY HQ",
-    },
-    {
-      label: "EMAIL AUTOMATION",
-      title: "✉️ Email Delivery Test",
-      description:
-        "Test the Resend connection and commissioner email delivery.",
-      href: "/commissioner/test-email",
-      button: "TEST EMAIL CONNECTION",
-    },
-    {
-      label: "LEAGUE INTELLIGENCE",
-      title: "📊 Season Analysis",
-      description:
-        "Review league scoring, historical statistics, and rivalries.",
-      href: "/commissioner/season-analysis",
-      button: "OPEN SEASON ANALYSIS",
-    },
-    {
-      label: "CHAMPIONSHIP AUTOMATION",
-      title: "🎙️ Season Finale Queue",
-      description:
-        "Review prepared championship analysis and finale drafts.",
-      href: "/commissioner/season-finales",
-      button: "VIEW FINALE QUEUE",
-    },
-    {
-      label: "YAHOO FANTASY",
-      title: "🔗 League Connection",
-      description:
-        "Authorize read-only access to your Yahoo fantasy league.",
-      href: "/api/yahoo/connect",
-      button: "CONNECT YAHOO FANTASY",
-    },
-  ];
-
   return (
-    <main className="shell">
+    <main className="shell commissioner-hq">
+
       <div className="kicker">
-        THE BOYS • COMMISSIONER
+        THE BOYS • LEAGUE ADMINISTRATION
       </div>
 
       <h1>COMMISSIONER HQ</h1>
 
       <p className="muted">
-        Manage league analysis, weekly newspapers,
-        season documentaries, Yahoo integration,
-        email automation, and championship coverage.
+        Your centralized workspace for weekly
+        newspapers, league intelligence,
+        original productions and historical
+        archives.
       </p>
 
-      <div
-        className="grid"
-        style={{ marginTop: 24 }}
+      <section className="commissioner-banner">
+        <div className="commissioner-eyebrow">
+          PRODUCTION STATUS
+        </div>
+
+        <h2>PREPRODUCTION MODE</h2>
+
+        <p>
+          The website infrastructure is being
+          verified before live historical data
+          processing and automated production
+          are activated.
+        </p>
+
+        <p>
+          Existing authorized tools remain
+          available. This dashboard does not
+          activate additional integrations,
+          scheduled spending or publication.
+        </p>
+
+        <Link
+          href="/commissioner/system"
+          className="button"
+        >
+          OPEN SYSTEM CONTROL CENTER
+        </Link>
+      </section>
+
+      <nav
+        className="commissioner-quick-nav"
+        aria-label="Commissioner quick actions"
       >
-        {tools.map(tool => (
-          <section
-            className="card span6"
-            key={tool.href}
-          >
-            <div className="label">
-              {tool.label}
-            </div>
+        <Link
+          href="/commissioner/newsletters"
+          className="button"
+        >
+          NEWSLETTER EDITOR
+        </Link>
 
-            <h2>{tool.title}</h2>
+        <Link
+          href="/commissioner/documentaries"
+          className="button"
+        >
+          DOCUMENTARY HQ
+        </Link>
 
-            <p className="muted">
-              {tool.description}
-            </p>
+        <Link
+          href="/commissioner/season-finales"
+          className="button"
+        >
+          FINALE QUEUE
+        </Link>
 
-            <Link
-              className="button"
-              href={tool.href}
-            >
-              {tool.button}
-            </Link>
-          </section>
-        ))}
-      </div>
+        <Link
+          href="/commissioner/system"
+          className="button"
+        >
+          SYSTEM STATUS
+        </Link>
+      </nav>
 
-      <div
-        style={{
-          marginTop: 24,
-          display: "flex",
-          gap: 12,
-          flexWrap: "wrap",
-        }}
-      >
+      {COMMISSIONER_SECTIONS.map(section => (
+        <section
+          key={section.title}
+          className="commissioner-section"
+        >
+          <h2>{section.title}</h2>
+
+          <p className="muted">
+            {section.description}
+          </p>
+
+          <div className="commissioner-tool-grid">
+            {section.links.map(tool => (
+              <article
+                className="card commissioner-tool"
+                key={tool.href}
+              >
+                <h3>{tool.label}</h3>
+
+                <p className="muted">
+                  {tool.description}
+                </p>
+
+                <Link
+                  href={tool.href}
+                  prefetch={false}
+                  className="button"
+                >
+                  OPEN {tool.label.toUpperCase()}
+                </Link>
+              </article>
+            ))}
+          </div>
+        </section>
+      ))}
+
+      <div className="commissioner-quick-nav">
         <Link
           href="/"
           className="button"
@@ -155,6 +160,115 @@ export default async function CommissionerPage() {
 
         <SignOutButton />
       </div>
+
+      <style>{`
+        .commissioner-hq {
+          min-width: 0;
+        }
+
+        .commissioner-banner {
+          margin: 24px 0;
+          padding: 22px;
+          border: 1px solid #315747;
+          border-radius: 10px;
+          background: #10271e;
+        }
+
+        .commissioner-eyebrow {
+          color: #48d6a8;
+          font-size: 11px;
+          font-weight: 800;
+          letter-spacing: 2px;
+        }
+
+        .commissioner-banner h2 {
+          margin: 12px 0;
+          color: #edf7f1;
+        }
+
+        .commissioner-banner p {
+          color: #c4d5cc;
+          line-height: 1.6;
+        }
+
+        .commissioner-quick-nav {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 10px;
+          margin: 24px 0;
+        }
+
+        .commissioner-section {
+          margin-top: 36px;
+        }
+
+        .commissioner-section > h2 {
+          padding-bottom: 12px;
+          border-bottom: 1px solid #315747;
+        }
+
+        .commissioner-tool-grid {
+          display: grid;
+          grid-template-columns:
+            repeat(3, minmax(0, 1fr));
+          gap: 16px;
+          margin-top: 18px;
+        }
+
+        .commissioner-tool {
+          display: flex;
+          flex-direction: column;
+          align-items: flex-start;
+          min-width: 0;
+          padding: 20px;
+        }
+
+        .commissioner-tool h3 {
+          margin: 0 0 10px;
+          overflow-wrap: anywhere;
+        }
+
+        .commissioner-tool p {
+          flex: 1;
+          line-height: 1.6;
+        }
+
+        .commissioner-tool .button,
+        .commissioner-quick-nav .button,
+        .commissioner-banner .button {
+          box-sizing: border-box;
+          max-width: 100%;
+          white-space: normal;
+          overflow-wrap: anywhere;
+          text-align: center;
+        }
+
+        @media (max-width: 1000px) {
+          .commissioner-tool-grid {
+            grid-template-columns:
+              repeat(2, minmax(0, 1fr));
+          }
+        }
+
+        @media (max-width: 600px) {
+          .commissioner-tool-grid {
+            grid-template-columns: minmax(0, 1fr);
+          }
+
+          .commissioner-banner {
+            padding: 16px;
+          }
+
+          .commissioner-quick-nav > * {
+            width: 100%;
+          }
+
+          .commissioner-tool .button {
+            width: 100%;
+          }
+        }
+      `}</style>
+
     </main>
   );
 }

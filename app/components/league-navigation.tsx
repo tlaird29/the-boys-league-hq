@@ -1,63 +1,76 @@
-
 "use client";
 
 import Link from "next/link";
+
 import { usePathname } from "next/navigation";
 
-const navigation = [
-  ["Dashboard", "/"],
-  ["Record Book", "/records"],
-  ["Rafters", "/rafters"],
-  ["Season Awards", "/awards"],
-  ["Rivalries", "/rivalries"],
-  ["Season Archives", "/seasons"],
-  ["Trade Hub", "/trade-hub"],
-  ["Commissioner", "/commissioner"],
-];
+import { useState } from "react";
+
+import {
+  WEBSITE_NAVIGATION,
+  getActiveWebsitePath,
+} from "../../lib/website-directory";
 
 export default function LeagueNavigation() {
   const pathname = usePathname();
 
-  // Keep the original dashboard navigation.
-  // Hide the global navigation on the homepage.
+  const [expanded, setExpanded] =
+    useState(false);
+
+  const activePath =
+    getActiveWebsitePath(pathname);
+
+  // Preserve the original newspaper homepage
+  // and its existing dashboard navigation.
   if (pathname === "/") {
     return null;
-  }
-
-  function isActive(href: string) {
-    if (href === "/") {
-      return pathname === "/";
-    }
-
-    if (href === "/seasons") {
-      return (
-        pathname === "/seasons" ||
-        pathname.startsWith("/seasons/") ||
-        pathname === "/newsletters" ||
-        pathname.startsWith("/newsletters/")
-      );
-    }
-
-    return (
-      pathname === href ||
-      pathname.startsWith(`${href}/`)
-    );
   }
 
   return (
     <>
       <header className="global-league-header">
+
+        <div className="global-league-brand">
+          <Link
+            href="/"
+            className="global-league-logo"
+            onClick={() => setExpanded(false)}
+          >
+            THE BOYS
+            <span>LEAGUE HQ • EST. 2020</span>
+          </Link>
+
+          <button
+            type="button"
+            className="global-league-menu"
+            aria-expanded={expanded}
+            aria-controls="league-navigation"
+            onClick={() =>
+              setExpanded(value => !value)
+            }
+          >
+            {expanded ? "CLOSE MENU" : "MENU"}
+          </button>
+        </div>
+
         <nav
-          className="global-league-nav"
+          id="league-navigation"
           aria-label="League navigation"
+          className={
+            expanded
+              ? "global-league-nav expanded"
+              : "global-league-nav"
+          }
         >
-          {navigation.map(([label, href]) => {
-            const active = isActive(href);
+          {WEBSITE_NAVIGATION.map(link => {
+            const active =
+              activePath === link.href;
 
             return (
               <Link
-                key={href}
-                href={href}
+                key={link.href}
+                href={link.href}
+                prefetch={false}
                 aria-current={
                   active ? "page" : undefined
                 }
@@ -66,12 +79,14 @@ export default function LeagueNavigation() {
                     ? "global-league-pill active"
                     : "global-league-pill"
                 }
+                onClick={() => setExpanded(false)}
               >
-                {label}
+                {link.label}
               </Link>
             );
           })}
         </nav>
+
       </header>
 
       <style jsx global>{`
@@ -79,69 +94,79 @@ export default function LeagueNavigation() {
           position: sticky;
           top: 0;
           z-index: 1000;
-
           width: 100%;
           box-sizing: border-box;
-
           background: #14251f;
+          border-bottom: 1px solid #315747;
+          padding: 14px 20px 16px;
+          font-family: Arial, Helvetica, sans-serif;
+        }
 
-          padding: 24px 12px 38px;
+        .global-league-brand {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
+          margin-bottom: 12px;
+        }
+
+        .global-league-logo {
+          color: #edf7f1;
+          text-decoration: none;
+          font-size: 22px;
+          font-weight: 900;
+          letter-spacing: 2px;
+          line-height: 1.1;
+        }
+
+        .global-league-logo span {
+          display: block;
+          margin-top: 4px;
+          color: #48d6a8;
+          font-size: 9px;
+          letter-spacing: 1.5px;
+        }
+
+        .global-league-menu {
+          display: none;
+          border: 1px solid #315747;
+          border-radius: 6px;
+          background: #263d32;
+          color: #ffffff;
+          min-height: 44px;
+          padding: 10px 14px;
+          font-size: 12px;
+          font-weight: 800;
+          cursor: pointer;
         }
 
         .global-league-nav {
           display: flex;
           align-items: center;
-
-          gap: 12px;
-
+          gap: 8px;
           width: 100%;
-
           overflow-x: auto;
-          scrollbar-width: none;
-
-          font-family:
-            Arial,
-            Helvetica,
-            sans-serif;
-        }
-
-        .global-league-nav::-webkit-scrollbar {
-          display: none;
+          scrollbar-width: thin;
+          scrollbar-color: #315747 transparent;
+          padding-bottom: 3px;
         }
 
         .global-league-pill {
           display: inline-flex;
           align-items: center;
           justify-content: center;
-
           flex-shrink: 0;
-
           box-sizing: border-box;
-
-          min-height: 51px;
-
-          padding: 15px 20px;
-
+          min-height: 44px;
+          padding: 10px 15px;
           border-radius: 999px;
-
           background: #263d32;
           color: #ffffff;
-
-          font-size: 18px;
+          font-size: 14px;
           font-weight: 700;
-          line-height: 21px;
-
+          line-height: 20px;
           text-decoration: none;
           white-space: nowrap;
-
-          transition:
-            background 150ms ease,
-            color 150ms ease;
-        }
-
-        .global-league-pill.active {
-          background: #48d6a8;
-          color: #14251f;
         }
 
         .global-league-pill:hover {
@@ -149,53 +174,68 @@ export default function LeagueNavigation() {
           color: #ffffff;
         }
 
+        .global-league-pill.active,
         .global-league-pill.active:hover {
           background: #48d6a8;
           color: #14251f;
         }
 
-        .global-league-pill:focus-visible {
+        .global-league-pill:focus-visible,
+        .global-league-menu:focus-visible,
+        .global-league-logo:focus-visible {
           outline: 2px solid #48d6a8;
-          outline-offset: -3px;
+          outline-offset: 3px;
         }
 
-        @media (max-width: 1100px) {
+        @media (max-width: 700px) {
           .global-league-header {
-            padding: 18px 12px 22px;
+            padding: 12px;
+          }
+
+          .global-league-brand {
+            margin-bottom: 0;
+          }
+
+          .global-league-logo {
+            font-size: 19px;
+          }
+
+          .global-league-menu {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
           }
 
           .global-league-nav {
-            gap: 10px;
+            display: none;
           }
 
-          .global-league-pill {
-            min-height: 46px;
-            padding: 12px 17px;
-            font-size: 15px;
-          }
-        }
-
-        @media (max-width: 600px) {
-          .global-league-header {
-            padding: 12px 10px 16px;
-          }
-
-          .global-league-nav {
+          .global-league-nav.expanded {
+            display: grid;
+            grid-template-columns:
+              repeat(2, minmax(0, 1fr));
             gap: 8px;
+            margin-top: 14px;
+            max-height: 65vh;
+            overflow-y: auto;
           }
 
           .global-league-pill {
-            min-height: 42px;
-            padding: 10px 15px;
-            font-size: 14px;
+            width: 100%;
+            min-width: 0;
+            white-space: normal;
+            text-align: center;
+            border-radius: 7px;
+            font-size: 13px;
           }
         }
 
-        @media (
-          prefers-reduced-motion: reduce
-        ) {
-          .global-league-pill {
-            transition: none;
+        @media (prefers-reduced-motion: reduce) {
+          .global-league-header *,
+          .global-league-header *::before,
+          .global-league-header *::after {
+            transition: none !important;
+            animation: none !important;
           }
         }
       `}</style>
