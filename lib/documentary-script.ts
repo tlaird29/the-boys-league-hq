@@ -19,38 +19,18 @@ import {
 
 export const DOCUMENTARY_SCRIPT_POLICY = {
   version: "1.0.0",
-
-  minimumWords:
-    DOCUMENTARY_PRODUCTION_POLICY
-      .minimumNarrationWords,
-
-  maximumWords:
-    DOCUMENTARY_PRODUCTION_POLICY
-      .maximumNarrationWords,
-
-  minimumScenes:
-    DOCUMENTARY_PRODUCTION_POLICY
-      .minimumScenes,
-
-  maximumScenes:
-    DOCUMENTARY_PRODUCTION_POLICY
-      .maximumScenes,
-
-  durationSeconds:
-    SEASON_VIDEO_CONFIG.durationSeconds,
-
+  minimumWords: DOCUMENTARY_PRODUCTION_POLICY.minimumNarrationWords,
+  maximumWords: DOCUMENTARY_PRODUCTION_POLICY.maximumNarrationWords,
+  minimumScenes: DOCUMENTARY_PRODUCTION_POLICY.minimumScenes,
+  maximumScenes: DOCUMENTARY_PRODUCTION_POLICY.maximumScenes,
+  durationSeconds: SEASON_VIDEO_CONFIG.durationSeconds,
   fps: SEASON_VIDEO_CONFIG.fps,
-
   maximumStorylines: 6,
-
   minimumSceneSeconds: 5,
-
   maximumSceneWordsPerMinute: 180,
-
   requireChampionship: true,
   requireEvidenceReferences: true,
   requireCommissionerReview: true,
-
   liveGenerationEnabled: false,
   automaticApprovalEnabled: false,
   automaticPublicationEnabled: false,
@@ -59,7 +39,6 @@ export const DOCUMENTARY_SCRIPT_POLICY = {
 export type DocumentaryRelationship = {
   firstManagerId: string;
   secondManagerId: string;
-
   relationship:
     | "brothers"
     | "cousins"
@@ -69,15 +48,10 @@ export type DocumentaryRelationship = {
 
 export type DocumentaryEditorialInput = {
   production: DocumentaryProductionInput;
-
   storylineSourceFingerprint: string;
-
   storylineEvidenceVerified: boolean;
-
   storylines: readonly Storyline[];
-
-  relationships?:
-    readonly DocumentaryRelationship[];
+  relationships?: readonly DocumentaryRelationship[];
 };
 
 export type DocumentarySceneKind =
@@ -88,104 +62,62 @@ export type DocumentarySceneKind =
 
 export type DocumentaryScriptScene = {
   id: string;
-
   kind: DocumentarySceneKind;
-
   headline: string;
-
   narration: string;
-
   evidenceIds: string[];
-
   graphic: VideoGraphic;
-
   startSeconds: number;
   endSeconds: number;
   durationSeconds: number;
-
   startFrame: number;
   endFrame: number;
-
   wordCount: number;
 };
 
 export type DocumentaryScript = {
   season: number;
-
   revision: number;
-
   title: string;
-
   centralStorylineId: string;
-
   sourceFingerprint: string;
-
   editorialFingerprint: string;
-
   fingerprint: string;
-
   narrationScript: string;
-
   narrationWordCount: number;
-
   durationSeconds: number;
-
   totalFrames: number;
-
   scenes: DocumentaryScriptScene[];
-
   artifact: DocumentaryArtifact;
-
   status: "draft";
-
   commissionerReviewRequired: true;
-
   readyForNarration: false;
-
   readyForPublication: false;
 };
 
 const THEMES: Record<StorylineType, string> = {
   championship: "THE FINAL CHAPTER",
-
   comeback: "AGAINST ALL ODDS",
-
   dominance: "THE REIGN OF TERROR",
-
   collapse: "THE FALL",
-
   "winning-streak": "UNSTOPPABLE",
-
   "losing-streak": "THE LONG SEASON",
-
   "scoring-explosion": "ABSOLUTE CHAOS",
-
   blowout: "NO MERCY",
-
   "nail-biter": "DOWN TO THE WIRE",
-
   "playoff-upset": "BRACKET BUSTERS",
 };
 
 const GRAPHICS: Record<StorylineType, VideoGraphic> = {
   championship: "championship-banner",
-
   comeback: "standings-board",
-
   dominance: "standings-board",
-
   collapse: "standings-board",
-
   "winning-streak": "standings-board",
-
   "losing-streak": "standings-board",
-
   "scoring-explosion": "scoreboard",
-
   blowout: "scoreboard",
-
   "nail-biter": "scoreboard",
-
   "playoff-upset": "playoff-bracket",
 };
 
@@ -313,10 +245,8 @@ function variantIndex(
     createDocumentaryFingerprint([seed]);
 
   return (
-    Number.parseInt(
-      hash.slice(0, 8),
-      16
-    ) % count
+    Number.parseInt(hash.slice(0, 8), 16) %
+    count
   );
 }
 
@@ -326,30 +256,21 @@ function copyStory(
   return {
     id: story.id,
     type: story.type,
-
-    managerIds:
-      [...story.managerIds].sort(),
-
-    weeks:
-      [...story.weeks].sort(
-        (a, b) => a - b
-      ),
-
+    managerIds: [...story.managerIds].sort(),
+    weeks: [...story.weeks].sort(
+      (a, b) => a - b
+    ),
     headline: cleanText(story.headline),
-
     evidence: cleanText(story.evidence),
-
     importance: story.importance,
   };
 }
 
 export function validateDocumentaryStorylines(
   season: number,
-
   stories: readonly Storyline[]
 ): string[] {
   const issues: string[] = [];
-
   const seen = new Set<string>();
 
   let championships = 0;
@@ -367,7 +288,9 @@ export function validateDocumentaryStorylines(
     ];
   }
 
-  for (const story of stories) {
+  for (
+    const story of stories as readonly Storyline[]
+  ) {
     if (!story || typeof story !== "object") {
       issues.push(
         "Invalid storyline record."
@@ -400,12 +323,8 @@ export function validateDocumentaryStorylines(
 
     if (
       !validText(story.headline, 200) ||
-
       !validText(story.evidence, 1200) ||
-
-      countDocumentaryWords(
-        story.evidence
-      ) > 70
+      countDocumentaryWords(story.evidence) > 70
     ) {
       issues.push(
         `Invalid storyline text: ${story.id}`
@@ -414,9 +333,7 @@ export function validateDocumentaryStorylines(
 
     if (
       !Number.isFinite(story.importance) ||
-
       story.importance < 0 ||
-
       story.importance > 100
     ) {
       issues.push(
@@ -426,13 +343,10 @@ export function validateDocumentaryStorylines(
 
     if (
       !Array.isArray(story.managerIds) ||
-
       story.managerIds.length === 0 ||
-
       story.managerIds.some(
-        id => !validText(id, 200)
+        (id: unknown) => !validText(id, 200)
       ) ||
-
       new Set(story.managerIds).size !==
         story.managerIds.length
     ) {
@@ -443,11 +357,9 @@ export function validateDocumentaryStorylines(
 
     if (
       !Array.isArray(story.weeks) ||
-
       story.weeks.length === 0 ||
-
       story.weeks.some(
-        week =>
+        (week: number) =>
           !Number.isInteger(week) ||
           week < 1 ||
           week > maximumWeek
@@ -463,7 +375,6 @@ export function validateDocumentaryStorylines(
 
       if (
         story.managerIds.length !== 2 ||
-
         story.weeks.length !== 1
       ) {
         issues.push(
@@ -503,9 +414,7 @@ export function selectDocumentaryStorylines(
     );
 
   const selected: Storyline[] = [];
-
-  const usedTypes =
-    new Set<StorylineType>();
+  const usedTypes = new Set<StorylineType>();
 
   for (const story of candidates) {
     if (selected.length >= 4) {
@@ -517,7 +426,6 @@ export function selectDocumentaryStorylines(
     }
 
     selected.push(story);
-
     usedTypes.add(story.type);
   }
 
@@ -557,25 +465,15 @@ function relationshipKey(
 }
 
 function normalizeRelationships(
-  relationships:
-    readonly DocumentaryRelationship[]
+  relationships: readonly DocumentaryRelationship[]
 ): DocumentaryRelationship[] {
   const valid =
     relationships.filter(
       item =>
-        validText(
-          item.firstManagerId,
-          200
-        ) &&
-
-        validText(
-          item.secondManagerId,
-          200
-        ) &&
-
+        validText(item.firstManagerId, 200) &&
+        validText(item.secondManagerId, 200) &&
         item.firstManagerId !==
           item.secondManagerId &&
-
         [
           "brothers",
           "cousins",
@@ -585,10 +483,7 @@ function normalizeRelationships(
     );
 
   const unique =
-    new Map<
-      string,
-      DocumentaryRelationship
-    >();
+    new Map<string, DocumentaryRelationship>();
 
   for (const item of valid) {
     const [first, second] = [
@@ -629,7 +524,6 @@ export function buildDocumentaryEditorialBrief(
     databaseWrites: 0,
     storageWrites: 0,
     amountSpentCents: 0,
-
     readyForNarration: false,
     readyForPublication: false,
   } as const;
@@ -637,23 +531,16 @@ export function buildDocumentaryEditorialBrief(
   function failure(issues: string[]) {
     return {
       status: "blocked" as const,
-
       issues,
-
       brief: null,
-
       ...restrictions,
     };
   }
 
   if (
     production.status !== "planned" ||
-
-    production.stage !==
-      "script-generation" ||
-
+    production.stage !== "script-generation" ||
     production.sourceFingerprint === null ||
-
     production.revision === null
   ) {
     return failure([
@@ -664,11 +551,9 @@ export function buildDocumentaryEditorialBrief(
 
   if (
     input.storylineEvidenceVerified !== true ||
-
     !isDocumentaryFingerprint(
       input.storylineSourceFingerprint
     ) ||
-
     input.storylineSourceFingerprint !==
       production.sourceFingerprint
   ) {
@@ -713,7 +598,6 @@ export function buildDocumentaryEditorialBrief(
             story.managerIds.includes(
               item.firstManagerId
             ) &&
-
             story.managerIds.includes(
               item.secondManagerId
             )
@@ -723,29 +607,21 @@ export function buildDocumentaryEditorialBrief(
   const editorialFingerprint =
     createDocumentaryFingerprint([
       "documentary-editorial-v1",
-
       production.sourceFingerprint,
-
       String(production.revision),
-
       JSON.stringify(selected),
-
       JSON.stringify(relationships),
     ]);
 
   return {
     status: "prepared" as const,
-
     issues: [],
 
     brief: {
       season: input.production.season,
-
       revision: production.revision,
-
       sourceFingerprint:
         production.sourceFingerprint,
-
       editorialFingerprint,
 
       title:
@@ -758,35 +634,23 @@ export function buildDocumentaryEditorialBrief(
         championship.id,
 
       evidence: selected,
-
       relationships,
 
       editorialInstructions: [
         "Write an original sports documentary.",
-
         "Use energetic sports-radio storytelling and playful league trash talk.",
-
         "Do not imitate a specific announcer or copy an existing broadcast.",
-
         "Use only the supplied evidence for factual claims.",
-
         "Do not invent injuries, lineup decisions, trades, quotes, or game timing.",
-
         "Treat manager relationships as optional editorial context, not statistical evidence.",
-
         "Preserve historical team identities.",
-
         "Build toward the championship.",
-
         "Use 260 to 290 spoken words.",
-
         "Use 5 to 10 scenes totaling 120 seconds.",
-
         "End with ICE TF UP!",
       ],
 
       generationEnabled: false,
-
       commissionerReviewRequired: true,
     },
 
@@ -795,32 +659,23 @@ export function buildDocumentaryEditorialBrief(
 }
 
 type EditorialResult =
-  ReturnType<
-    typeof buildDocumentaryEditorialBrief
-  >;
+  ReturnType<typeof buildDocumentaryEditorialBrief>;
 
 export type DocumentaryEditorialBrief =
   NonNullable<EditorialResult["brief"]>;
 
 type UntimedScene = {
   id: string;
-
   kind: DocumentarySceneKind;
-
   headline: string;
-
   narration: string;
-
   evidenceIds: string[];
-
   graphic: VideoGraphic;
 };
 
 function relationshipCommentary(
   story: Storyline,
-
-  relationships:
-    readonly DocumentaryRelationship[]
+  relationships: readonly DocumentaryRelationship[]
 ): string {
   const match =
     relationships.find(
@@ -828,7 +683,6 @@ function relationshipCommentary(
         story.managerIds.includes(
           item.firstManagerId
         ) &&
-
         story.managerIds.includes(
           item.secondManagerId
         )
@@ -872,9 +726,7 @@ function buildUntimedScenes(
   const scenes: UntimedScene[] = [
     {
       id: "opening",
-
       kind: "opening",
-
       headline: brief.title,
 
       narration:
@@ -886,7 +738,6 @@ function buildUntimedScenes(
         ],
 
       evidenceIds: [],
-
       graphic: "title-reveal",
     },
   ];
@@ -922,24 +773,19 @@ function buildUntimedScenes(
       narration: cleanText(
         [
           ensureSentence(story.evidence),
-
           selectedCommentary,
-
           relationship,
         ].filter(Boolean).join(" ")
       ),
 
       evidenceIds: [story.id],
-
       graphic: GRAPHICS[story.type],
     });
   }
 
   scenes.push({
     id: "closing",
-
     kind: "closing",
-
     headline: "ICE TF UP!",
 
     narration:
@@ -951,7 +797,6 @@ function buildUntimedScenes(
       ],
 
     evidenceIds: [],
-
     graphic: "closing-logo",
   });
 
@@ -964,17 +809,13 @@ function totalWords(
   return scenes.reduce(
     (sum, scene) =>
       sum +
-      countDocumentaryWords(
-        scene.narration
-      ),
-
+      countDocumentaryWords(scene.narration),
     0
   );
 }
 
 function fitNarrationLength(
   scenes: UntimedScene[],
-
   brief: DocumentaryEditorialBrief
 ): boolean {
   const minimum =
@@ -995,8 +836,7 @@ function fitNarrationLength(
       const evidence =
         brief.evidence.find(
           story =>
-            story.id ===
-              scene.evidenceIds[0]
+            story.id === scene.evidenceIds[0]
         );
 
       if (!evidence) {
@@ -1014,8 +854,7 @@ function fitNarrationLength(
 
   const middleScenes =
     scenes.filter(
-      scene =>
-        scene.kind === "storyline"
+      scene => scene.kind === "storyline"
     );
 
   if (middleScenes.length === 0) {
@@ -1071,8 +910,7 @@ function timeScenes(
   scenes: readonly UntimedScene[]
 ): DocumentaryScriptScene[] {
   const duration =
-    DOCUMENTARY_SCRIPT_POLICY
-      .durationSeconds;
+    DOCUMENTARY_SCRIPT_POLICY.durationSeconds;
 
   const fps =
     DOCUMENTARY_SCRIPT_POLICY.fps;
@@ -1080,9 +918,7 @@ function timeScenes(
   const counts =
     scenes.map(
       scene =>
-        countDocumentaryWords(
-          scene.narration
-        )
+        countDocumentaryWords(scene.narration)
     );
 
   const minimums =
@@ -1143,8 +979,7 @@ function timeScenes(
   let unallocated =
     duration -
     allocations.reduce(
-      (sum, item) =>
-        sum + item.seconds,
+      (sum, item) => sum + item.seconds,
       0
     );
 
@@ -1178,17 +1013,11 @@ function timeScenes(
 
       return {
         ...scene,
-
         wordCount: counts[index],
-
         startSeconds: start,
-
         endSeconds: cursor,
-
         durationSeconds: seconds,
-
         startFrame: start * fps,
-
         endFrame: cursor * fps,
       };
     }
@@ -1198,7 +1027,6 @@ function timeScenes(
 function scriptFingerprint(
   script: Pick<
     DocumentaryScript,
-
     | "season"
     | "revision"
     | "title"
@@ -1210,52 +1038,28 @@ function scriptFingerprint(
 ): string {
   return createDocumentaryFingerprint([
     "documentary-script-v1",
-
     String(script.season),
-
     String(script.revision),
-
     script.title,
-
     script.centralStorylineId,
-
     script.sourceFingerprint,
-
     script.editorialFingerprint,
 
     JSON.stringify(
       script.scenes.map(
         scene => ({
           id: scene.id,
-
           kind: scene.kind,
-
           headline: scene.headline,
-
           narration: scene.narration,
-
-          evidenceIds:
-            scene.evidenceIds,
-
+          evidenceIds: scene.evidenceIds,
           graphic: scene.graphic,
-
-          startSeconds:
-            scene.startSeconds,
-
-          endSeconds:
-            scene.endSeconds,
-
-          durationSeconds:
-            scene.durationSeconds,
-
-          startFrame:
-            scene.startFrame,
-
-          endFrame:
-            scene.endFrame,
-
-          wordCount:
-            scene.wordCount,
+          startSeconds: scene.startSeconds,
+          endSeconds: scene.endSeconds,
+          durationSeconds: scene.durationSeconds,
+          startFrame: scene.startFrame,
+          endFrame: scene.endFrame,
+          wordCount: scene.wordCount,
         })
       )
     ),
@@ -1264,22 +1068,17 @@ function scriptFingerprint(
 
 export function validateDocumentaryScript(
   script: DocumentaryScript,
-
   brief: DocumentaryEditorialBrief
 ): string[] {
   const issues: string[] = [];
 
   if (
     script.season !== brief.season ||
-
     script.revision !== brief.revision ||
-
     script.sourceFingerprint !==
       brief.sourceFingerprint ||
-
     script.editorialFingerprint !==
       brief.editorialFingerprint ||
-
     script.centralStorylineId !==
       brief.centralStorylineId
   ) {
@@ -1290,14 +1089,9 @@ export function validateDocumentaryScript(
 
   if (
     !validText(script.title, 200) ||
-
     script.status !== "draft" ||
-
-    script.commissionerReviewRequired !==
-      true ||
-
+    script.commissionerReviewRequired !== true ||
     script.readyForNarration !== false ||
-
     script.readyForPublication !== false
   ) {
     issues.push(
@@ -1307,12 +1101,9 @@ export function validateDocumentaryScript(
 
   if (
     script.scenes.length <
-      DOCUMENTARY_SCRIPT_POLICY
-        .minimumScenes ||
-
+      DOCUMENTARY_SCRIPT_POLICY.minimumScenes ||
     script.scenes.length >
-      DOCUMENTARY_SCRIPT_POLICY
-        .maximumScenes
+      DOCUMENTARY_SCRIPT_POLICY.maximumScenes
   ) {
     issues.push(
       "Invalid documentary scene count."
@@ -1326,26 +1117,18 @@ export function validateDocumentaryScript(
       )
     );
 
-  const usedEvidence =
-    new Set<string>();
-
-  const usedScenes =
-    new Set<string>();
+  const usedEvidence = new Set<string>();
+  const usedScenes = new Set<string>();
 
   let cursor = 0;
-
   let words = 0;
-
   let championshipCount = 0;
 
   for (const scene of script.scenes) {
     if (
       usedScenes.has(scene.id) ||
-
       !validText(scene.id, 250) ||
-
       !validText(scene.headline, 200) ||
-
       !validText(scene.narration, 3000)
     ) {
       issues.push(
@@ -1357,22 +1140,14 @@ export function validateDocumentaryScript(
 
     if (
       scene.startSeconds !== cursor ||
-
-      !Number.isInteger(
-        scene.durationSeconds
-      ) ||
-
+      !Number.isInteger(scene.durationSeconds) ||
       scene.durationSeconds <
-        DOCUMENTARY_SCRIPT_POLICY
-          .minimumSceneSeconds ||
-
+        DOCUMENTARY_SCRIPT_POLICY.minimumSceneSeconds ||
       scene.endSeconds !==
         cursor + scene.durationSeconds ||
-
       scene.startFrame !==
         scene.startSeconds *
           DOCUMENTARY_SCRIPT_POLICY.fps ||
-
       scene.endFrame !==
         scene.endSeconds *
           DOCUMENTARY_SCRIPT_POLICY.fps
@@ -1385,15 +1160,12 @@ export function validateDocumentaryScript(
     cursor = scene.endSeconds;
 
     const count =
-      countDocumentaryWords(
-        scene.narration
-      );
+      countDocumentaryWords(scene.narration);
 
     words += count;
 
     if (
       scene.wordCount !== count ||
-
       count * 60 /
         scene.durationSeconds >
           DOCUMENTARY_SCRIPT_POLICY
@@ -1448,7 +1220,6 @@ export function validateDocumentaryScript(
     }
 
     const id = scene.evidenceIds[0];
-
     const fact = evidence.get(id);
 
     if (!fact || usedEvidence.has(id)) {
@@ -1472,8 +1243,7 @@ export function validateDocumentaryScript(
     }
 
     if (
-      scene.graphic !==
-        GRAPHICS[fact.type]
+      scene.graphic !== GRAPHICS[fact.type]
     ) {
       issues.push(
         `Invalid evidence graphic: ${id}`
@@ -1484,9 +1254,7 @@ export function validateDocumentaryScript(
       championshipCount++;
 
       if (
-        id !==
-          brief.championshipStorylineId ||
-
+        id !== brief.championshipStorylineId ||
         fact.type !== "championship"
       ) {
         issues.push(
@@ -1504,23 +1272,18 @@ export function validateDocumentaryScript(
 
   if (
     script.scenes[0]?.kind !== "opening" ||
-
     script.scenes[
       script.scenes.length - 1
     ]?.kind !== "closing" ||
-
     script.scenes[
       script.scenes.length - 2
     ]?.kind !== "championship" ||
-
     script.scenes.filter(
       scene => scene.kind === "opening"
     ).length !== 1 ||
-
     script.scenes.filter(
       scene => scene.kind === "closing"
     ).length !== 1 ||
-
     championshipCount !== 1
   ) {
     issues.push(
@@ -1532,7 +1295,6 @@ export function validateDocumentaryScript(
     !usedEvidence.has(
       brief.centralStorylineId
     ) ||
-
     usedEvidence.size !==
       brief.evidence.length
   ) {
@@ -1543,14 +1305,10 @@ export function validateDocumentaryScript(
 
   if (
     cursor !==
-      DOCUMENTARY_SCRIPT_POLICY
-        .durationSeconds ||
-
+      DOCUMENTARY_SCRIPT_POLICY.durationSeconds ||
     script.durationSeconds !== cursor ||
-
     script.totalFrames !==
-      cursor *
-        DOCUMENTARY_SCRIPT_POLICY.fps
+      cursor * DOCUMENTARY_SCRIPT_POLICY.fps
   ) {
     issues.push(
       "Documentary must total exactly 120 seconds."
@@ -1559,13 +1317,9 @@ export function validateDocumentaryScript(
 
   if (
     words <
-      DOCUMENTARY_SCRIPT_POLICY
-        .minimumWords ||
-
+      DOCUMENTARY_SCRIPT_POLICY.minimumWords ||
     words >
-      DOCUMENTARY_SCRIPT_POLICY
-        .maximumWords ||
-
+      DOCUMENTARY_SCRIPT_POLICY.maximumWords ||
     script.narrationWordCount !== words
   ) {
     issues.push(
@@ -1580,7 +1334,6 @@ export function validateDocumentaryScript(
 
   if (
     script.narrationScript !== narration ||
-
     !narration.endsWith("ICE TF UP!")
   ) {
     issues.push(
@@ -1593,13 +1346,8 @@ export function validateDocumentaryScript(
 
   if (
     script.fingerprint !== fingerprint ||
-
-    script.artifact.fingerprint !==
-      fingerprint ||
-
-    script.artifact.revision !==
-      brief.revision ||
-
+    script.artifact.fingerprint !== fingerprint ||
+    script.artifact.revision !== brief.revision ||
     script.artifact.sourceFingerprint !==
       brief.sourceFingerprint
   ) {
@@ -1625,7 +1373,6 @@ export function generateDocumentaryDraft(
     databaseWrites: 0,
     storageWrites: 0,
     amountSpentCents: 0,
-
     readyForNarration: false,
     readyForPublication: false,
   } as const;
@@ -1633,13 +1380,9 @@ export function generateDocumentaryDraft(
   function failure(issues: string[]) {
     return {
       status: "blocked" as const,
-
       issues,
-
       brief: editorial.brief,
-
       script: null,
-
       ...restrictions,
     };
   }
@@ -1654,10 +1397,7 @@ export function generateDocumentaryDraft(
     buildUntimedScenes(brief);
 
   if (
-    !fitNarrationLength(
-      untimed,
-      brief
-    )
+    !fitNarrationLength(untimed, brief)
   ) {
     return failure([
       "Evidence cannot fit within the narration word budget without editorial revision.",
@@ -1676,20 +1416,11 @@ export function generateDocumentaryDraft(
 
   const identity = {
     season: brief.season,
-
     revision: brief.revision,
-
     title: brief.title,
-
-    centralStorylineId:
-      brief.centralStorylineId,
-
-    sourceFingerprint:
-      brief.sourceFingerprint,
-
-    editorialFingerprint:
-      brief.editorialFingerprint,
-
+    centralStorylineId: brief.centralStorylineId,
+    sourceFingerprint: brief.sourceFingerprint,
+    editorialFingerprint: brief.editorialFingerprint,
     scenes,
   };
 
@@ -1698,7 +1429,6 @@ export function generateDocumentaryDraft(
 
   const script: DocumentaryScript = {
     ...identity,
-
     fingerprint,
 
     narrationScript:
@@ -1714,37 +1444,26 @@ export function generateDocumentaryDraft(
       ),
 
     durationSeconds:
-      DOCUMENTARY_SCRIPT_POLICY
-        .durationSeconds,
+      DOCUMENTARY_SCRIPT_POLICY.durationSeconds,
 
     totalFrames:
-      DOCUMENTARY_SCRIPT_POLICY
-        .durationSeconds *
+      DOCUMENTARY_SCRIPT_POLICY.durationSeconds *
       DOCUMENTARY_SCRIPT_POLICY.fps,
 
     artifact: {
       revision: brief.revision,
-
       fingerprint,
-
-      sourceFingerprint:
-        brief.sourceFingerprint,
+      sourceFingerprint: brief.sourceFingerprint,
     },
 
     status: "draft",
-
     commissionerReviewRequired: true,
-
     readyForNarration: false,
-
     readyForPublication: false,
   };
 
   const issues =
-    validateDocumentaryScript(
-      script,
-      brief
-    );
+    validateDocumentaryScript(script, brief);
 
   if (issues.length > 0) {
     return failure(issues);
@@ -1752,13 +1471,9 @@ export function generateDocumentaryDraft(
 
   return {
     status: "draft-generated" as const,
-
     issues: [],
-
     brief,
-
     script,
-
     ...restrictions,
   };
 }
