@@ -1,5 +1,5 @@
 export const YAHOO_PRIVATE_ACCESS_POLICY = Object.freeze({
-  version: "1.0.0",
+  version: "1.1.0",
   effectiveDate: "2026-12-01",
   personalRetrieval: true,
   commissionerOnly: true,
@@ -37,6 +37,36 @@ export const AUTHORIZED_YAHOO_LEAGUES:
       name: "THE BOYS",
       maximumWeek: 18,
     }),
+    Object.freeze({
+      season: 2024,
+      leagueKey: "449.l.406941",
+      name: "THE BOYS",
+      maximumWeek: 18,
+    }),
+    Object.freeze({
+      season: 2023,
+      leagueKey: "423.l.586149",
+      name: "THE BOYS",
+      maximumWeek: 18,
+    }),
+    Object.freeze({
+      season: 2022,
+      leagueKey: "414.l.401230",
+      name: "THE BOYS",
+      maximumWeek: 18,
+    }),
+    Object.freeze({
+      season: 2021,
+      leagueKey: "406.l.905998",
+      name: "THE BOYS",
+      maximumWeek: 18,
+    }),
+    Object.freeze({
+      season: 2020,
+      leagueKey: "399.l.1059764",
+      name: "THE BOYS",
+      maximumWeek: 17,
+    }),
   ]);
 
 export function getAuthorizedYahooLeague(
@@ -45,6 +75,16 @@ export function getAuthorizedYahooLeague(
   return (
     AUTHORIZED_YAHOO_LEAGUES.find(
       league => league.leagueKey === leagueKey
+    ) ?? null
+  );
+}
+
+export function getAuthorizedYahooSeason(
+  season: number
+) {
+  return (
+    AUTHORIZED_YAHOO_LEAGUES.find(
+      league => league.season === season
     ) ?? null
   );
 }

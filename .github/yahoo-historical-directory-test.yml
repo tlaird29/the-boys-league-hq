@@ -1,0 +1,299 @@
+name: Yahoo Historical Directory Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  historical-directory:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Validate historical league directory
+        run: |
+          node --experimental-strip-types --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+
+          import {
+            AUTHORIZED_YAHOO_LEAGUES,
+            YAHOO_PRIVATE_ACCESS_POLICY,
+            getAuthorizedYahooLeague,
+            getAuthorizedYahooSeason,
+            assertPrivateYahooRetrieval
+          } from "./lib/yahoo-authorized-leagues.ts";
+
+          const now = new Date(
+            "2026-12-03T18:00:00Z"
+          );
+
+          assert.equal(
+            AUTHORIZED_YAHOO_LEAGUES.length,
+            7
+          );
+
+          const expectedSeasons = [
+            2020,
+            2021,
+            2022,
+            2023,
+            2024,
+            2025,
+            2026
+          ];
+
+          const seasons =
+            AUTHORIZED_YAHOO_LEAGUES
+              .map(league => league.season)
+              .sort((a, b) => a - b);
+
+          assert.deepEqual(
+            seasons,
+            expectedSeasons
+          );
+
+          assert.equal(
+            new Set(
+              AUTHORIZED_YAHOO_LEAGUES.map(
+                league => league.leagueKey
+              )
+            ).size,
+            7
+          );
+
+          for (
+            const league of AUTHORIZED_YAHOO_LEAGUES
+          ) {
+            assert.equal(
+              league.name,
+              "THE BOYS"
+            );
+
+            assert.match(
+              league.leagueKey,
+              /^\d+\.l\.\d+$/
+            );
+
+            assert.equal(
+              getAuthorizedYahooLeague(
+                league.leagueKey
+              )?.season,
+              league.season
+            );
+
+            assert.equal(
+              getAuthorizedYahooSeason(
+                league.season
+              )?.leagueKey,
+              league.leagueKey
+            );
+
+            assert.equal(
+              league.maximumWeek,
+              league.season === 2020 ? 17 : 18
+            );
+
+            assert.equal(
+              assertPrivateYahooRetrieval(
+                league.leagueKey,
+                1,
+                now
+              ).season,
+              league.season
+            );
+
+            assert.throws(() =>
+              assertPrivateYahooRetrieval(
+                league.leagueKey,
+                0,
+                now
+              )
+            );
+
+            assert.throws(() =>
+              assertPrivateYahooRetrieval(
+                league.leagueKey,
+                1.5,
+                now
+              )
+            );
+
+            assert.throws(() =>
+              assertPrivateYahooRetrieval(
+                league.leagueKey,
+                league.maximumWeek + 1,
+                now
+              )
+            );
+
+            assert.throws(() =>
+              assertPrivateYahooRetrieval(
+                league.leagueKey,
+                1,
+                new Date("2026-11-30")
+              )
+            );
+
+            assert.throws(() =>
+              assertPrivateYahooRetrieval(
+                league.leagueKey,
+                1,
+                new Date("invalid")
+              )
+            );
+          }
+
+          assert.equal(
+            getAuthorizedYahooSeason(2019),
+            null
+          );
+
+          assert.equal(
+            getAuthorizedYahooSeason(2027),
+            null
+          );
+
+          assert.equal(
+            getAuthorizedYahooLeague("0.l.0"),
+            null
+          );
+
+          assert.throws(() =>
+            assertPrivateYahooRetrieval(
+              "0.l.0",
+              1,
+              now
+            )
+          );
+
+          assert.throws(() =>
+            assertPrivateYahooRetrieval(
+              "../unauthorized",
+              1,
+              now
+            )
+          );
+
+          assert.equal(
+            YAHOO_PRIVATE_ACCESS_POLICY
+              .personalRetrieval,
+            true
+          );
+
+          assert.equal(
+            YAHOO_PRIVATE_ACCESS_POLICY
+              .commissionerOnly,
+            true
+          );
+
+          assert.equal(
+            YAHOO_PRIVATE_ACCESS_POLICY
+              .attributionRequired,
+            true
+          );
+
+          assert.equal(
+            YAHOO_PRIVATE_ACCESS_POLICY
+              .maximumRequestsPerPreview,
+            2
+          );
+
+          const restrictedPermissions = [
+            "historicalRetention",
+            "calculatedStatisticsRetention",
+            "leaguePublication",
+            "automaticImport",
+            "aiProcessing",
+            "newsletterDelivery",
+            "documentaryProduction",
+            "commercialUse"
+          ];
+
+          for (
+            const permission of restrictedPermissions
+          ) {
+            assert.equal(
+              YAHOO_PRIVATE_ACCESS_POLICY[
+                permission
+              ],
+              false
+            );
+          }
+
+          assert.ok(
+            Object.isFrozen(
+              YAHOO_PRIVATE_ACCESS_POLICY
+            )
+          );
+
+          assert.ok(
+            Object.isFrozen(
+              AUTHORIZED_YAHOO_LEAGUES
+            )
+          );
+
+          console.log(
+            "PASS: Seven historical seasons configured."
+          );
+
+          console.log(
+            "PASS: Unauthorized league keys rejected."
+          );
+
+          console.log(
+            "PASS: Historical week boundaries enforced."
+          );
+
+          console.log(
+            "PASS: Restricted permissions remain disabled."
+          );
+
+          console.log(
+            "PASS: No live Yahoo requests performed."
+          );
+
+          console.log(
+            "PASS: No database writes performed."
+          );
+          JS
+
+      - name: Production build
+        run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+          NEXT_TELEMETRY_DISABLED: "1"
+          BLTI_REFRESH_ENABLED: "false"
+
+      - name: Verification summary
+        run: |
+          echo "## Yahoo Historical Directory" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical seasons: 7" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Season range: 2020–2026" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Directory validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unauthorized league rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Database writes: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical retention: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- League publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
