@@ -16,16 +16,16 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: "22"
-          cache: npm
+          package-manager-cache: false
 
       - name: Install dependencies
-        run: npm ci
+        run: npm install --no-audit --no-fund
 
       - name: TypeScript validation
         run: npx tsc --noEmit
@@ -47,29 +47,19 @@ jobs:
             "2026-12-03T18:00:00Z"
           );
 
+          const expected = [
+            [2020, "399.l.1059764"],
+            [2021, "406.l.905998"],
+            [2022, "414.l.401230"],
+            [2023, "423.l.586149"],
+            [2024, "449.l.406941"],
+            [2025, "461.l.55902"],
+            [2026, "470.l.90718"]
+          ];
+
           assert.equal(
             AUTHORIZED_YAHOO_LEAGUES.length,
             7
-          );
-
-          const expectedSeasons = [
-            2020,
-            2021,
-            2022,
-            2023,
-            2024,
-            2025,
-            2026
-          ];
-
-          const seasons =
-            AUTHORIZED_YAHOO_LEAGUES
-              .map(league => league.season)
-              .sort((a, b) => a - b);
-
-          assert.deepEqual(
-            seasons,
-            expectedSeasons
           );
 
           assert.equal(
@@ -81,13 +71,13 @@ jobs:
             7
           );
 
-          for (
-            const league of AUTHORIZED_YAHOO_LEAGUES
-          ) {
-            assert.equal(
-              league.name,
-              "THE BOYS"
-            );
+          for (const [season, key] of expected) {
+            const league =
+              getAuthorizedYahooSeason(season);
+
+            assert.ok(league);
+            assert.equal(league.leagueKey, key);
+            assert.equal(league.name, "THE BOYS");
 
             assert.match(
               league.leagueKey,
@@ -95,60 +85,53 @@ jobs:
             );
 
             assert.equal(
-              getAuthorizedYahooLeague(
-                league.leagueKey
-              )?.season,
-              league.season
-            );
-
-            assert.equal(
-              getAuthorizedYahooSeason(
-                league.season
-              )?.leagueKey,
-              league.leagueKey
+              getAuthorizedYahooLeague(key)?.season,
+              season
             );
 
             assert.equal(
               league.maximumWeek,
-              league.season === 2020 ? 17 : 18
+              season === 2020 ? 17 : 18
             );
 
             assert.equal(
               assertPrivateYahooRetrieval(
-                league.leagueKey,
+                key,
                 1,
                 now
               ).season,
-              league.season
+              season
             );
 
-            assert.throws(() =>
+            assert.equal(
               assertPrivateYahooRetrieval(
-                league.leagueKey,
-                0,
+                key,
+                league.maximumWeek,
                 now
-              )
+              ).season,
+              season
             );
+
+            for (const week of [
+              0,
+              -1,
+              1.5,
+              NaN,
+              Infinity,
+              league.maximumWeek + 1
+            ]) {
+              assert.throws(() =>
+                assertPrivateYahooRetrieval(
+                  key,
+                  week,
+                  now
+                )
+              );
+            }
 
             assert.throws(() =>
               assertPrivateYahooRetrieval(
-                league.leagueKey,
-                1.5,
-                now
-              )
-            );
-
-            assert.throws(() =>
-              assertPrivateYahooRetrieval(
-                league.leagueKey,
-                league.maximumWeek + 1,
-                now
-              )
-            );
-
-            assert.throws(() =>
-              assertPrivateYahooRetrieval(
-                league.leagueKey,
+                key,
                 1,
                 new Date("2026-11-30")
               )
@@ -156,11 +139,13 @@ jobs:
 
             assert.throws(() =>
               assertPrivateYahooRetrieval(
-                league.leagueKey,
+                key,
                 1,
                 new Date("invalid")
               )
             );
+
+            assert.ok(Object.isFrozen(league));
           }
 
           assert.equal(
@@ -178,21 +163,20 @@ jobs:
             null
           );
 
-          assert.throws(() =>
-            assertPrivateYahooRetrieval(
-              "0.l.0",
-              1,
-              now
-            )
-          );
-
-          assert.throws(() =>
-            assertPrivateYahooRetrieval(
-              "../unauthorized",
-              1,
-              now
-            )
-          );
+          for (const key of [
+            "0.l.0",
+            "../unauthorized",
+            "",
+            "470.l.90718/teams"
+          ]) {
+            assert.throws(() =>
+              assertPrivateYahooRetrieval(
+                key,
+                1,
+                now
+              )
+            );
+          }
 
           assert.equal(
             YAHOO_PRIVATE_ACCESS_POLICY
@@ -253,7 +237,7 @@ jobs:
           );
 
           console.log(
-            "PASS: Seven historical seasons configured."
+            "PASS: All seven exact league keys verified."
           );
 
           console.log(
@@ -290,7 +274,7 @@ jobs:
           echo "## Yahoo Historical Directory" >> "$GITHUB_STEP_SUMMARY"
           echo "- Historical seasons: 7" >> "$GITHUB_STEP_SUMMARY"
           echo "- Season range: 2020–2026" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Directory validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Exact league key validation: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Unauthorized league rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Live Yahoo requests: 0" >> "$GITHUB_STEP_SUMMARY"

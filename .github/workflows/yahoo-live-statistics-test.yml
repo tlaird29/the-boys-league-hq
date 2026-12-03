@@ -16,16 +16,16 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: "22"
-          cache: npm
+          package-manager-cache: false
 
       - name: Install dependencies
-        run: npm ci
+        run: npm install --no-audit --no-fund
 
       - name: TypeScript validation
         run: npx tsc --noEmit
@@ -158,8 +158,11 @@ jobs:
                 team.key === "fixture.t.8"
             );
 
+          assert.ok(eighth);
+
           assert.equal(eighth.bumAwards, 2);
           assert.equal(eighth.losses, 3);
+
           assert.equal(
             eighth.longestLosingStreak,
             3
@@ -193,6 +196,15 @@ jobs:
             );
 
           assert.equal(totalFor, totalAgainst);
+
+          for (const team of result.standings) {
+            assert.equal(
+              team.games,
+              team.wins + team.losses + team.ties
+            );
+
+            assert.equal(team.games, 3);
+          }
 
           const incomplete =
             calculateLiveStatistics([
@@ -257,6 +269,18 @@ jobs:
             ])
           );
 
+          const invalidScore =
+            structuredClone(week1);
+
+          invalidScore.games[0].a.points = NaN;
+
+          assert.equal(
+            calculateLiveStatistics([
+              invalidScore
+            ]).status,
+            "unavailable"
+          );
+
           const tiedAwards = fixture(
             1,
             [
@@ -306,6 +330,22 @@ jobs:
             1
           );
 
+          const empty =
+            calculateLiveStatistics([]);
+
+          assert.equal(
+            empty.status,
+            "unavailable"
+          );
+
+          assert.equal(empty.totalMatchups, 0);
+
+          assert.equal(
+            LIVE_STATISTICS_POLICY
+              .maximumWeeksPerRequest,
+            3
+          );
+
           assert.equal(
             LIVE_STATISTICS_POLICY
               .historicalRetention,
@@ -336,7 +376,9 @@ jobs:
           console.log("PASS: Shared GOAT and BUM awards");
           console.log("PASS: Missing week rejection");
           console.log("PASS: Duplicate detection");
+          console.log("PASS: Invalid score rejection");
           console.log("PASS: Streak gap protection");
+          console.log("PASS: Empty data protection");
           console.log("PASS: Retention and publication disabled");
           JS
 
@@ -356,6 +398,7 @@ jobs:
           echo "- Weekly awards: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Rivalry calculations: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Missing data protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Invalid score protection: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Live Yahoo requests during testing: 0" >> "$GITHUB_STEP_SUMMARY"
           echo "- Historical retention: Disabled" >> "$GITHUB_STEP_SUMMARY"
