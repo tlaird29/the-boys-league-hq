@@ -1,0 +1,80 @@
+name: Yahoo Playoff Evidence Extraction Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  playoff-extraction:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install isolated test runner
+        run: npm install --no-save --package-lock=false --no-audit --no-fund tsx@4.19.3
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Playoff evidence extraction
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-playoff-evidence-extraction.ts
+
+      - name: Official playoff and budget regression
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-playoff-budget.ts
+
+      - name: League settings regression
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-league-settings.ts
+
+      - name: Settings corrections regression
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-settings-corrections.ts
+
+      - name: Season coverage regression
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-season-coverage.ts
+
+      - name: Full-season statistics regression
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-full-season-statistics.ts
+
+      - name: Production build
+        run: npm run build
+
+      - name: Verification summary
+        run: |
+          echo "## Yahoo Playoff Evidence Extraction" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Fictional scoreboard extraction: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Championship and consolation separation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Official winner reconciliation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Championship advancement: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Missing evidence rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Actual score verification: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Existing regression tests: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo source schema: Unverified" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Actual Yahoo API requests: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Database writes: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical retention: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Championship publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
