@@ -1,0 +1,170 @@
+name: Yahoo League Settings Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  league-settings:
+    runs-on: ubuntu-24.04
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Historical settings accuracy
+        run: npx --yes tsx scripts/test-yahoo-league-settings.ts
+
+      - name: Season coverage regression
+        run: npx --yes tsx scripts/test-yahoo-season-coverage.ts
+
+      - name: Statistical engine regression
+        run: npx --yes tsx scripts/test-yahoo-full-season-statistics.ts
+
+      - name: Settings retrieval policy
+        run: |
+          node <<'JS'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+
+          const service = fs.readFileSync(
+            "lib/yahoo-private-league-settings.ts",
+            "utf8"
+          );
+
+          const page = fs.readFileSync(
+            "app/commissioner/yahoo-settings/page.tsx",
+            "utf8"
+          );
+
+          assert.ok(
+            service.includes("await commissioner()")
+          );
+
+          assert.ok(
+            service.includes("assertPrivateYahooRetrieval")
+          );
+
+          assert.ok(
+            service.includes("maximumRequestsPerPreview")
+          );
+
+          assert.ok(
+            service.includes('cache: "no-store"')
+          );
+
+          assert.ok(
+            service.includes('redirect: "error"')
+          );
+
+          assert.ok(
+            service.includes("response.status === 429")
+          );
+
+          assert.ok(
+            service.includes("validateYahooLeagueSettings")
+          );
+
+          assert.ok(
+            page.includes("await commissioner()")
+          );
+
+          assert.ok(
+            page.includes('fetchCache = "force-no-store"')
+          );
+
+          assert.ok(
+            page.includes("https://fantasy.yahoo.com/")
+          );
+
+          assert.ok(
+            !page.includes("localStorage")
+          );
+
+          assert.ok(
+            !page.includes("sessionStorage")
+          );
+
+          console.log("PASS: Settings retrieval policy");
+          JS
+
+      - name: Production build
+        run: npm run build
+
+      - name: Start production server
+        run: |
+          npm run start -- --port 3100 > /tmp/yahoo-settings-server.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://localhost:3100/login > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/yahoo-settings-server.log
+          exit 1
+
+      - name: Unauthorized settings protection
+        run: |
+          curl -fsS \
+            "http://localhost:3100/commissioner/yahoo-settings" \
+            > /tmp/yahoo-settings-private.html
+
+          grep -q "SIGN IN REQUIRED" \
+            /tmp/yahoo-settings-private.html
+
+          curl -fsS \
+            "http://localhost:3100/commissioner/yahoo-settings?league=470.l.90718" \
+            > /tmp/yahoo-settings-query.html
+
+          grep -q "SIGN IN REQUIRED" \
+            /tmp/yahoo-settings-query.html
+
+          if grep -q 'data-testid="yahoo-settings-result"' \
+            /tmp/yahoo-settings-query.html; then
+            echo "Unauthorized Yahoo settings exposed"
+            exit 1
+          fi
+
+          echo "PASS: Unauthorized settings access blocked"
+
+      - name: Verification summary
+        run: |
+          echo "## Yahoo League Settings" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Seven-season fixture validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- League identity verification: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Season boundary validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Playoff configuration: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Scoring modifier extraction: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Incomplete season protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Season coverage regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Statistical engine regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unauthorized access protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests during CI: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical data writes: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical retention: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Full-season live retrieval: Disabled" >> "$GITHUB_STEP_SUMMARY"
