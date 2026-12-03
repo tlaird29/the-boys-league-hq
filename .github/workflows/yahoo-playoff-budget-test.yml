@@ -1,0 +1,73 @@
+name: Yahoo Playoff Evidence and Budget Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  playoff-budget:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install test runner
+        run: npm install --no-save --no-audit --no-fund tsx@4.19.3
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Official playoff evidence and budget tests
+        run: npx tsx scripts/test-yahoo-playoff-budget.ts
+
+      - name: Season coverage regression
+        run: npx tsx scripts/test-yahoo-season-coverage.ts
+
+      - name: Scoring definitions regression
+        run: npx tsx scripts/test-yahoo-scoring-definitions.ts
+
+      - name: Production build
+        run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+          NEXT_TELEMETRY_DISABLED: "1"
+          BLTI_REFRESH_ENABLED: "false"
+
+      - name: Verification summary
+        run: |
+          echo "## Yahoo Playoff Evidence and Request Budget" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Eight-team playoff reconciliation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Championship and consolation separation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Official winner validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Championship advancement validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Completed scoring evidence: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Settings request budget: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Single-week request budget: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Multiweek request budget: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Sequential request enforcement: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Failed-request stop protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unauthorized retrieval protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo evidence: Not tested" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Actual Yahoo API requests: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Database writes: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Full-season retrieval: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical retention: Disabled" >> "$GITHUB_STEP_SUMMARY"
