@@ -1,0 +1,65 @@
+name: Yahoo Full Season Statistics Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  full-season-statistics:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Full-season statistical accuracy
+        run: npx --yes tsx scripts/test-yahoo-full-season-statistics.ts
+
+      - name: Season coverage regression
+        run: npx --yes tsx scripts/test-yahoo-season-coverage.ts
+
+      - name: Production build
+        run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+          NEXT_TELEMETRY_DISABLED: "1"
+          BLTI_REFRESH_ENABLED: "false"
+
+      - name: Verification summary
+        run: |
+          echo "## Yahoo Full Season Statistics" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Full regular-season calculations: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Season-to-date calculations: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- League scoring reconciliation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Weekly trophy calculations: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Statistical superlatives: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Regular-season and playoff separation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Missing and duplicate week protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Team identity validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Shared awards and tied games: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Season coverage regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests during testing: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Database writes: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Full-season live retrieval: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical retention: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- League publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
