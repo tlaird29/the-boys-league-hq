@@ -61,6 +61,31 @@ function display(
   return String(value);
 }
 
+function verificationLabel(
+  verified: boolean
+) {
+  return verified
+    ? "VERIFIED"
+    : "UNVERIFIED";
+}
+
+function ruleStatus(
+  definitionVerified: boolean,
+  actualValue: number | null,
+  expectedValue: number,
+  verified: boolean
+) {
+  if (!definitionVerified || actualValue === null) {
+    return "UNVERIFIED";
+  }
+
+  if (actualValue !== expectedValue) {
+    return "DIFFERS FROM EXPECTED";
+  }
+
+  return verificationLabel(verified);
+}
+
 export default async function YahooSettingsPage({
   searchParams,
 }: PageProps) {
@@ -120,8 +145,8 @@ export default async function YahooSettingsPage({
       <h1>YAHOO LEAGUE SETTINGS</h1>
 
       <p className="muted">
-        Retrieve historical league
-        configuration directly from Yahoo.
+        Retrieve historical league configuration
+        and verify scoring rules directly from Yahoo.
       </p>
 
       <section
@@ -169,8 +194,9 @@ export default async function YahooSettingsPage({
           </label>
 
           <p className="muted">
-            Each retrieval uses no more
-            than two Fantasy API requests.
+            Each retrieval uses no more than two
+            Fantasy API requests. Scoring definitions
+            are extracted from the existing response.
             No historical data is saved.
           </p>
 
@@ -189,7 +215,6 @@ export default async function YahooSettingsPage({
           style={cardStyle}
         >
           <h2>SETTINGS UNAVAILABLE</h2>
-
           <p>{errorMessage}</p>
         </section>
       )}
@@ -227,12 +252,21 @@ export default async function YahooSettingsPage({
               Fantasy API requests:{" "}
               <strong>
                 {result.fantasyApiRequests}
+                {" / "}
+                {result.requestBudget}
               </strong>
             </p>
 
-            <div
-              style={{ overflowX: "auto" }}
-            >
+            <p>
+              Request budget respected:{" "}
+              <strong>
+                {result.requestBudgetRespected
+                  ? "YES"
+                  : "NO"}
+              </strong>
+            </p>
+
+            <div style={{ overflowX: "auto" }}>
               <table
                 style={{
                   width: "100%",
@@ -274,12 +308,24 @@ export default async function YahooSettingsPage({
                       result.settings.leagueFinished,
                     ],
                     [
+                      "Completion status",
+                      result.settings.completionStatus,
+                    ],
+                    [
+                      "Completed-through candidate",
+                      result.settings.completedThroughCandidate,
+                    ],
+                    [
                       "Playoffs enabled",
                       result.settings.playoffsEnabled,
                     ],
                     [
                       "Scoring type",
                       result.settings.scoringType,
+                    ],
+                    [
+                      "Postseason weeks",
+                      result.settings.postseasonWeeks,
                     ],
                   ].map(([label, value]) => (
                     <tr key={String(label)}>
@@ -296,6 +342,12 @@ export default async function YahooSettingsPage({
               </table>
             </div>
 
+            <p className="muted">
+              The completed-through candidate is
+              provisional until individual scoring
+              weeks are verified.
+            </p>
+
             {result.issues.map(
               (issue, index) => (
                 <p key={index}>
@@ -308,20 +360,133 @@ export default async function YahooSettingsPage({
           <section
             className="card"
             style={cardStyle}
+            data-testid="yahoo-core-scoring"
+          >
+            <div className="label">
+              LIVE SCORING VERIFICATION
+            </div>
+
+            <h2>CORE LEAGUE SCORING</h2>
+
+            <div style={{ overflowX: "auto" }}>
+              <table
+                style={{
+                  width: "100%",
+                  borderCollapse: "collapse",
+                }}
+              >
+                <thead>
+                  <tr>
+                    <th style={cellStyle}>
+                      Scoring Rule
+                    </th>
+                    <th style={cellStyle}>
+                      Expected
+                    </th>
+                    <th style={cellStyle}>
+                      Yahoo Value
+                    </th>
+                    <th style={cellStyle}>
+                      Verification
+                    </th>
+                  </tr>
+                </thead>
+
+                <tbody>
+                  <tr>
+                    <td style={cellStyle}>
+                      Points per reception
+                    </td>
+
+                    <td style={cellStyle}>1</td>
+
+                    <td style={cellStyle}>
+                      {display(
+                        result.scoringDefinitions
+                          .receptions.actualValue
+                      )}
+                    </td>
+
+                    <td style={cellStyle}>
+                      <strong>
+                        {ruleStatus(
+                          result.scoringDefinitions
+                            .receptions.definitionVerified,
+                          result.scoringDefinitions
+                            .receptions.actualValue,
+                          1,
+                          result.scoringDefinitions
+                            .fullPprVerified
+                        )}
+                      </strong>
+                    </td>
+                  </tr>
+
+                  <tr>
+                    <td style={cellStyle}>
+                      Passing touchdown points
+                    </td>
+
+                    <td style={cellStyle}>6</td>
+
+                    <td style={cellStyle}>
+                      {display(
+                        result.scoringDefinitions
+                          .passingTouchdowns.actualValue
+                      )}
+                    </td>
+
+                    <td style={cellStyle}>
+                      <strong>
+                        {ruleStatus(
+                          result.scoringDefinitions
+                            .passingTouchdowns.definitionVerified,
+                          result.scoringDefinitions
+                            .passingTouchdowns.actualValue,
+                          6,
+                          result.scoringDefinitions
+                            .sixPointPassingTouchdownsVerified
+                        )}
+                      </strong>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <p>
+              Expected core scoring:{" "}
+              <strong>
+                {verificationLabel(
+                  result.scoringDefinitions
+                    .expectedCoreScoringVerified
+                )}
+              </strong>
+            </p>
+
+            <p className="muted">
+              Historical seasons may have different
+              scoring rules. Differences are reported,
+              not automatically corrected.
+            </p>
+          </section>
+
+          <section
+            className="card"
+            style={cardStyle}
+            data-testid="yahoo-scoring-definitions"
           >
             <h2>SCORING CONFIGURATION</h2>
 
             <p>
-              Numeric scoring modifiers found:
-              {" "}
+              Numeric scoring modifiers found:{" "}
               <strong>
                 {result.scoring.modifierCount}
               </strong>
             </p>
 
             <p>
-              Unique modifier identifiers:
-              {" "}
+              Unique modifier identifiers:{" "}
               <strong>
                 {result.scoring.uniqueScoringModifiers
                   ? "YES"
@@ -329,17 +494,85 @@ export default async function YahooSettingsPage({
               </strong>
             </p>
 
-            {result.scoring.issues.map(
-              (issue, index) => (
-                <p key={index}>
-                  ⚠️ {issue}
-                </p>
-              )
+            <p>
+              Stat definition containers:{" "}
+              <strong>
+                {result.scoringDefinitions
+                  .definitionContainerCount}
+              </strong>
+            </p>
+
+            <p>
+              Source stat definitions found:{" "}
+              <strong>
+                {result.scoringDefinitions
+                  .definitionCount}
+              </strong>
+            </p>
+
+            <p>
+              Mapped scoring modifiers:{" "}
+              <strong>
+                {result.scoringDefinitions.mappedCount}
+                {" / "}
+                {result.scoring.modifierCount}
+              </strong>
+            </p>
+
+            <p>
+              Unmapped scoring modifiers:{" "}
+              <strong>
+                {result.scoringDefinitions.unmappedCount}
+              </strong>
+            </p>
+
+            <p>
+              Invalid definition entries:{" "}
+              <strong>
+                {result.scoringDefinitions
+                  .invalidDefinitionEntries}
+              </strong>
+            </p>
+
+            <p>
+              Complete scoring definition mapping:{" "}
+              <strong>
+                {verificationLabel(
+                  result.scoringDefinitions
+                    .allDefinitionsVerified
+                )}
+              </strong>
+            </p>
+
+            <p>
+              Additional Fantasy API requests:{" "}
+              <strong>
+                {result.scoringDefinitions
+                  .additionalFantasyApiRequests}
+              </strong>
+            </p>
+
+            {!result.scoringDefinitions
+              .sourceDefinitionsAvailable && (
+              <p>
+                ⚠️ Stat definitions were not available
+                in the existing settings response.
+                Numeric scoring modifiers remain
+                visible but are not independently
+                identified.
+              </p>
             )}
 
-            <div
-              style={{ overflowX: "auto" }}
-            >
+            {[
+              ...result.scoring.issues,
+              ...result.scoringDefinitions.issues,
+            ].map((issue, index) => (
+              <p key={index}>
+                ⚠️ {issue}
+              </p>
+            ))}
+
+            <div style={{ overflowX: "auto" }}>
               <table
                 style={{
                   width: "100%",
@@ -353,25 +586,41 @@ export default async function YahooSettingsPage({
                     </th>
 
                     <th style={cellStyle}>
+                      Scoring Rule
+                    </th>
+
+                    <th style={cellStyle}>
                       Point Modifier
+                    </th>
+
+                    <th style={cellStyle}>
+                      Definition
                     </th>
                   </tr>
                 </thead>
 
                 <tbody>
-                  {result.scoring.modifiers.map(
-                    (modifier, index) => (
+                  {result.scoringDefinitions.rows.map(
+                    (row, index) => (
                       <tr
-                        key={
-                          `${modifier.statId}-${index}`
-                        }
+                        key={`${row.statId}-${index}`}
                       >
                         <td style={cellStyle}>
-                          {modifier.statId}
+                          {row.statId}
                         </td>
 
                         <td style={cellStyle}>
-                          {modifier.value}
+                          {row.name ?? "Unmapped"}
+                        </td>
+
+                        <td style={cellStyle}>
+                          {row.value}
+                        </td>
+
+                        <td style={cellStyle}>
+                          {row.verified
+                            ? "Mapped"
+                            : "Unverified"}
                         </td>
                       </tr>
                     )
@@ -381,10 +630,51 @@ export default async function YahooSettingsPage({
             </div>
 
             <p className="muted">
-              Scoring identifiers must be
-              mapped to verified Yahoo stat
-              definitions before individual
-              scoring rules are confirmed.
+              Scoring definitions are matched by
+              source-provided stat identifiers.
+              No guessed stat mappings are used.
+            </p>
+          </section>
+
+          <section
+            className="card"
+            style={cardStyle}
+          >
+            <h2>PLAYOFF CONFIGURATION</h2>
+
+            <p>
+              Eight-team championship format:{" "}
+              <strong>
+                {result.playoffConfiguration
+                  .eightTeamBracketCompatible
+                  ? "COMPATIBLE"
+                  : "UNVERIFIED"}
+              </strong>
+            </p>
+
+            <p>
+              Expected championship matchup counts:{" "}
+              <strong>
+                {result.playoffConfiguration
+                  .expectedChampionshipRoundCounts
+                  .join(" / ") || "Unavailable"}
+              </strong>
+            </p>
+
+            <p>
+              Championship week candidate:{" "}
+              <strong>
+                {display(
+                  result.settings
+                    .championshipWeekCandidate
+                )}
+              </strong>
+            </p>
+
+            <p className="muted">
+              The configured playoff format does
+              not establish the actual championship
+              bracket or winner.
             </p>
           </section>
 
@@ -395,39 +685,42 @@ export default async function YahooSettingsPage({
             <h2>SEASON ANALYSIS READINESS</h2>
 
             <p>
-              League identity:
-              {" "}
+              League identity:{" "}
               <strong>VERIFIED</strong>
             </p>
 
             <p>
-              Championship week:
-              {" "}
+              Scoring definitions:{" "}
+              <strong>
+                {verificationLabel(
+                  result.scoringDefinitions
+                    .allDefinitionsVerified
+                )}
+              </strong>
+            </p>
+
+            <p>
+              Championship week:{" "}
               <strong>UNVERIFIED</strong>
             </p>
 
             <p>
-              Completed scoring weeks:
-              {" "}
+              Completed scoring weeks:{" "}
               <strong>UNVERIFIED</strong>
             </p>
 
             <p>
-              Championship and consolation
-              brackets:
-              {" "}
+              Championship and consolation brackets:{" "}
               <strong>UNVERIFIED</strong>
             </p>
 
             <p>
-              Full-season live retrieval:
-              {" "}
+              Full-season live retrieval:{" "}
               <strong>DISABLED</strong>
             </p>
 
             <p>
-              Historical data writes:
-              {" "}
+              Historical data writes:{" "}
               <strong>
                 {result.historicalDataWrites}
               </strong>
@@ -443,11 +736,10 @@ export default async function YahooSettingsPage({
         <h2>DATA ACCESS POLICY</h2>
 
         <p className="muted">
-          League settings are retrieved
-          temporarily for private commissioner
-          use. Historical retention, automated
-          imports, AI processing and league-wide
-          publication remain disabled.
+          League settings are retrieved temporarily
+          for private commissioner use. Historical
+          retention, automated imports, AI processing
+          and league-wide publication remain disabled.
         </p>
       </section>
 

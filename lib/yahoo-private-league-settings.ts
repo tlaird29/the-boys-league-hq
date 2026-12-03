@@ -1,12 +1,7 @@
 import "server-only";
 
-import {
-  commissioner,
-} from "./server-auth";
-
-import {
-  yahooAccessToken,
-} from "./yahoo";
+import { commissioner } from "./server-auth";
+import { yahooAccessToken } from "./yahoo";
 
 import {
   assertPrivateYahooRetrieval,
@@ -19,8 +14,11 @@ import {
 } from "./yahoo-league-settings";
 
 import {
-  field,
-} from "./season-analysis";
+  extractYahooStatDefinitions,
+  reconcileYahooScoringDefinitions,
+} from "./yahoo-scoring-definitions";
+
+import { field } from "./season-analysis";
 
 const BASE_URL =
   "https://fantasysports.yahooapis.com/fantasy/v2/";
@@ -37,10 +35,7 @@ export async function retrievePrivateYahooLeagueSettings(
   }
 
   const authorized =
-    assertPrivateYahooRetrieval(
-      leagueKey,
-      1
-    );
+    assertPrivateYahooRetrieval(leagueKey, 1);
 
   const token =
     await yahooAccessToken(user.id);
@@ -50,15 +45,11 @@ export async function retrievePrivateYahooLeagueSettings(
     `league/${leagueKey}/settings`,
   ]);
 
-  const requestedPaths =
-    new Set<string>();
+  const requestedPaths = new Set<string>();
 
   const requestBudget = Math.min(
-    YAHOO_SETTINGS_POLICY
-      .maximumFantasyApiRequests,
-
-    YAHOO_PRIVATE_ACCESS_POLICY
-      .maximumRequestsPerPreview
+    YAHOO_SETTINGS_POLICY.maximumFantasyApiRequests,
+    YAHOO_PRIVATE_ACCESS_POLICY.maximumRequestsPerPreview
   );
 
   let requestCount = 0;
@@ -84,29 +75,20 @@ export async function retrievePrivateYahooLeagueSettings(
       );
     }
 
-    assertPrivateYahooRetrieval(
-      leagueKey,
-      1
-    );
+    assertPrivateYahooRetrieval(leagueKey, 1);
 
     if (requestCount > 0) {
       await new Promise<void>(
-        resolve =>
-          setTimeout(resolve, 500)
+        resolve => setTimeout(resolve, 500)
       );
     }
 
     requestedPaths.add(path);
     requestCount++;
 
-    const url = new URL(
-      BASE_URL + path
-    );
+    const url = new URL(BASE_URL + path);
 
-    url.searchParams.set(
-      "format",
-      "json"
-    );
+    url.searchParams.set("format", "json");
 
     let response: Response;
 
@@ -122,9 +104,7 @@ export async function retrievePrivateYahooLeagueSettings(
         cache: "no-store",
         redirect: "error",
 
-        signal: AbortSignal.timeout(
-          10000
-        ),
+        signal: AbortSignal.timeout(10000),
       });
     } catch {
       throw new Error(
@@ -191,13 +171,83 @@ export async function retrievePrivateYahooLeagueSettings(
       settings
     );
 
+  const extracted =
+    extractYahooStatDefinitions(settings);
+
+  const reconciled =
+    reconcileYahooScoringDefinitions(
+      result.scoring.modifiers,
+      extracted.definitions
+    );
+
+  const extractionClean =
+    extracted.invalidEntries === 0 &&
+    result.scoring.invalidEntries === 0 &&
+    result.scoring.uniqueScoringModifiers;
+
+  const sourceDefinitionsAvailable =
+    extracted.definitions.length > 0;
+
+  const allDefinitionsVerified =
+    extractionClean &&
+    sourceDefinitionsAvailable &&
+    reconciled.allModifierDefinitionsReconciled;
+
+  const fullPprVerified =
+    extractionClean &&
+    reconciled.fullPprVerified;
+
+  const sixPointPassingTouchdownsVerified =
+    extractionClean &&
+    reconciled.sixPointPassingTouchdownsVerified;
+
   return {
     ...result,
 
-    retrievedAt:
-      new Date().toISOString(),
+    scoringDefinitions: {
+      ...reconciled,
+
+      source:
+        "live-yahoo-league-settings" as const,
+
+      sourceDefinitionsAvailable,
+
+      definitionCount:
+        extracted.definitions.length,
+
+      definitionContainerCount:
+        extracted.containerCount,
+
+      invalidDefinitionEntries:
+        extracted.invalidEntries,
+
+      allDefinitionsVerified,
+
+      fullPprVerified,
+
+      sixPointPassingTouchdownsVerified,
+
+      expectedCoreScoringVerified:
+        fullPprVerified &&
+        sixPointPassingTouchdownsVerified,
+
+      liveYahooEvidenceVerified:
+        allDefinitionsVerified,
+
+      additionalFantasyApiRequests: 0,
+
+      historicalRetention: false,
+      publicationEnabled: false,
+    },
+
+    retrievedAt: new Date().toISOString(),
 
     fantasyApiRequests: requestCount,
+
+    requestBudget,
+
+    requestBudgetRespected:
+      requestCount <= requestBudget,
 
     automaticRetries: false,
 

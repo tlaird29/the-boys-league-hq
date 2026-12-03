@@ -1,0 +1,220 @@
+name: Yahoo Live Scoring Integration Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-scoring-integration:
+    runs-on: ubuntu-24.04
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install isolated test runner
+        run: npm install --no-save --package-lock=false --no-audit --no-fund tsx@4.19.3
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Scoring definition regression
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-scoring-definitions.ts
+
+      - name: League settings regression
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-league-settings.ts
+
+      - name: Settings correction regression
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-settings-corrections.ts
+
+      - name: Season coverage regression
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-season-coverage.ts
+
+      - name: Full-season statistics regression
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-full-season-statistics.ts
+
+      - name: Integration wiring checks
+        run: |
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { readFileSync } from "node:fs";
+
+          const service = readFileSync(
+            "lib/yahoo-private-league-settings.ts",
+            "utf8"
+          );
+
+          const page = readFileSync(
+            "app/commissioner/yahoo-settings/page.tsx",
+            "utf8"
+          );
+
+          assert.ok(service.includes('import "server-only"'));
+          assert.ok(service.includes("await commissioner()"));
+          assert.ok(service.includes("await yahooAccessToken(user.id)"));
+
+          assert.ok(
+            service.includes(
+              "extractYahooStatDefinitions(settings)"
+            )
+          );
+
+          assert.ok(
+            service.includes(
+              "reconcileYahooScoringDefinitions("
+            )
+          );
+
+          assert.ok(
+            service.includes(
+              "maximumRequestsPerPreview"
+            )
+          );
+
+          assert.ok(
+            service.includes(
+              "maximumFantasyApiRequests"
+            )
+          );
+
+          assert.ok(
+            service.includes(
+              "requestCount >= requestBudget"
+            )
+          );
+
+          assert.ok(
+            service.includes(
+              "additionalFantasyApiRequests: 0"
+            )
+          );
+
+          assert.ok(
+            service.includes('cache: "no-store"')
+          );
+
+          assert.ok(
+            service.includes('redirect: "error"')
+          );
+
+          assert.ok(
+            service.includes("historicalDataWrites: 0")
+          );
+
+          assert.ok(
+            service.includes("persistentCache: false")
+          );
+
+          assert.ok(
+            service.includes("automaticRetries: false")
+          );
+
+          assert.ok(
+            page.includes("CORE LEAGUE SCORING")
+          );
+
+          assert.ok(
+            page.includes("SCORING CONFIGURATION")
+          );
+
+          assert.ok(
+            page.includes("PLAYOFF CONFIGURATION")
+          );
+
+          assert.ok(
+            page.includes("Request budget respected")
+          );
+
+          assert.ok(
+            page.includes("sourceDefinitionsAvailable")
+          );
+
+          assert.ok(
+            page.includes("fullPprVerified")
+          );
+
+          assert.ok(
+            page.includes(
+              "sixPointPassingTouchdownsVerified"
+            )
+          );
+
+          assert.ok(
+            page.includes('dynamic = "force-dynamic"')
+          );
+
+          assert.ok(
+            page.includes('fetchCache = "force-no-store"')
+          );
+
+          assert.ok(
+            page.includes("await commissioner()")
+          );
+
+          assert.ok(
+            page.includes("SIGN IN REQUIRED")
+          );
+
+          assert.ok(
+            page.includes("https://fantasy.yahoo.com/")
+          );
+
+          assert.ok(
+            page.includes("Full-season live retrieval")
+          );
+
+          assert.ok(
+            page.includes("<strong>DISABLED</strong>")
+          );
+
+          console.log("PASS: Scoring reconciliation wired to live service");
+          console.log("PASS: Request budget guard present");
+          console.log("PASS: Commissioner authentication present");
+          console.log("PASS: No-store configuration present");
+          console.log("PASS: Core scoring dashboard present");
+          console.log("PASS: Missing definitions handling present");
+          console.log("PASS: Yahoo attribution present");
+          console.log("PASS: Full-season activation remains disabled");
+          console.log("ALL INTEGRATION WIRING CHECKS PASSED");
+          JS
+
+      - name: Production build
+        run: npm run build
+
+      - name: Verification summary
+        run: |
+          echo "## Yahoo Live Scoring Integration" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Scoring definition fixtures: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- League settings regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Settings correction regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Season coverage regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Full-season statistics regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Integration source checks: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Actual live scoring verification: Pending commissioner test" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests during CI: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical data writes: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Full-season retrieval: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical retention: Disabled" >> "$GITHUB_STEP_SUMMARY"
