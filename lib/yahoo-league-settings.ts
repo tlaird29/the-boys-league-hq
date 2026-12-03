@@ -7,17 +7,16 @@ import {
   field,
 } from "./season-analysis";
 
-export const YAHOO_SETTINGS_POLICY =
-  Object.freeze({
-    version: "1.0.0",
-    maximumFantasyApiRequests: 2,
-    commissionerOnly: true,
-    automaticRetries: false,
-    historicalRetention: false,
-    automaticRetrieval: false,
-    publicationEnabled: false,
-    fullSeasonRetrievalEnabled: false,
-  });
+export const YAHOO_SETTINGS_POLICY = Object.freeze({
+  version: "1.1.0",
+  maximumFantasyApiRequests: 2,
+  commissionerOnly: true,
+  automaticRetries: false,
+  historicalRetention: false,
+  automaticRetrieval: false,
+  publicationEnabled: false,
+  fullSeasonRetrievalEnabled: false,
+});
 
 function integer(
   value: string | undefined
@@ -39,9 +38,189 @@ function integer(
 function booleanValue(
   value: string | undefined
 ): boolean | null {
-  if (value === "1") return true;
-  if (value === "0") return false;
+  if (value === undefined) return null;
+
+  const normalized =
+    value.trim().toLowerCase();
+
+  if (
+    normalized === "1" ||
+    normalized === "true"
+  ) {
+    return true;
+  }
+
+  if (
+    normalized === "0" ||
+    normalized === "false"
+  ) {
+    return false;
+  }
+
   return null;
+}
+
+function readBoolean(
+  payload: unknown,
+  key: string
+): boolean | null {
+  const matches = nodes(payload)
+    .filter(node =>
+      Object.prototype.hasOwnProperty.call(
+        node,
+        key
+      )
+    )
+    .map(node => {
+      const value = node[key];
+
+      if (typeof value === "boolean") {
+        return value;
+      }
+
+      if (
+        typeof value === "number" ||
+        typeof value === "string"
+      ) {
+        return booleanValue(String(value));
+      }
+
+      return null;
+    });
+
+  const known = matches.filter(
+    (value): value is boolean =>
+      value !== null
+  );
+
+  if (
+    known.length === 0 ||
+    new Set(known).size !== 1
+  ) {
+    return null;
+  }
+
+  return known[0];
+}
+
+export function extractYahooScoringModifiers(
+  settings: unknown
+) {
+  const containers = nodes(settings)
+    .filter(node =>
+      Object.prototype.hasOwnProperty.call(
+        node,
+        "stat_modifiers"
+      )
+    )
+    .map(node => node.stat_modifiers);
+
+  const modifiers: {
+    statId: string;
+    value: number;
+  }[] = [];
+
+  const visited = new Set<object>();
+
+  let invalidEntries = 0;
+
+  for (const container of containers) {
+    for (const node of nodes(container)) {
+      if (visited.has(node)) {
+        continue;
+      }
+
+      visited.add(node);
+
+      if (
+        !Object.prototype.hasOwnProperty.call(
+          node,
+          "stat_id"
+        )
+      ) {
+        continue;
+      }
+
+      const rawId = node.stat_id;
+      const rawValue = node.value;
+
+      const statId =
+        typeof rawId === "string" ||
+        typeof rawId === "number"
+          ? String(rawId).trim()
+          : "";
+
+      const numericValue =
+        typeof rawValue === "number" ||
+        (
+          typeof rawValue === "string" &&
+          rawValue.trim() !== ""
+        )
+          ? Number(rawValue)
+          : NaN;
+
+      if (
+        statId === "" ||
+        !Number.isFinite(numericValue)
+      ) {
+        invalidEntries++;
+        continue;
+      }
+
+      modifiers.push({
+        statId,
+        value: numericValue,
+      });
+    }
+  }
+
+  const ids = modifiers.map(
+    modifier => modifier.statId
+  );
+
+  const uniqueScoringModifiers =
+    modifiers.length > 0 &&
+    new Set(ids).size === ids.length;
+
+  const issues: string[] = [];
+
+  if (containers.length === 0) {
+    issues.push(
+      "No scoring modifier container was recognized."
+    );
+  } else if (modifiers.length === 0) {
+    issues.push(
+      "Scoring modifier containers were found, " +
+      "but no supported numeric entries were extracted."
+    );
+  }
+
+  if (invalidEntries > 0) {
+    issues.push(
+      `${invalidEntries} scoring entries were incomplete or invalid.`
+    );
+  }
+
+  if (
+    modifiers.length > 0 &&
+    !uniqueScoringModifiers
+  ) {
+    issues.push(
+      "Duplicate scoring modifier identifiers."
+    );
+  }
+
+  return {
+    modifiers,
+    modifierCount: modifiers.length,
+    containerCount: containers.length,
+    invalidEntries,
+    uniqueScoringModifiers,
+    issues,
+    scoringRulesFullyVerified: false,
+    passingTouchdownPointsVerified: false,
+    receptionPointsVerified: false,
+  };
 }
 
 export function validateYahooLeagueSettings(
@@ -120,12 +299,14 @@ export function validateYahooLeagueSettings(
     field(metadata, "num_teams")
   );
 
-  const leagueFinished = booleanValue(
-    field(metadata, "is_finished")
+  const leagueFinished = readBoolean(
+    metadata,
+    "is_finished"
   );
 
-  const playoffsEnabled = booleanValue(
-    field(settings, "uses_playoff")
+  const playoffsEnabled = readBoolean(
+    settings,
+    "uses_playoff"
   );
 
   const playoffStartWeek = integer(
@@ -195,9 +376,7 @@ export function validateYahooLeagueSettings(
     );
   }
 
-  if (
-    scoringType !== "head"
-  ) {
+  if (scoringType !== "head") {
     issues.push(
       "Expected head-to-head scoring."
     );
@@ -210,64 +389,51 @@ export function validateYahooLeagueSettings(
       ? playoffStartWeek - 1
       : null;
 
+  const postseasonWeeks =
+    playoffStartWeek !== null &&
+    endWeek !== null &&
+    endWeek >= playoffStartWeek
+      ? endWeek - playoffStartWeek + 1
+      : null;
+
   const boundariesVerified =
     issues.length === 0;
 
-  const scoringModifiers = nodes(settings)
-    .filter(
-      item =>
-        item.stat_modifier &&
-        typeof item.stat_modifier === "object"
-    )
-    .map(item => {
-      const modifier = item.stat_modifier;
+  const validCurrentWeek =
+    currentWeek !== null &&
+    startWeek !== null &&
+    endWeek !== null &&
+    currentWeek >= startWeek &&
+    currentWeek <= endWeek;
 
-      const statId =
-        field(modifier, "stat_id");
+  const completionStatus =
+    leagueFinished === true
+      ? "reported-finished"
+      : leagueFinished === false
+        ? "reported-in-progress"
+        : "unknown";
 
-      const rawValue =
-        field(modifier, "value");
+  const completedThroughCandidate =
+    boundariesVerified &&
+    leagueFinished === true
+      ? endWeek
+      : boundariesVerified &&
+          validCurrentWeek &&
+          leagueFinished !== true &&
+          currentWeek !== null
+        ? Math.max(
+            (startWeek ?? 1) - 1,
+            currentWeek - 1
+          )
+        : null;
 
-      const value =
-        rawValue !== undefined &&
-        rawValue.trim() !== ""
-          ? Number(rawValue)
-          : NaN;
+  const scoring =
+    extractYahooScoringModifiers(settings);
 
-      return {
-        statId: statId ?? "",
-        value,
-      };
-    })
-    .filter(
-      item =>
-        item.statId !== "" &&
-        Number.isFinite(item.value)
-    );
-
-  const modifierIds =
-    scoringModifiers.map(
-      modifier => modifier.statId
-    );
-
-  const uniqueScoringModifiers =
-    new Set(modifierIds).size ===
-    modifierIds.length;
-
-  const scoringModifierIssues: string[] =
-    [];
-
-  if (scoringModifiers.length === 0) {
-    scoringModifierIssues.push(
-      "Scoring modifiers were not available."
-    );
-  }
-
-  if (!uniqueScoringModifiers) {
-    scoringModifierIssues.push(
-      "Duplicate scoring modifier identifiers."
-    );
-  }
+  const eightTeamBracketCompatible =
+    boundariesVerified &&
+    numberOfPlayoffTeams === 8 &&
+    postseasonWeeks === 3;
 
   return {
     season: authorized.season,
@@ -292,6 +458,9 @@ export function validateYahooLeagueSettings(
       leagueFinished,
       playoffsEnabled,
       scoringType,
+      postseasonWeeks,
+      completionStatus,
+      completedThroughCandidate,
 
       championshipWeekCandidate:
         boundariesVerified
@@ -303,18 +472,20 @@ export function validateYahooLeagueSettings(
       completedScoringWeeksVerified: false,
     },
 
-    scoring: {
-      modifiers: scoringModifiers,
-      modifierCount:
-        scoringModifiers.length,
-      uniqueScoringModifiers,
+    playoffConfiguration: {
+      eightTeamBracketCompatible,
 
-      issues: scoringModifierIssues,
+      expectedChampionshipRoundCounts:
+        eightTeamBracketCompatible
+          ? [4, 2, 1]
+          : [],
 
-      scoringRulesFullyVerified: false,
-      passingTouchdownPointsVerified: false,
-      receptionPointsVerified: false,
+      officialBracketVerified: false,
+      consolationBracketVerified: false,
+      championshipVerified: false,
     },
+
+    scoring,
 
     issues,
 

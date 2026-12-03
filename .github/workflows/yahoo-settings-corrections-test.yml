@@ -1,0 +1,75 @@
+name: Yahoo Settings Corrections Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  settings-corrections:
+    runs-on: ubuntu-24.04
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Settings correction tests
+        run: npx --yes tsx scripts/test-yahoo-settings-corrections.ts
+
+      - name: Existing league settings regression
+        run: npx --yes tsx scripts/test-yahoo-league-settings.ts
+
+      - name: Season coverage regression
+        run: npx --yes tsx scripts/test-yahoo-season-coverage.ts
+
+      - name: Full-season statistics regression
+        run: npx --yes tsx scripts/test-yahoo-full-season-statistics.ts
+
+      - name: Production build
+        run: npm run build
+
+      - name: Verification summary
+        run: |
+          echo "## Yahoo Settings Corrections" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Nested scoring modifier extraction: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Invalid scoring modifier protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate scoring modifier detection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Missing completion flag handling: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Eight-team playoff configuration: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Championship bracket reconciliation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Consolation matchup exclusion: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Official winner evidence requirements: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Request budget discrepancy detection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Existing league settings regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Season coverage regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Full-season statistics regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests during CI: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical data writes: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Full-season retrieval: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical retention: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- League publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
