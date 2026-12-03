@@ -1,0 +1,362 @@
+name: Yahoo Live Statistics Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-statistics:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Statistical accuracy tests
+        run: |
+          node --experimental-strip-types --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+
+          import {
+            calculateLiveStatistics,
+            LIVE_STATISTICS_POLICY
+          } from "./lib/yahoo-live-statistics.ts";
+
+          function fixture(week, scores) {
+            return {
+              week,
+              scoringFinal: true,
+              games: Array.from(
+                { length: 5 },
+                (_, index) => {
+                  const a = index * 2;
+                  const b = a + 1;
+
+                  return {
+                    week,
+                    isPlayoffs: false,
+
+                    a: {
+                      key: `fixture.t.${a + 1}`,
+                      name: `Team ${a + 1}`,
+                      points: scores[a]
+                    },
+
+                    b: {
+                      key: `fixture.t.${b + 1}`,
+                      name: `Team ${b + 1}`,
+                      points: scores[b]
+                    }
+                  };
+                }
+              )
+            };
+          }
+
+          const week1 = fixture(
+            1,
+            [
+              150, 100,
+              130, 120,
+              110, 90,
+              140, 80,
+              125, 115
+            ]
+          );
+
+          const week2 = fixture(
+            2,
+            [
+              160, 110,
+              120, 130,
+              90, 100,
+              140, 80,
+              115, 125
+            ]
+          );
+
+          const week3 = fixture(
+            3,
+            [
+              120, 120,
+              130, 130,
+              100, 110,
+              150, 90,
+              140, 80
+            ]
+          );
+
+          const result =
+            calculateLiveStatistics([
+              week3,
+              week1,
+              week2
+            ]);
+
+          assert.equal(
+            result.status,
+            "calculated"
+          );
+
+          assert.equal(
+            result.totalMatchups,
+            15
+          );
+
+          assert.equal(
+            result.standings.length,
+            10
+          );
+
+          assert.deepEqual(
+            result.verifiedWeeks,
+            [1, 2, 3]
+          );
+
+          const first =
+            result.standings.find(
+              team =>
+                team.key === "fixture.t.1"
+            );
+
+          assert.ok(first);
+
+          assert.equal(first.games, 3);
+          assert.equal(first.wins, 2);
+          assert.equal(first.losses, 0);
+          assert.equal(first.ties, 1);
+          assert.equal(first.pointsFor, 430);
+          assert.equal(first.pointsAgainst, 330);
+          assert.equal(first.pointsPerGame, 143.33);
+          assert.equal(first.pointDifferential, 100);
+          assert.equal(first.highestScore, 160);
+          assert.equal(first.lowestScore, 120);
+          assert.equal(first.longestWinningStreak, 2);
+          assert.equal(first.goatAwards, 2);
+
+          const eighth =
+            result.standings.find(
+              team =>
+                team.key === "fixture.t.8"
+            );
+
+          assert.equal(eighth.bumAwards, 2);
+          assert.equal(eighth.losses, 3);
+          assert.equal(
+            eighth.longestLosingStreak,
+            3
+          );
+
+          const rivalry =
+            result.rivalries.find(
+              item =>
+                item.firstKey === "fixture.t.1" &&
+                item.secondKey === "fixture.t.2"
+            );
+
+          assert.ok(rivalry);
+          assert.equal(rivalry.games, 3);
+          assert.equal(rivalry.firstWins, 2);
+          assert.equal(rivalry.secondWins, 0);
+          assert.equal(rivalry.ties, 1);
+
+          const totalFor =
+            result.standings.reduce(
+              (sum, team) =>
+                sum + team.pointsFor,
+              0
+            );
+
+          const totalAgainst =
+            result.standings.reduce(
+              (sum, team) =>
+                sum + team.pointsAgainst,
+              0
+            );
+
+          assert.equal(totalFor, totalAgainst);
+
+          const incomplete =
+            calculateLiveStatistics([
+              week1,
+              {
+                ...week2,
+                scoringFinal: false
+              },
+              week3
+            ]);
+
+          assert.equal(
+            incomplete.status,
+            "partial"
+          );
+
+          assert.deepEqual(
+            incomplete.excludedWeeks,
+            [2]
+          );
+
+          assert.equal(
+            incomplete.totalMatchups,
+            10
+          );
+
+          const missing =
+            calculateLiveStatistics([
+              {
+                ...week1,
+                games: week1.games.slice(0, 4)
+              }
+            ]);
+
+          assert.equal(
+            missing.status,
+            "unavailable"
+          );
+
+          assert.equal(
+            missing.standings.length,
+            0
+          );
+
+          const duplicate =
+            structuredClone(week1);
+
+          duplicate.games[1].a.key =
+            duplicate.games[0].a.key;
+
+          assert.equal(
+            calculateLiveStatistics([
+              duplicate
+            ]).status,
+            "unavailable"
+          );
+
+          assert.throws(() =>
+            calculateLiveStatistics([
+              week1,
+              week1
+            ])
+          );
+
+          const tiedAwards = fixture(
+            1,
+            [
+              150, 150,
+              130, 120,
+              110, 90,
+              140, 80,
+              125, 80
+            ]
+          );
+
+          const shared =
+            calculateLiveStatistics([
+              tiedAwards
+            ]);
+
+          assert.equal(
+            shared.weeklyAwards[0].goats.length,
+            2
+          );
+
+          assert.equal(
+            shared.weeklyAwards[0].bums.length,
+            2
+          );
+
+          const gap =
+            calculateLiveStatistics([
+              week1,
+              {
+                ...week2,
+                week: 3,
+                games: week2.games.map(
+                  game => ({
+                    ...game,
+                    week: 3
+                  })
+                )
+              }
+            ]);
+
+          assert.equal(
+            gap.standings.find(
+              team =>
+                team.key === "fixture.t.1"
+            ).longestWinningStreak,
+            1
+          );
+
+          assert.equal(
+            LIVE_STATISTICS_POLICY
+              .historicalRetention,
+            false
+          );
+
+          assert.equal(
+            LIVE_STATISTICS_POLICY
+              .publicationEnabled,
+            false
+          );
+
+          assert.equal(
+            LIVE_STATISTICS_POLICY
+              .automaticRetrieval,
+            false
+          );
+
+          assert.equal(result.databaseWrites, 0);
+          assert.equal(result.officialStandings, false);
+          assert.equal(result.fullSeasonVerified, false);
+          assert.equal(result.managerIdentitiesVerified, false);
+
+          console.log("PASS: Team records");
+          console.log("PASS: Scoring calculations");
+          console.log("PASS: Winning and losing streaks");
+          console.log("PASS: Head-to-head records");
+          console.log("PASS: Shared GOAT and BUM awards");
+          console.log("PASS: Missing week rejection");
+          console.log("PASS: Duplicate detection");
+          console.log("PASS: Streak gap protection");
+          console.log("PASS: Retention and publication disabled");
+          JS
+
+      - name: Production build
+        run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+          NEXT_TELEMETRY_DISABLED: "1"
+          BLTI_REFRESH_ENABLED: "false"
+
+      - name: Verification summary
+        run: |
+          echo "## Live Statistical Integration" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Statistical accuracy: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Team records: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Weekly awards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Rivalry calculations: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Missing data protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests during testing: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical retention: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- League publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
