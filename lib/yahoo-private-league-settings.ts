@@ -5,10 +5,12 @@ import { yahooAccessToken } from "./yahoo";
 
 import {
   assertPrivateYahooRetrieval,
+  YAHOO_PRIVATE_ACCESS_POLICY,
 } from "./yahoo-authorized-leagues";
 
 import {
   validateYahooLeagueSettings,
+  YAHOO_SETTINGS_POLICY,
 } from "./yahoo-league-settings";
 
 import {
@@ -48,20 +50,47 @@ export async function retrievePrivateYahooLeagueSettings(
     leagueKey,
   });
 
-  const token =
-    await yahooAccessToken(user.id);
+  const requestBudget = Math.min(
+    YAHOO_SETTINGS_POLICY
+      .maximumFantasyApiRequests,
+
+    YAHOO_PRIVATE_ACCESS_POLICY
+      .maximumRequestsPerPreview,
+
+    budget.status().maximumRequests
+  );
+
+  if (
+    requestBudget < 2 ||
+    budget.status().plannedRequests >
+      requestBudget
+  ) {
+    budget.close();
+
+    throw new Error(
+      "Yahoo settings request budget is insufficient."
+    );
+  }
 
   async function request(
-    path: string
+    path: string,
+    token: string
   ): Promise<unknown> {
     assertPrivateYahooRetrieval(
       leagueKey,
       1
     );
 
-    if (
-      budget.status().requestCount > 0
-    ) {
+    const requestCount =
+      budget.status().requestCount;
+
+    if (requestCount >= requestBudget) {
+      throw new Error(
+        "Yahoo settings request budget exhausted."
+      );
+    }
+
+    if (requestCount > 0) {
       await new Promise<void>(
         resolve =>
           setTimeout(
@@ -146,8 +175,12 @@ export async function retrievePrivateYahooLeagueSettings(
   }
 
   try {
+    const token =
+      await yahooAccessToken(user.id);
+
     const metadata = await request(
-      `league/${leagueKey}`
+      `league/${leagueKey}`,
+      token
     );
 
     if (
@@ -168,7 +201,8 @@ export async function retrievePrivateYahooLeagueSettings(
     }
 
     const settings = await request(
-      `league/${leagueKey}/settings`
+      `league/${leagueKey}/settings`,
+      token
     );
 
     const result =
@@ -209,6 +243,16 @@ export async function retrievePrivateYahooLeagueSettings(
       reconciled.sixPointPassingTouchdownsVerified;
 
     const report = budget.status();
+
+    if (
+      !report.allPlannedRequestsCompleted ||
+      !report.budgetRespected ||
+      report.requestCount > requestBudget
+    ) {
+      throw new Error(
+        "Yahoo settings request verification failed."
+      );
+    }
 
     return {
       ...result,
@@ -255,11 +299,11 @@ export async function retrievePrivateYahooLeagueSettings(
       fantasyApiRequests:
         report.requestCount,
 
-      requestBudget:
-        report.maximumRequests,
+      requestBudget,
 
       requestBudgetRespected:
-        report.budgetRespected,
+        report.budgetRespected &&
+        report.requestCount <= requestBudget,
 
       centralizedBudgetEnforced: true,
 
