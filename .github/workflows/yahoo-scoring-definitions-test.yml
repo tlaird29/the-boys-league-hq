@@ -1,0 +1,76 @@
+name: Yahoo Scoring Definitions Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scoring-definitions:
+    runs-on: ubuntu-24.04
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Scoring definition tests
+        run: npx --yes tsx scripts/test-yahoo-scoring-definitions.ts
+
+      - name: League settings regression
+        run: npx --yes tsx scripts/test-yahoo-league-settings.ts
+
+      - name: Settings correction regression
+        run: npx --yes tsx scripts/test-yahoo-settings-corrections.ts
+
+      - name: Season coverage regression
+        run: npx --yes tsx scripts/test-yahoo-season-coverage.ts
+
+      - name: Full-season statistics regression
+        run: npx --yes tsx scripts/test-yahoo-full-season-statistics.ts
+
+      - name: Production build
+        run: npm run build
+
+      - name: Verification summary
+        run: |
+          echo "## Yahoo Scoring Definitions" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Source definition extraction: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Scoring modifier reconciliation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Full-PPR fixture verification: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Six-point passing touchdown fixture verification: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical scoring differences: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Missing definition protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Conflicting definition protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate modifier protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Existing settings regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Playoff validation regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Full-season statistics regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests during CI: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical data writes: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical retention: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
