@@ -7,7 +7,7 @@ import {
 } from "./yahoo-authorized-leagues";
 
 import {
-  retrievePrivateYahooScoreboard,
+  createPrivateYahooScoreboardSession,
 } from "./yahoo-private-scoreboard";
 
 import {
@@ -51,8 +51,7 @@ export async function retrieveLiveSeasonStatistics(
 
   if (
     requestedCount >
-    LIVE_STATISTICS_POLICY
-      .maximumWeeksPerRequest
+    LIVE_STATISTICS_POLICY.maximumWeeksPerRequest
   ) {
     throw new Error(
       "Select no more than three " +
@@ -60,56 +59,62 @@ export async function retrieveLiveSeasonStatistics(
     );
   }
 
-  const results: LiveWeekResult[] = [];
-  const retrievalIssues: string[] = [];
-  const attemptedWeeks: number[] = [];
-
-  for (
-    let week = startWeek;
-    week <= endWeek;
-    week++
-  ) {
-    attemptedWeeks.push(week);
-
-    try {
-      const scoreboard =
-        await retrievePrivateYahooScoreboard(
-          leagueKey,
-          week
-        );
-
-      if (
-        scoreboard.leagueKey !== leagueKey ||
-        scoreboard.season !== league.season ||
-        scoreboard.week !== week
-      ) {
-        throw new Error(
-          "Retrieved scoreboard identity mismatch."
-        );
-      }
-
-      results.push({
-        week,
-        scoringFinal: scoreboard.scoringFinal,
-        games: scoreboard.games,
-      });
-    } catch {
-      retrievalIssues.push(
-        `Week ${week}: retrieval failed. ` +
-        "Remaining requests were stopped."
-      );
-
-      break;
-    }
-  }
-
-  const statistics =
-    calculateLiveStatistics(results);
-
   const requestedWeeks = Array.from(
     { length: requestedCount },
     (_, index) => startWeek + index
   );
+
+  const results: LiveWeekResult[] = [];
+  const retrievalIssues: string[] = [];
+  const attemptedWeeks: number[] = [];
+
+  const session =
+    await createPrivateYahooScoreboardSession(
+      leagueKey,
+      requestedWeeks
+    );
+
+  try {
+    for (const week of requestedWeeks) {
+      attemptedWeeks.push(week);
+
+      try {
+        const scoreboard =
+          await session.retrieveWeek(week);
+
+        if (
+          scoreboard.leagueKey !== leagueKey ||
+          scoreboard.season !== league.season ||
+          scoreboard.week !== week
+        ) {
+          throw new Error(
+            "Retrieved scoreboard identity mismatch."
+          );
+        }
+
+        results.push({
+          week,
+          scoringFinal:
+            scoreboard.scoringFinal,
+          games: scoreboard.games,
+        });
+      } catch {
+        retrievalIssues.push(
+          `Week ${week}: retrieval failed. ` +
+          "Remaining requests were stopped."
+        );
+
+        break;
+      }
+    }
+  } finally {
+    session.close();
+  }
+
+  const requestStatus = session.status();
+
+  const statistics =
+    calculateLiveStatistics(results);
 
   const unverifiedWeeks =
     requestedWeeks.filter(
@@ -133,6 +138,29 @@ export async function retrieveLiveSeasonStatistics(
       unverifiedWeeks.length === 0,
 
     statistics,
+
+    retrievalEfficiency: {
+      fantasyApiRequests:
+        requestStatus.requestCount,
+
+      previousMaximumRequests:
+        requestedCount * 2,
+
+      optimizedMaximumRequests:
+        requestedCount + 1,
+
+      metadataRequests: 1,
+
+      requestsAvoidedComparedWithPreviousMaximum:
+        requestedCount * 2 -
+        requestStatus.requestCount,
+
+      sequentialRetrieval: true,
+      automaticRetries: false,
+      persistentCache: false,
+      sessionClosed:
+        requestStatus.closed,
+    },
 
     restrictions: {
       commissionerOnly: true,
