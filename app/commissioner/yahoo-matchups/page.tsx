@@ -1,13 +1,23 @@
-
 import Link from "next/link";
+
 import { commissioner } from "../../../lib/server-auth";
+
 import {
-  importYahooScoreboard,
-  type YahooScoreboard,
+  AUTHORIZED_YAHOO_LEAGUES,
+} from "../../../lib/yahoo-authorized-leagues";
+
+import {
+  retrievePrivateYahooScoreboard,
+} from "../../../lib/yahoo-private-scoreboard";
+
+import type {
+  YahooScoreboard,
 } from "../../../lib/yahoo-scoreboard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const fetchCache = "force-no-store";
 export const maxDuration = 60;
 
 type PageProps = {
@@ -15,6 +25,17 @@ type PageProps = {
     league?: string;
     week?: string;
   }>;
+};
+
+const inputStyle = {
+  display: "block",
+  width: "100%",
+  padding: 12,
+  marginTop: 8,
+  borderRadius: 8,
+  border: "1px solid #999",
+  color: "#111",
+  background: "#fff",
 };
 
 export default async function YahooMatchupsPage({
@@ -40,62 +61,117 @@ export default async function YahooMatchupsPage({
 
   const params = await searchParams;
 
-  const leagueKey = params.league?.trim() || "";
-  const week = Number(params.week || "12");
+  const leagueKey =
+    typeof params.league === "string"
+      ? params.league
+      : "";
+
+  const week =
+    typeof params.week === "string"
+      ? Number(params.week)
+      : 12;
 
   let scoreboard: YahooScoreboard | null = null;
   let errorMessage = "";
 
   if (leagueKey) {
     try {
-      scoreboard = await importYahooScoreboard(
-        user.id,
-        leagueKey,
-        week
-      );
+      scoreboard =
+        await retrievePrivateYahooScoreboard(
+          leagueKey,
+          week
+        );
     } catch (error) {
       errorMessage =
         error instanceof Error
           ? error.message
-          : "Yahoo scoreboard retrieval failed.";
+          : "Yahoo retrieval failed.";
     }
   }
 
-  const rankedTeams = scoreboard
-    ? scoreboard.games
-        .flatMap(game => [game.a, game.b])
-        .sort((a, b) => b.points - a.points)
+  const teams = scoreboard
+    ? scoreboard.games.flatMap(
+        game => [game.a, game.b]
+      )
     : [];
 
-  const goat =
-    scoreboard?.scoringFinal
-      ? rankedTeams[0]
-      : null;
+  const rankedTeams = [...teams].sort(
+    (a, b) => b.points - a.points
+  );
 
-  const bum =
-    scoreboard?.scoringFinal
-      ? rankedTeams[rankedTeams.length - 1]
-      : null;
+  const completeAwardCoverage =
+    Boolean(scoreboard?.scoringFinal) &&
+    rankedTeams.length === 10 &&
+    new Set(
+      rankedTeams.map(team => team.key)
+    ).size === 10;
+
+  const highest = completeAwardCoverage
+    ? rankedTeams[0].points
+    : null;
+
+  const lowest = completeAwardCoverage
+    ? rankedTeams[rankedTeams.length - 1].points
+    : null;
+
+  const goats = rankedTeams.filter(
+    team => highest !== null &&
+      team.points === highest
+  );
+
+  const bums = rankedTeams.filter(
+    team => lowest !== null &&
+      team.points === lowest
+  );
+
+  const totalPoints = teams.reduce(
+    (sum, team) => sum + team.points,
+    0
+  );
+
+  const averagePoints = teams.length
+    ? totalPoints / teams.length
+    : null;
 
   return (
     <main className="shell">
       <div className="kicker">
-        THE BOYS • YAHOO INTEGRATION
+        THE BOYS • LIVE YAHOO INTEGRATION
       </div>
 
-      <h1>MATCHUP IMPORTER</h1>
+      <h1>LIVE MATCHUP CENTER</h1>
 
       <p className="muted">
-        Retrieve real Yahoo Fantasy Football
-        matchup scores in a private,
-        read-only preview.
+        Private commissioner access to real
+        THE BOYS fantasy football results.
       </p>
 
       <section
         className="card"
-        style={{ marginTop: 24 }}
+        style={{
+          marginTop: 24,
+          borderLeft: "5px solid #16834b",
+        }}
       >
-        <h2>SELECT LEAGUE AND WEEK</h2>
+        <h2>PRIVATE LIVE RETRIEVAL</h2>
+
+        <p>
+          Read-only Yahoo access is enabled
+          for verified THE BOYS league keys.
+        </p>
+
+        <p className="muted">
+          Matchup data and calculated statistics
+          are not permanently retained or
+          published to league members.
+        </p>
+      </section>
+
+      <section
+        className="card"
+        style={{ marginTop: 20 }}
+      >
+        <h2>SELECT SEASON AND WEEK</h2>
 
         <form
           method="GET"
@@ -106,25 +182,28 @@ export default async function YahooMatchupsPage({
           }}
         >
           <label>
-            <strong>Yahoo League Key</strong>
+            <strong>Fantasy Season</strong>
 
-            <input
+            <select
               name="league"
-              defaultValue={leagueKey}
-              placeholder="Game ID.l.League ID"
+              defaultValue={
+                leagueKey ||
+                AUTHORIZED_YAHOO_LEAGUES[0].leagueKey
+              }
+              style={inputStyle}
               required
-              pattern="[0-9]+[.]l[.][0-9]+"
-              style={{
-                display: "block",
-                width: "100%",
-                padding: 12,
-                marginTop: 8,
-                borderRadius: 8,
-                border: "1px solid #999",
-                background: "transparent",
-                color: "inherit",
-              }}
-            />
+            >
+              {AUTHORIZED_YAHOO_LEAGUES.map(
+                league => (
+                  <option
+                    key={league.leagueKey}
+                    value={league.leagueKey}
+                  >
+                    {league.season} — {league.name}
+                  </option>
+                )
+              )}
+            </select>
           </label>
 
           <label>
@@ -133,16 +212,8 @@ export default async function YahooMatchupsPage({
             <select
               name="week"
               defaultValue={String(week)}
-              style={{
-                display: "block",
-                width: "100%",
-                padding: 12,
-                marginTop: 8,
-                borderRadius: 8,
-                border: "1px solid #999",
-                color: "#111",
-                background: "#fff",
-              }}
+              style={inputStyle}
+              required
             >
               {Array.from(
                 { length: 18 },
@@ -170,35 +241,25 @@ export default async function YahooMatchupsPage({
           className="muted"
           style={{ marginTop: 16 }}
         >
-          Find your league key using
-          the League Discovery page.
+          Only verified THE BOYS seasons
+          appear in this selector.
         </p>
-
-        <Link
-          href="/commissioner/yahoo-leagues"
-          className="button"
-        >
-          FIND MY LEAGUE
-        </Link>
       </section>
 
       {errorMessage && (
         <section
           className="card"
-          style={{ marginTop: 20 }}
+          style={{
+            marginTop: 20,
+            borderLeft: "5px solid #dc2626",
+          }}
         >
-          <div className="label">
-            IMPORT STATUS
-          </div>
-
           <h2>DATA NOT AVAILABLE</h2>
 
           <p>{errorMessage}</p>
 
           <p className="muted">
-            If Yahoo returns HTTP 403,
-            access activation or permissions
-            may still be pending.
+            No official records were saved.
           </p>
         </section>
       )}
@@ -210,20 +271,25 @@ export default async function YahooMatchupsPage({
             style={{ marginTop: 20 }}
           >
             <div className="label">
-              LIVE YAHOO DATA • PRIVATE PREVIEW
+              LIVE DATA • COMMISSIONER ONLY
             </div>
 
-            <h2>{scoreboard.leagueName}</h2>
+            <h2>
+              {scoreboard.season} — WEEK{" "}
+              {scoreboard.week}
+            </h2>
 
             <p>
-              Season {scoreboard.season}
-              {" • "}
-              Week {scoreboard.week}
+              League: {scoreboard.leagueName}
             </p>
 
             <p>
               Matchups retrieved:{" "}
               {scoreboard.games.length}
+            </p>
+
+            <p>
+              Team appearances: {teams.length}
             </p>
 
             <p>
@@ -239,14 +305,93 @@ export default async function YahooMatchupsPage({
               Retrieved:{" "}
               {new Date(
                 scoreboard.retrievedAt
-              ).toLocaleString()}
+              ).toLocaleString(
+                "en-US",
+                {
+                  timeZone: "America/Boise",
+                }
+              )}{" "}
+              Mountain Time
             </p>
 
-            {scoreboard.warnings.map(warning => (
-              <p key={warning}>
-                ⚠️ {warning}
-              </p>
-            ))}
+            {scoreboard.warnings.map(
+              warning => (
+                <p key={warning}>
+                  ⚠️ {warning}
+                </p>
+              )
+            )}
+          </section>
+
+          {completeAwardCoverage && (
+            <div
+              className="grid"
+              style={{ marginTop: 20 }}
+            >
+              <section className="card span6">
+                <div className="label">
+                  LIVE CALCULATION
+                </div>
+
+                <h2>🐐 GOAT OF THE WEEK</h2>
+
+                {goats.map(team => (
+                  <div key={team.key}>
+                    <h3>{team.name}</h3>
+
+                    <strong>
+                      {team.points.toFixed(2)} PTS
+                    </strong>
+                  </div>
+                ))}
+              </section>
+
+              <section className="card span6">
+                <div className="label">
+                  LIVE CALCULATION
+                </div>
+
+                <h2>🗑️ BUM OF THE WEEK</h2>
+
+                {bums.map(team => (
+                  <div key={team.key}>
+                    <h3>{team.name}</h3>
+
+                    <strong>
+                      {team.points.toFixed(2)} PTS
+                    </strong>
+                  </div>
+                ))}
+              </section>
+            </div>
+          )}
+
+          <section
+            className="card"
+            style={{ marginTop: 20 }}
+          >
+            <h2>WEEKLY SCORING SUMMARY</h2>
+
+            <p>
+              Retrieved team points:{" "}
+              <strong>
+                {totalPoints.toFixed(2)}
+              </strong>
+            </p>
+
+            <p>
+              Average retrieved team score:{" "}
+              <strong>
+                {averagePoints === null
+                  ? "Unavailable"
+                  : averagePoints.toFixed(2)}
+              </strong>
+            </p>
+
+            <p className="muted">
+              These calculations reflect only
+              the matchups returned by Yahoo.
+            </p>
           </section>
 
           <div
@@ -255,8 +400,10 @@ export default async function YahooMatchupsPage({
           >
             {scoreboard.games.map(game => (
               <section
-                key={`${game.a.key}-${game.b.key}`}
                 className="card span6"
+                key={
+                  `${game.a.key}-${game.b.key}`
+                }
               >
                 <div className="label">
                   WEEK {game.week}
@@ -265,43 +412,32 @@ export default async function YahooMatchupsPage({
                     : ""}
                 </div>
 
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    gap: 16,
-                    marginTop: 16,
-                  }}
-                >
-                  <strong>{game.a.name}</strong>
+                {[game.a, game.b].map(team => (
+                  <div
+                    key={team.key}
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      gap: 16,
+                      padding: "16px 0",
+                      borderBottom:
+                        "1px solid rgba(128,128,128,0.3)",
+                    }}
+                  >
+                    <strong>{team.name}</strong>
 
-                  <strong>
-                    {game.a.points.toFixed(2)}
-                  </strong>
-                </div>
-
-                <hr />
-
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    gap: 16,
-                  }}
-                >
-                  <strong>{game.b.name}</strong>
-
-                  <strong>
-                    {game.b.points.toFixed(2)}
-                  </strong>
-                </div>
+                    <strong>
+                      {team.points.toFixed(2)}
+                    </strong>
+                  </div>
+                ))}
 
                 <p
                   className="muted"
                   style={{ marginTop: 16 }}
                 >
                   {scoreboard.scoringFinal
-                    ? "Winner by score: "
+                    ? "Higher scoring team: "
                     : "Current leader: "}
 
                   {game.a.points === game.b.points
@@ -314,43 +450,45 @@ export default async function YahooMatchupsPage({
                 <p className="muted">
                   Margin:{" "}
                   {Math.abs(
-                    game.a.points - game.b.points
+                    game.a.points -
+                    game.b.points
                   ).toFixed(2)}
                 </p>
               </section>
             ))}
           </div>
 
-          {goat && bum && (
-            <div
-              className="grid"
-              style={{ marginTop: 20 }}
-            >
-              <section className="card span6">
-                <div className="label">
-                  PREVIEW • GOAT OF THE WEEK
-                </div>
+          <section
+            className="card"
+            style={{ marginTop: 20 }}
+          >
+            <h2>WEEKLY TEAM RANKINGS</h2>
 
-                <h2>🐐 {goat.name}</h2>
+            {rankedTeams.map((team, index) => (
+              <div
+                key={`${team.key}-${index}`}
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  gap: 16,
+                  padding: "12px 0",
+                  borderBottom:
+                    "1px solid rgba(128,128,128,0.3)",
+                }}
+              >
+                <span>
+                  {rankedTeams.findIndex(
+                    entry =>
+                      entry.points === team.points
+                  ) + 1}. {team.name}
+                </span>
 
-                <h3>
-                  {goat.points.toFixed(2)} PTS
-                </h3>
-              </section>
-
-              <section className="card span6">
-                <div className="label">
-                  PREVIEW • BUM OF THE WEEK
-                </div>
-
-                <h2>🗑️ {bum.name}</h2>
-
-                <h3>
-                  {bum.points.toFixed(2)} PTS
-                </h3>
-              </section>
-            </div>
-          )}
+                <strong>
+                  {team.points.toFixed(2)}
+                </strong>
+              </div>
+            ))}
+          </section>
         </>
       )}
 
@@ -358,19 +496,20 @@ export default async function YahooMatchupsPage({
         className="card"
         style={{ marginTop: 20 }}
       >
-        <h2>IMPORT SAFETY</h2>
+        <h2>DATA PROTECTION</h2>
 
         <p className="muted">
-          This preview retrieves Yahoo
-          scoreboard data without saving
-          official league records or
-          publishing newsletters.
+          Permanent historical storage,
+          calculated statistics retention,
+          automatic imports, AI processing,
+          newsletter delivery and league-wide
+          publication remain disabled.
         </p>
 
         <p className="muted">
-          Scores and completion indicators
-          must be validated before they
-          can be used by automated articles.
+          All live calculations are temporary
+          and intended for private commissioner
+          analysis.
         </p>
       </section>
 
@@ -392,6 +531,7 @@ export default async function YahooMatchupsPage({
         <Link
           href="/commissioner/yahoo-status"
           className="button"
+          prefetch={false}
         >
           CONNECTION CHECK
         </Link>
@@ -399,10 +539,26 @@ export default async function YahooMatchupsPage({
         <Link
           href="/commissioner/yahoo-leagues"
           className="button"
+          prefetch={false}
         >
           LEAGUE DISCOVERY
         </Link>
       </div>
+
+      <footer
+        style={{
+          marginTop: 32,
+          padding: "16px 0",
+        }}
+      >
+        <a
+          href="https://fantasy.yahoo.com/"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Fantasy data provided by Yahoo Fantasy
+        </a>
+      </footer>
     </main>
   );
 }
