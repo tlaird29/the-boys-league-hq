@@ -4,10 +4,6 @@ import {
 } from "./yahoo-authorized-leagues";
 
 import {
-  YAHOO_REQUEST_POLICY,
-} from "./yahoo-request-coordinator";
-
-import {
   YAHOO_SETTINGS_POLICY,
 } from "./yahoo-league-settings";
 
@@ -21,14 +17,47 @@ export const YAHOO_BUDGET_REVIEW_POLICY =
     publicationEnabled: false,
   });
 
+export const YAHOO_CENTRAL_BUDGET_POLICY =
+  Object.freeze({
+    version: "1.1.0",
+
+    singleWeekMaximum:
+      YAHOO_PRIVATE_ACCESS_POLICY
+        .maximumRequestsPerPreview,
+
+    settingsMaximum: Math.min(
+      YAHOO_SETTINGS_POLICY
+        .maximumFantasyApiRequests,
+
+      YAHOO_PRIVATE_ACCESS_POLICY
+        .maximumRequestsPerPreview
+    ),
+
+    multiweekMaximum: 4,
+    maximumPreviewWeeks: 3,
+
+    maximumConcurrentRequests: 1,
+    minimumRequestIntervalMs: 500,
+    requestTimeoutMs: 10000,
+
+    automaticRetries: false,
+    fullSeasonEnabled: false,
+    automaticRetrievalEnabled: false,
+    historicalRetention: false,
+    publicationEnabled: false,
+
+    policySource:
+      "application-imposed-safeguards",
+  });
+
 export function assessYahooRequestBudget() {
   const privatePreviewLimit =
     YAHOO_PRIVATE_ACCESS_POLICY
       .maximumRequestsPerPreview;
 
   const existingSessionLimit =
-    YAHOO_REQUEST_POLICY
-      .maximumRequestsPerSession;
+    YAHOO_CENTRAL_BUDGET_POLICY
+      .multiweekMaximum;
 
   const settingsRequestLimit =
     YAHOO_SETTINGS_POLICY
@@ -107,40 +136,6 @@ export function assertYahooFullSeasonBudget(
     "and permitted-use verification."
   );
 }
-
-export const YAHOO_CENTRAL_BUDGET_POLICY =
-  Object.freeze({
-    version: "1.0.1",
-
-    singleWeekMaximum:
-      YAHOO_PRIVATE_ACCESS_POLICY
-        .maximumRequestsPerPreview,
-
-    settingsMaximum:
-      YAHOO_PRIVATE_ACCESS_POLICY
-        .maximumRequestsPerPreview,
-
-    multiweekMaximum:
-      YAHOO_REQUEST_POLICY
-        .maximumRequestsPerSession,
-
-    maximumPreviewWeeks:
-      YAHOO_REQUEST_POLICY
-        .maximumWeeksPerRequest,
-
-    maximumConcurrentRequests: 1,
-    minimumRequestIntervalMs: 500,
-    requestTimeoutMs: 10000,
-
-    automaticRetries: false,
-    fullSeasonEnabled: false,
-    automaticRetrievalEnabled: false,
-    historicalRetention: false,
-    publicationEnabled: false,
-
-    policySource:
-      "application-imposed-safeguards",
-  });
 
 export type YahooBudgetMode =
   | "single-week"
@@ -275,20 +270,21 @@ export function createYahooRequestBudget(
   const attemptedPaths = new Set<string>();
 
   let activePath: string | null = null;
+  let activeStartedAt: number | null = null;
+
   let requestCount = 0;
   let completedCount = 0;
   let metadataCompleted = false;
   let stopped = false;
   let closed = false;
+
   let lastCompletedAt: number | null = null;
 
   function begin(
     path: string,
     timestamp = Date.now()
   ) {
-    if (
-      !Number.isFinite(timestamp)
-    ) {
+    if (!Number.isFinite(timestamp)) {
       throw new Error(
         "Invalid request timestamp."
       );
@@ -345,8 +341,10 @@ export function createYahooRequestBudget(
     }
 
     attemptedPaths.add(path);
+
     requestCount++;
     activePath = path;
+    activeStartedAt = timestamp;
   }
 
   function complete(
@@ -362,10 +360,15 @@ export function createYahooRequestBudget(
       );
     }
 
+    const startedAt = activeStartedAt;
+
     activePath = null;
+    activeStartedAt = null;
 
     if (
       !Number.isFinite(timestamp) ||
+      startedAt === null ||
+      timestamp < startedAt ||
       !succeeded ||
       closed ||
       stopped

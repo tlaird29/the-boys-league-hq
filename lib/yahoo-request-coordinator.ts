@@ -1,9 +1,9 @@
 import {
-  assertPrivateYahooRetrieval,
-} from "./yahoo-authorized-leagues";
+  createYahooRequestBudget,
+} from "./yahoo-request-budget";
 
 export const YAHOO_REQUEST_POLICY = Object.freeze({
-  version: "1.0.0",
+  version: "1.1.0",
   maximumWeeksPerRequest: 3,
   maximumRequestsPerSession: 4,
   maximumConcurrentRequests: 1,
@@ -35,21 +35,14 @@ export function createYahooRequestCoordinator(
     );
   }
 
-  const authorizedWeeks = new Set(weeks);
-
-  if (authorizedWeeks.size !== weeks.length) {
-    throw new Error(
-      "Duplicate requested weeks."
-    );
-  }
-
-  for (const week of weeks) {
-    assertPrivateYahooRetrieval(
-      leagueKey,
-      week,
-      now
-    );
-  }
+  const budget = createYahooRequestBudget({
+    mode: weeks.length === 1
+      ? "single-week"
+      : "multiweek",
+    leagueKey,
+    weeks,
+    now,
+  });
 
   const metadataPath =
     `league/${leagueKey}`;
@@ -64,7 +57,6 @@ export function createYahooRequestCoordinator(
 
   const requestedPaths = new Set<string>();
 
-  let requestCount = 0;
   let metadataRetrieved = false;
   let active = false;
   let stopped = false;
@@ -104,20 +96,14 @@ export function createYahooRequestCoordinator(
       );
     }
 
-    if (
-      requestCount >=
-      YAHOO_REQUEST_POLICY
-        .maximumRequestsPerSession
-    ) {
-      throw new Error(
-        "Yahoo request budget exhausted."
-      );
-    }
-
     active = true;
 
+    let requestStarted = false;
+
     try {
-      if (requestCount > 0) {
+      if (
+        budget.status().requestCount > 0
+      ) {
         await new Promise<void>(
           resolve =>
             setTimeout(
@@ -134,7 +120,9 @@ export function createYahooRequestCoordinator(
         );
       }
 
-      requestCount++;
+      budget.begin(path);
+      requestStarted = true;
+
       requestedPaths.add(path);
 
       const result = await transport(path);
@@ -145,13 +133,22 @@ export function createYahooRequestCoordinator(
         );
       }
 
+      budget.complete(path, true);
+      requestStarted = false;
+
       if (path === metadataPath) {
         metadataRetrieved = true;
       }
 
       return result;
     } catch (error) {
+      if (requestStarted) {
+        budget.complete(path, false);
+      }
+
       stopped = true;
+      budget.close();
+
       throw error;
     } finally {
       active = false;
@@ -160,21 +157,44 @@ export function createYahooRequestCoordinator(
 
   function close() {
     closed = true;
+    budget.close();
     requestedPaths.clear();
   }
 
   function status() {
+    const report = budget.status();
+
     return {
-      requestCount,
+      requestCount:
+        report.requestCount,
+
       maximumRequests:
-        YAHOO_REQUEST_POLICY
-          .maximumRequestsPerSession,
+        report.maximumRequests,
+
       metadataRetrieved,
       active,
       stopped,
       closed,
+
       persistentCache: false,
       databaseWrites: 0,
+
+      centralizedBudgetEnforced: true,
+
+      budgetRespected:
+        report.budgetRespected,
+
+      plannedRequests:
+        report.plannedRequests,
+
+      completedRequests:
+        report.completedCount,
+
+      allPlannedRequestsCompleted:
+        report.allPlannedRequestsCompleted,
+
+      automaticRetries: false,
+      historicalRetention: false,
     };
   }
 

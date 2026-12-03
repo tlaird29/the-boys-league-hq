@@ -5,18 +5,21 @@ import { yahooAccessToken } from "./yahoo";
 
 import {
   assertPrivateYahooRetrieval,
-  YAHOO_PRIVATE_ACCESS_POLICY,
 } from "./yahoo-authorized-leagues";
 
 import {
   validateYahooLeagueSettings,
-  YAHOO_SETTINGS_POLICY,
 } from "./yahoo-league-settings";
 
 import {
   extractYahooStatDefinitions,
   reconcileYahooScoringDefinitions,
 } from "./yahoo-scoring-definitions";
+
+import {
+  createYahooRequestBudget,
+  YAHOO_CENTRAL_BUDGET_POLICY,
+} from "./yahoo-request-budget";
 
 import { field } from "./season-analysis";
 
@@ -35,224 +38,241 @@ export async function retrievePrivateYahooLeagueSettings(
   }
 
   const authorized =
-    assertPrivateYahooRetrieval(leagueKey, 1);
+    assertPrivateYahooRetrieval(
+      leagueKey,
+      1
+    );
+
+  const budget = createYahooRequestBudget({
+    mode: "league-settings",
+    leagueKey,
+  });
 
   const token =
     await yahooAccessToken(user.id);
 
-  const allowedPaths = new Set([
-    `league/${leagueKey}`,
-    `league/${leagueKey}/settings`,
-  ]);
-
-  const requestedPaths = new Set<string>();
-
-  const requestBudget = Math.min(
-    YAHOO_SETTINGS_POLICY.maximumFantasyApiRequests,
-    YAHOO_PRIVATE_ACCESS_POLICY.maximumRequestsPerPreview
-  );
-
-  let requestCount = 0;
-
   async function request(
     path: string
   ): Promise<unknown> {
-    if (!allowedPaths.has(path)) {
-      throw new Error(
-        "Unauthorized Yahoo settings request."
-      );
-    }
-
-    if (requestedPaths.has(path)) {
-      throw new Error(
-        "Duplicate Yahoo settings request."
-      );
-    }
-
-    if (requestCount >= requestBudget) {
-      throw new Error(
-        "Yahoo request budget exhausted."
-      );
-    }
-
-    assertPrivateYahooRetrieval(leagueKey, 1);
-
-    if (requestCount > 0) {
-      await new Promise<void>(
-        resolve => setTimeout(resolve, 500)
-      );
-    }
-
-    requestedPaths.add(path);
-    requestCount++;
-
-    const url = new URL(BASE_URL + path);
-
-    url.searchParams.set("format", "json");
-
-    let response: Response;
-
-    try {
-      response = await fetch(url, {
-        method: "GET",
-
-        headers: {
-          Authorization: `Bearer ${token}`,
-          Accept: "application/json",
-        },
-
-        cache: "no-store",
-        redirect: "error",
-
-        signal: AbortSignal.timeout(10000),
-      });
-    } catch {
-      throw new Error(
-        "Yahoo settings request could not be completed."
-      );
-    }
-
-    if (response.status === 429) {
-      throw new Error(
-        "Yahoo rate limit reached. " +
-        "Wait before requesting another season."
-      );
-    }
-
-    if (!response.ok) {
-      throw new Error(
-        `Yahoo settings API returned HTTP ${response.status}.`
-      );
-    }
-
-    const payload: unknown =
-      await response.json();
+    assertPrivateYahooRetrieval(
+      leagueKey,
+      1
+    );
 
     if (
-      !payload ||
-      typeof payload !== "object" ||
-      !("fantasy_content" in payload)
+      budget.status().requestCount > 0
     ) {
-      throw new Error(
-        "Unexpected Yahoo settings response."
+      await new Promise<void>(
+        resolve =>
+          setTimeout(
+            resolve,
+            YAHOO_CENTRAL_BUDGET_POLICY
+              .minimumRequestIntervalMs
+          )
       );
     }
 
-    return payload;
+    budget.begin(path);
+
+    try {
+      const url = new URL(
+        BASE_URL + path
+      );
+
+      url.searchParams.set(
+        "format",
+        "json"
+      );
+
+      let response: Response;
+
+      try {
+        response = await fetch(url, {
+          method: "GET",
+
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/json",
+          },
+
+          cache: "no-store",
+          redirect: "error",
+
+          signal: AbortSignal.timeout(
+            YAHOO_CENTRAL_BUDGET_POLICY
+              .requestTimeoutMs
+          ),
+        });
+      } catch {
+        throw new Error(
+          "Yahoo settings request could not be completed."
+        );
+      }
+
+      if (response.status === 429) {
+        throw new Error(
+          "Yahoo rate limit reached. " +
+          "Wait before requesting another season."
+        );
+      }
+
+      if (!response.ok) {
+        throw new Error(
+          `Yahoo settings API returned HTTP ${response.status}.`
+        );
+      }
+
+      const payload: unknown =
+        await response.json();
+
+      if (
+        !payload ||
+        typeof payload !== "object" ||
+        !("fantasy_content" in payload)
+      ) {
+        throw new Error(
+          "Unexpected Yahoo settings response."
+        );
+      }
+
+      budget.complete(path, true);
+
+      return payload;
+    } catch (error) {
+      budget.complete(path, false);
+
+      throw error;
+    }
   }
 
-  const metadata = await request(
-    `league/${leagueKey}`
-  );
-
-  if (
-    field(metadata, "league_key") !==
-      authorized.leagueKey ||
-    Number(field(metadata, "season")) !==
-      authorized.season ||
-    field(metadata, "name")
-      ?.trim()
-      .toUpperCase() !==
-      authorized.name.toUpperCase()
-  ) {
-    throw new Error(
-      "Yahoo league identity could not be verified."
-    );
-  }
-
-  const settings = await request(
-    `league/${leagueKey}/settings`
-  );
-
-  const result =
-    validateYahooLeagueSettings(
-      leagueKey,
-      metadata,
-      settings
+  try {
+    const metadata = await request(
+      `league/${leagueKey}`
     );
 
-  const extracted =
-    extractYahooStatDefinitions(settings);
+    if (
+      field(metadata, "league_key") !==
+        authorized.leagueKey ||
 
-  const reconciled =
-    reconcileYahooScoringDefinitions(
-      result.scoring.modifiers,
-      extracted.definitions
+      Number(field(metadata, "season")) !==
+        authorized.season ||
+
+      field(metadata, "name")
+        ?.trim()
+        .toUpperCase() !==
+        authorized.name.toUpperCase()
+    ) {
+      throw new Error(
+        "Yahoo league identity could not be verified."
+      );
+    }
+
+    const settings = await request(
+      `league/${leagueKey}/settings`
     );
 
-  const extractionClean =
-    extracted.invalidEntries === 0 &&
-    result.scoring.invalidEntries === 0 &&
-    result.scoring.uniqueScoringModifiers;
+    const result =
+      validateYahooLeagueSettings(
+        leagueKey,
+        metadata,
+        settings
+      );
 
-  const sourceDefinitionsAvailable =
-    extracted.definitions.length > 0;
+    const extracted =
+      extractYahooStatDefinitions(settings);
 
-  const allDefinitionsVerified =
-    extractionClean &&
-    sourceDefinitionsAvailable &&
-    reconciled.allModifierDefinitionsReconciled;
+    const reconciled =
+      reconcileYahooScoringDefinitions(
+        result.scoring.modifiers,
+        extracted.definitions
+      );
 
-  const fullPprVerified =
-    extractionClean &&
-    reconciled.fullPprVerified;
+    const extractionClean =
+      extracted.invalidEntries === 0 &&
+      result.scoring.invalidEntries === 0 &&
+      result.scoring.uniqueScoringModifiers;
 
-  const sixPointPassingTouchdownsVerified =
-    extractionClean &&
-    reconciled.sixPointPassingTouchdownsVerified;
+    const sourceDefinitionsAvailable =
+      extracted.definitions.length > 0;
 
-  return {
-    ...result,
+    const allDefinitionsVerified =
+      extractionClean &&
+      sourceDefinitionsAvailable &&
+      reconciled.allModifierDefinitionsReconciled;
 
-    scoringDefinitions: {
-      ...reconciled,
+    const fullPprVerified =
+      extractionClean &&
+      reconciled.fullPprVerified;
 
-      source:
-        "live-yahoo-league-settings" as const,
+    const sixPointPassingTouchdownsVerified =
+      extractionClean &&
+      reconciled.sixPointPassingTouchdownsVerified;
 
-      sourceDefinitionsAvailable,
+    const report = budget.status();
 
-      definitionCount:
-        extracted.definitions.length,
+    return {
+      ...result,
 
-      definitionContainerCount:
-        extracted.containerCount,
+      scoringDefinitions: {
+        ...reconciled,
 
-      invalidDefinitionEntries:
-        extracted.invalidEntries,
+        source:
+          "live-yahoo-league-settings" as const,
 
-      allDefinitionsVerified,
+        sourceDefinitionsAvailable,
 
-      fullPprVerified,
+        definitionCount:
+          extracted.definitions.length,
 
-      sixPointPassingTouchdownsVerified,
+        definitionContainerCount:
+          extracted.containerCount,
 
-      expectedCoreScoringVerified:
-        fullPprVerified &&
-        sixPointPassingTouchdownsVerified,
+        invalidDefinitionEntries:
+          extracted.invalidEntries,
 
-      liveYahooEvidenceVerified:
         allDefinitionsVerified,
 
-      additionalFantasyApiRequests: 0,
+        fullPprVerified,
 
-      historicalRetention: false,
-      publicationEnabled: false,
-    },
+        sixPointPassingTouchdownsVerified,
 
-    retrievedAt: new Date().toISOString(),
+        expectedCoreScoringVerified:
+          fullPprVerified &&
+          sixPointPassingTouchdownsVerified,
 
-    fantasyApiRequests: requestCount,
+        liveYahooEvidenceVerified:
+          allDefinitionsVerified,
 
-    requestBudget,
+        additionalFantasyApiRequests: 0,
 
-    requestBudgetRespected:
-      requestCount <= requestBudget,
+        historicalRetention: false,
+        publicationEnabled: false,
+      },
 
-    automaticRetries: false,
+      retrievedAt:
+        new Date().toISOString(),
 
-    persistentCache: false,
+      fantasyApiRequests:
+        report.requestCount,
 
-    historicalDataWrites: 0,
-  };
+      requestBudget:
+        report.maximumRequests,
+
+      requestBudgetRespected:
+        report.budgetRespected,
+
+      centralizedBudgetEnforced: true,
+
+      allPlannedRequestsCompleted:
+        report.allPlannedRequestsCompleted,
+
+      automaticRetries: false,
+
+      persistentCache: false,
+
+      historicalDataWrites: 0,
+    };
+  } finally {
+    budget.close();
+  }
 }
