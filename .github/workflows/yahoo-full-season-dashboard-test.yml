@@ -1,0 +1,172 @@
+name: Yahoo Full Season Dashboard Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  full-season-dashboard:
+    runs-on: ubuntu-24.04
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Coverage regression
+        run: npx --yes tsx scripts/test-yahoo-season-coverage.ts
+
+      - name: Statistical regression
+        run: npx --yes tsx scripts/test-yahoo-full-season-statistics.ts
+
+      - name: Dashboard policy checks
+        run: |
+          node <<'JS'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+
+          const source = fs.readFileSync(
+            "app/commissioner/yahoo-full-season/page.tsx",
+            "utf8"
+          );
+
+          assert.ok(
+            source.includes("await commissioner()")
+          );
+
+          assert.ok(
+            source.includes('dynamic = "force-dynamic"')
+          );
+
+          assert.ok(
+            source.includes('fetchCache = "force-no-store"')
+          );
+
+          assert.ok(
+            source.includes("createSeasonCoveragePlan")
+          );
+
+          assert.ok(
+            source.includes("getAuthorizedYahooLeague")
+          );
+
+          assert.ok(
+            source.includes("PLANNED COVERAGE")
+          );
+
+          assert.ok(
+            source.includes("Full-season live retrieval")
+          );
+
+          assert.ok(
+            source.includes("DISABLED")
+          );
+
+          assert.ok(
+            !source.includes("yahooAccessToken")
+          );
+
+          assert.ok(
+            !source.includes("retrievePrivateYahooScoreboard")
+          );
+
+          assert.ok(
+            !source.includes("createPrivateYahooScoreboardSession")
+          );
+
+          assert.ok(
+            !source.includes("localStorage")
+          );
+
+          assert.ok(
+            !source.includes("sessionStorage")
+          );
+
+          assert.ok(
+            source.includes("https://fantasy.yahoo.com/")
+          );
+
+          console.log("PASS: Dashboard policy checks");
+          JS
+
+      - name: Production build
+        run: npm run build
+
+      - name: Start production server
+        run: |
+          npm run start -- --port 3100 > /tmp/full-season-server.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://localhost:3100/login > /dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/full-season-server.log
+          exit 1
+
+      - name: Unauthorized dashboard protection
+        run: |
+          curl -fsS \
+            "http://localhost:3100/commissioner/yahoo-full-season" \
+            > /tmp/full-season-private.html
+
+          grep -q "SIGN IN REQUIRED" \
+            /tmp/full-season-private.html
+
+          if grep -q 'data-testid="season-coverage-summary"' \
+            /tmp/full-season-private.html; then
+            echo "Unauthorized season coverage exposed"
+            exit 1
+          fi
+
+          curl -fsS \
+            "http://localhost:3100/commissioner/yahoo-full-season?league=470.l.90718&start=1&regularEnd=14&championship=17&completed=12" \
+            > /tmp/full-season-query.html
+
+          grep -q "SIGN IN REQUIRED" \
+            /tmp/full-season-query.html
+
+          if grep -q 'data-testid="season-coverage-summary"' \
+            /tmp/full-season-query.html; then
+            echo "Unauthorized query exposed season coverage"
+            exit 1
+          fi
+
+          echo "PASS: Unauthorized dashboard access blocked"
+
+      - name: Verification summary
+        run: |
+          echo "## Full Season Dashboard" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Coverage regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Statistical regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Dashboard policy checks: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unauthorized access protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical storage: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Automatic retrieval: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- League publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
