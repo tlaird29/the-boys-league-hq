@@ -6,7 +6,7 @@ import {
 
 export const YAHOO_PLAYOFF_EXTRACTION_POLICY =
   Object.freeze({
-    version: "1.0.0",
+    version: "1.1.0",
     sourceSchemaVerified: false,
     requireExplicitLeagueIdentity: true,
     requireExplicitWeek: true,
@@ -22,8 +22,6 @@ export const YAHOO_PLAYOFF_EXTRACTION_POLICY =
   });
 
 type JsonObject = Record<string, unknown>;
-
-type Scalar = string | number;
 
 function object(
   value: unknown
@@ -60,7 +58,6 @@ function collectObjects(
     const record = current as JsonObject;
 
     output.push(record);
-
     Object.values(record).forEach(walk);
   }
 
@@ -78,7 +75,7 @@ function scalarValues(
       collectObjects(value)
         .map(record => record[key])
         .filter(
-          (entry): entry is Scalar =>
+          (entry): entry is string | number =>
             typeof entry === "string" ||
             typeof entry === "number"
         )
@@ -112,9 +109,7 @@ function directScalar(
     return null;
   }
 
-  const normalized = String(entry).trim();
-
-  return normalized || null;
+  return String(entry).trim() || null;
 }
 
 function parseScore(
@@ -155,6 +150,72 @@ function namedObjects(
   }
 
   return results;
+}
+
+function verifyCompletion(
+  raw: JsonObject
+) {
+  const hasStatus =
+    Object.prototype.hasOwnProperty.call(
+      raw,
+      "status"
+    );
+
+  const hasCompletedFlag =
+    Object.prototype.hasOwnProperty.call(
+      raw,
+      "is_completed"
+    );
+
+  const status =
+    directScalar(raw, "status");
+
+  const completedFlag =
+    directScalar(raw, "is_completed");
+
+  const positiveEvidence =
+    status === "postevent" ||
+    completedFlag === "1";
+
+  const conflictingEvidence =
+    (
+      hasStatus &&
+      status !== "postevent"
+    ) ||
+    (
+      hasCompletedFlag &&
+      completedFlag !== "1"
+    );
+
+  const completed =
+    positiveEvidence &&
+    !conflictingEvidence;
+
+  let issue: string | null = null;
+
+  if (!completed) {
+    if (
+      positiveEvidence &&
+      conflictingEvidence
+    ) {
+      issue =
+        "conflicting completion indicators.";
+    } else if (
+      !hasStatus &&
+      !hasCompletedFlag
+    ) {
+      issue =
+        "completion indicators are missing.";
+    } else {
+      issue =
+        "completed scoring is unverified.";
+    }
+  }
+
+  return {
+    completed,
+    issue,
+  };
 }
 
 export type YahooPostseasonWeekInput = {
@@ -281,8 +342,10 @@ export function extractYahooPostseasonWeek(
     ) {
       bracket = "championship";
     } else if (
-      (playoffFlag === "0" ||
-        playoffFlag === "1") &&
+      (
+        playoffFlag === "0" ||
+        playoffFlag === "1"
+      ) &&
       consolationFlag === "1"
     ) {
       bracket = "consolation";
@@ -290,34 +353,36 @@ export function extractYahooPostseasonWeek(
 
     if (bracket === "unknown") {
       issues.push(
-        `${label}: explicit bracket evidence is missing.`
+        `${label}: explicit bracket evidence is missing or invalid.`
       );
     }
 
-    const status =
-      directScalar(raw, "status");
-
-    const completedFlag =
-      directScalar(raw, "is_completed");
+    const completion =
+      verifyCompletion(raw);
 
     const completed =
-      status === "postevent" &&
-      completedFlag === "1";
+      completion.completed;
 
-    if (!completed) {
+    if (completion.issue) {
       issues.push(
-        `${label}: completed scoring is unverified.`
+        `${label}: ${completion.issue}`
       );
     }
 
+    // Yahoo may place teams inside numbered
+    // objects rather than a direct teams property.
+    // Search the entire matchup, matching the
+    // established season-analysis parser.
+
     const rawTeams = namedObjects(
-      raw.teams,
+      raw,
       "team"
     );
 
     if (rawTeams.length !== 2) {
       issues.push(
-        `${label}: exactly two teams are required.`
+        `${label}: exactly two teams are required; ` +
+        `${rawTeams.length} team objects found.`
       );
 
       continue;
@@ -353,11 +418,55 @@ export function extractYahooPostseasonWeek(
         !key.startsWith(prefix) ||
         !/^\d+$/.test(
           key.slice(prefix.length)
-        ) ||
-        score === null
+        )
       ) {
         issues.push(
-          `${label}: invalid team identity or actual score.`
+          `${label}: invalid or missing team identity.`
+        );
+
+        continue;
+      }
+
+      if (score === null) {
+        issues.push(
+          `${label}: invalid or missing actual score.`
+        );
+
+        continue;
+      }
+
+      const coverageTypes =
+        scalarValues(
+          points[0],
+          "coverage_type"
+        );
+
+      if (
+        coverageTypes.length > 0 &&
+        (
+          coverageTypes.length !== 1 ||
+          coverageTypes[0] !== "week"
+        )
+      ) {
+        issues.push(
+          `${label}: actual score coverage is not weekly.`
+        );
+
+        continue;
+      }
+
+      const scoreWeeks =
+        scalarValues(points[0], "week");
+
+      if (
+        scoreWeeks.length > 0 &&
+        (
+          scoreWeeks.length !== 1 ||
+          scoreWeeks[0] !== String(input.week)
+        )
+      ) {
+        issues.push(
+          `${label}: actual score week conflicts with matchup week.`
         );
 
         continue;
@@ -405,7 +514,7 @@ export function extractYahooPostseasonWeek(
       officialWinnerTeamKey === null
     ) {
       issues.push(
-        `${label}: official winner evidence is missing.`
+        `${label}: official winner evidence is missing or invalid.`
       );
     }
 
