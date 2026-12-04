@@ -36,6 +36,30 @@ export default async function CommissionerPage() {
     );
   }
 
+  const sections = COMMISSIONER_SECTIONS.map(
+    section =>
+      section.title === "YAHOO INTEGRATION"
+        ? {
+            ...section,
+            links: section.links.some(
+              tool =>
+                tool.href ===
+                "/commissioner/career-statistics"
+            )
+              ? section.links
+              : [
+                  ...section.links,
+                  {
+                    label: "Career Statistics",
+                    href: "/commissioner/career-statistics",
+                    description:
+                      "Review fictional lifetime manager records, championships, scoring leaders, awards and head-to-head rivalries.",
+                  },
+                ],
+          }
+        : section
+  );
+
   return (
     <main className="shell commissioner-hq">
 
@@ -107,6 +131,14 @@ export default async function CommissionerPage() {
         </Link>
 
         <Link
+          href="/commissioner/career-statistics"
+          className="button"
+          prefetch={false}
+        >
+          CAREER STATISTICS
+        </Link>
+
+        <Link
           href="/commissioner/system"
           className="button"
         >
@@ -114,7 +146,7 @@ export default async function CommissionerPage() {
         </Link>
       </nav>
 
-      {COMMISSIONER_SECTIONS.map(section => (
+      {sections.map(section => (
         <section
           key={section.title}
           className="commissioner-section"
