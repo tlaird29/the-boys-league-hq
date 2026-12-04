@@ -1,0 +1,572 @@
+name: Historical Manager Review Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  manager-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install isolated test runner
+        run: npm install --no-save --package-lock=false --no-audit --no-fund tsx@4.19.3
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Existing manager reconciliation regression
+        run: ./node_modules/.bin/tsx scripts/test-historical-manager-reconciliation.ts
+
+      - name: Manager review demonstration tests
+        run: |
+          cat > scripts/.test-manager-review-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            runHistoricalManagerReviewDemo,
+            MANAGER_REVIEW_POLICY,
+            MANAGER_REVIEW_OPTIONS,
+          } from "../lib/historical-manager-review-demo";
+
+          import {
+            ACTIVE_MANAGERS,
+          } from "../lib/league-managers";
+
+          import {
+            COMMISSIONER_SECTIONS,
+            WEBSITE_NAVIGATION,
+          } from "../lib/website-directory";
+
+          const valid =
+            runHistoricalManagerReviewDemo("valid");
+
+          assert.equal(valid.verified, true);
+
+          assert.equal(
+            valid.verifiedSeasonCount,
+            7
+          );
+
+          assert.equal(
+            valid.expectedTeamAssignments,
+            70
+          );
+
+          assert.equal(
+            valid.resolvedTeamAssignments,
+            70
+          );
+
+          assert.equal(
+            valid.unresolvedTeams,
+            0
+          );
+
+          assert.equal(
+            valid.careers.length,
+            13
+          );
+
+          assert.equal(
+            valid.activeManagerCareers.length,
+            10
+          );
+
+          assert.equal(
+            valid.formerManagerCareers.length,
+            3
+          );
+
+          assert.equal(
+            valid.careers.reduce(
+              (total, manager) =>
+                total + manager.seasonsPlayed,
+              0
+            ),
+            70
+          );
+
+          assert.ok(
+            valid.formerManagerCareers.every(
+              manager =>
+                !manager.activeManager &&
+                manager.seasonsPlayed === 1
+            )
+          );
+
+          assert.equal(
+            valid.issues.length,
+            0
+          );
+
+          console.log(
+            "PASS: Seven seasons and 70 assignments reconciled"
+          );
+
+          const unresolved =
+            runHistoricalManagerReviewDemo(
+              "unresolved"
+            );
+
+          assert.equal(
+            unresolved.verified,
+            false
+          );
+
+          assert.equal(
+            unresolved.unresolvedTeams,
+            1
+          );
+
+          assert.equal(
+            unresolved.resolvedTeamAssignments,
+            69
+          );
+
+          assert.equal(
+            unresolved.careers.length,
+            0
+          );
+
+          assert.equal(
+            unresolved.careerAggregationReady,
+            false
+          );
+
+          const unresolvedAudit =
+            unresolved.seasonAudits.find(
+              audit => audit.season === 2026
+            );
+
+          assert.ok(unresolvedAudit);
+
+          const suggestedManagerId =
+            unresolvedAudit.unresolved[0]
+              .suggestedManagerId;
+
+          assert.ok(suggestedManagerId);
+
+          console.log(
+            "PASS: Ambiguous identity requires review"
+          );
+
+          const confirmed =
+            runHistoricalManagerReviewDemo(
+              "unresolved",
+              suggestedManagerId
+            );
+
+          assert.equal(
+            confirmed.confirmationAccepted,
+            true
+          );
+
+          assert.equal(
+            confirmed.verified,
+            true
+          );
+
+          assert.equal(
+            confirmed.resolvedTeamAssignments,
+            70
+          );
+
+          assert.equal(
+            confirmed.unresolvedTeams,
+            0
+          );
+
+          const confirmedAudit =
+            confirmed.seasonAudits.find(
+              audit => audit.season === 2026
+            );
+
+          assert.ok(confirmedAudit);
+
+          assert.ok(
+            confirmedAudit.resolved.some(
+              team =>
+                team.managerId ===
+                  suggestedManagerId &&
+                team.verifiedBy ===
+                  "confirmed-team"
+            )
+          );
+
+          console.log(
+            "PASS: Fictional confirmation resolves identity"
+          );
+
+          const wrongManager =
+            ACTIVE_MANAGERS.find(
+              manager =>
+                manager.id !==
+                suggestedManagerId
+            );
+
+          assert.ok(wrongManager);
+
+          const incorrect =
+            runHistoricalManagerReviewDemo(
+              "unresolved",
+              wrongManager.id
+            );
+
+          assert.equal(
+            incorrect.confirmationRejected,
+            true
+          );
+
+          assert.equal(
+            incorrect.confirmationAccepted,
+            false
+          );
+
+          assert.equal(
+            incorrect.verified,
+            false
+          );
+
+          assert.equal(
+            incorrect.careers.length,
+            0
+          );
+
+          console.log(
+            "PASS: Incorrect fictional confirmation rejected"
+          );
+
+          const duplicate =
+            runHistoricalManagerReviewDemo(
+              "duplicate"
+            );
+
+          assert.equal(
+            duplicate.verified,
+            false
+          );
+
+          assert.equal(
+            duplicate.careers.length,
+            0
+          );
+
+          assert.ok(
+            duplicate.issues.some(
+              issue =>
+                issue.includes(
+                  "multiple teams"
+                )
+            )
+          );
+
+          console.log(
+            "PASS: Duplicate manager rejected"
+          );
+
+          const missing =
+            runHistoricalManagerReviewDemo(
+              "missing-season"
+            );
+
+          assert.equal(
+            missing.verified,
+            false
+          );
+
+          assert.deepEqual(
+            missing.missingSeasons,
+            [2022]
+          );
+
+          assert.equal(
+            missing.verifiedSeasonCount,
+            6
+          );
+
+          assert.equal(
+            missing.careers.length,
+            0
+          );
+
+          console.log(
+            "PASS: Missing historical season blocks careers"
+          );
+
+          const results = [
+            valid,
+            unresolved,
+            confirmed,
+            incorrect,
+            duplicate,
+            missing,
+          ];
+
+          for (const result of results) {
+            assert.equal(
+              result.fictionalDataOnly,
+              true
+            );
+
+            assert.equal(
+              result.actualHistoricalOwnershipVerified,
+              false
+            );
+
+            assert.equal(
+              result.productionCareerAggregationEnabled,
+              false
+            );
+
+            assert.equal(
+              result.persistentConfirmationsEnabled,
+              false
+            );
+
+            assert.equal(
+              result.historicalRetentionEnabled,
+              false
+            );
+
+            assert.equal(
+              result.liveRetrievalEnabled,
+              false
+            );
+
+            assert.equal(
+              result.publicationEnabled,
+              false
+            );
+
+            assert.equal(
+              result.yahooRequests,
+              0
+            );
+
+            assert.equal(
+              result.databaseWrites,
+              0
+            );
+          }
+
+          const freshReview =
+            runHistoricalManagerReviewDemo(
+              "unresolved"
+            );
+
+          assert.equal(
+            freshReview.unresolvedTeams,
+            1
+          );
+
+          assert.equal(
+            freshReview.confirmationAccepted,
+            false
+          );
+
+          assert.equal(
+            MANAGER_REVIEW_POLICY
+              .persistentConfirmationsEnabled,
+            false
+          );
+
+          assert.equal(
+            MANAGER_REVIEW_OPTIONS.length,
+            13
+          );
+
+          const yahooSection =
+            COMMISSIONER_SECTIONS.find(
+              section =>
+                section.title ===
+                "YAHOO INTEGRATION"
+            );
+
+          assert.ok(yahooSection);
+
+          assert.ok(
+            yahooSection.links.some(
+              link =>
+                link.href ===
+                "/commissioner/manager-identities"
+            )
+          );
+
+          assert.equal(
+            WEBSITE_NAVIGATION.length,
+            10
+          );
+
+          assert.ok(
+            !WEBSITE_NAVIGATION.some(
+              link =>
+                link.href ===
+                "/commissioner/manager-identities"
+            )
+          );
+
+          console.log(
+            "PASS: Commissioner navigation"
+          );
+
+          console.log(
+            "PASS: Confirmations are not persisted"
+          );
+
+          console.log(
+            "PASS: Production restrictions preserved"
+          );
+
+          console.log(
+            "ALL MANAGER REVIEW TESTS PASSED"
+          );
+          TS
+
+          ./node_modules/.bin/tsx scripts/.test-manager-review-ci.ts
+
+          rm scripts/.test-manager-review-ci.ts
+
+      - name: Verify dashboard source safeguards
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+
+          const service = fs.readFileSync(
+            "lib/historical-manager-review-demo.ts",
+            "utf8"
+          );
+
+          const page = fs.readFileSync(
+            "app/commissioner/manager-identities/page.tsx",
+            "utf8"
+          );
+
+          const serviceChecks = [
+            "reconcileHistoricalManagerSeasons",
+            "fictionalDataOnly: true",
+            "actualHistoricalOwnershipVerified:",
+            "productionCareerAggregationEnabled:",
+            "persistentConfirmationsEnabled:",
+            "historicalRetentionEnabled:",
+            "liveRetrievalEnabled:",
+            "publicationEnabled:",
+            "yahooRequests: 0",
+            "databaseWrites: 0"
+          ];
+
+          for (const check of serviceChecks) {
+            assert.ok(
+              service.includes(check),
+              `Missing service safeguard: ${check}`
+            );
+          }
+
+          const pageChecks = [
+            "await commissioner()",
+            "if (!user)",
+            'dynamic = "force-dynamic"',
+            "revalidate = 0",
+            "index: false",
+            "FICTIONAL DATA ONLY",
+            "COMMISSIONER REVIEW QUEUE",
+            "CAREER AGGREGATION BLOCKED",
+            "SIMULATE CONFIRMATION",
+            "UNVERIFIED",
+            "DISABLED"
+          ];
+
+          for (const check of pageChecks) {
+            assert.ok(
+              page.includes(check),
+              `Missing page safeguard: ${check}`
+            );
+          }
+
+          const authIndex = page.indexOf(
+            "await commissioner()"
+          );
+
+          const reviewIndex = page.indexOf(
+            "runHistoricalManagerReviewDemo("
+          );
+
+          assert.ok(
+            authIndex >= 0 &&
+            reviewIndex > authIndex,
+            "Review must execute after authentication"
+          );
+
+          const forbidden = [
+            "fetch(",
+            "yahooAccessToken",
+            "createClient(",
+            "SUPABASE_SERVICE_ROLE_KEY",
+            ".insert(",
+            ".upsert(",
+            ".update("
+          ];
+
+          for (const operation of forbidden) {
+            assert.ok(
+              !service.includes(operation),
+              `Unexpected service operation: ${operation}`
+            );
+
+            assert.ok(
+              !page.includes(operation),
+              `Unexpected page operation: ${operation}`
+            );
+          }
+
+          console.log(
+            "PASS: Manager review source safeguards"
+          );
+          NODE
+
+      - name: Production build
+        run: npm run build
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Manager Review Dashboard" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Existing reconciliation regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Seven-season fictional review: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commissioner confirmation simulation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Invalid confirmation rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate identity rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Missing season rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commissioner navigation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Authenticated dashboard inspection: Pending" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Actual historical ownership: Unverified" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Persistent confirmations: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical storage: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication: Disabled" >> "$GITHUB_STEP_SUMMARY"

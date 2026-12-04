@@ -189,6 +189,12 @@ export const COMMISSIONER_SECTIONS:
             "Test fictional championship advancement, placement games and verification safeguards.",
         },
         {
+          label: "Manager Identity Review",
+          href: "/commissioner/manager-identities",
+          description:
+            "Review simulated historical ownership, ambiguous identities, former managers and career aggregation readiness.",
+        },
+        {
           label: "Historical Season Analysis",
           href: "/commissioner/season-analysis",
           description:
@@ -316,7 +322,7 @@ export function getActiveWebsitePath(
 }
 
 export const WEBSITE_INTEGRATION_POLICY = {
-  version: "1.2.0",
+  version: "1.3.0",
   commissionerAuthenticationRequired: true,
   liveActivationEnabled: false,
   automaticPublicationEnabled: false,
