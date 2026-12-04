@@ -1,0 +1,142 @@
+name: Yahoo Live Playoff Verification Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live-playoff-verification:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install isolated test runner
+        run: npm install --no-save --package-lock=false --no-audit --no-fund tsx@4.19.3
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Playoff extraction regression
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-playoff-evidence-extraction.ts
+
+      - name: Official playoff and budget regression
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-playoff-budget.ts
+
+      - name: Settings corrections regression
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-settings-corrections.ts
+
+      - name: Verify private service safeguards
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+
+          const service = fs.readFileSync(
+            "lib/yahoo-private-playoff-verification.ts",
+            "utf8"
+          );
+
+          const page = fs.readFileSync(
+            "app/commissioner/yahoo-playoffs/page.tsx",
+            "utf8"
+          );
+
+          const requiredServiceChecks = [
+            'import "server-only"',
+            "await commissioner()",
+            "assertPrivateYahooRetrieval(",
+            "maximumRequestsPerPreview",
+            "fantasyApiRequests >= requestBudget",
+            "createYahooRequestCoordinator(",
+            "[week]",
+            "allowedPaths.includes(path)",
+            'method: "GET"',
+            'cache: "no-store"',
+            'redirect: "error"',
+            "AbortSignal.timeout(",
+            "response.status === 429",
+            "extractYahooPostseasonWeek(",
+            "coordinator.close()",
+            "sourceSchemaFullyVerified: false",
+            "officialChampionshipVerified: false",
+            "championshipPublicationAuthorized: false",
+            "historicalRetention: false",
+            "publicationEnabled: false",
+            "historicalDataWrites: 0",
+            "rawPayloadReturned: false",
+            "fullSeasonRetrievalEnabled: false"
+          ];
+
+          for (const check of requiredServiceChecks) {
+            assert.ok(
+              service.includes(check),
+              `Missing service safeguard: ${check}`
+            );
+          }
+
+          const requiredPageChecks = [
+            "await commissioner()",
+            'dynamic = "force-dynamic"',
+            "revalidate = 0",
+            "index: false",
+            'params.verify === "1"',
+            "verifyPrivateYahooPlayoffWeek(",
+            "Fantasy data provided by Yahoo Fantasy",
+            "https://fantasy.yahoo.com/",
+            "CHAMPIONSHIP READINESS",
+            "UNVERIFIED",
+            "DISABLED"
+          ];
+
+          for (const check of requiredPageChecks) {
+            assert.ok(
+              page.includes(check),
+              `Missing page safeguard: ${check}`
+            );
+          }
+
+          console.log(
+            "PASS: Private playoff source safeguards"
+          );
+          NODE
+
+      - name: Production build
+        run: npm run build
+
+      - name: Verification summary
+        run: |
+          echo "## Private Yahoo Playoff Verification" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Existing playoff extraction tests: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Request budget regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Private service source checks: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commissioner page source checks: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Authenticated live verification: Pending" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Actual Yahoo API requests during CI: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical storage: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Championship publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
