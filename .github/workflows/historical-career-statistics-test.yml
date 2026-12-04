@@ -1,0 +1,138 @@
+name: Historical Career Statistics Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  career-statistics:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install test runner
+        run: npm install --no-save --package-lock=false --no-audit --no-fund tsx@4.19.3
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Manager identity and career statistics tests
+        run: ./node_modules/.bin/tsx scripts/test-historical-career-statistics.ts
+
+      - name: Verify production safeguards
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+
+          const engine = fs.readFileSync(
+            "lib/historical-career-statistics.ts",
+            "utf8"
+          );
+
+          const review = fs.readFileSync(
+            "lib/historical-manager-review-demo.ts",
+            "utf8"
+          );
+
+          const page = fs.readFileSync(
+            "app/commissioner/manager-identities/page.tsx",
+            "utf8"
+          );
+
+          const required = [
+            "fictionalDataOnly: true",
+            "liveRetrievalEnabled: false",
+            "historicalRetentionEnabled: false",
+            "publicationEnabled: false",
+            "actualHistoricalStatisticsVerified: false",
+            "yahooRequests: 0",
+            "databaseWrites: 0"
+          ];
+
+          for (const check of required) {
+            assert.ok(
+              engine.includes(check),
+              `Missing safeguard: ${check}`
+            );
+          }
+
+          const forbidden = [
+            "fetch(",
+            "yahooAccessToken",
+            "createClient(",
+            "SUPABASE_SERVICE_ROLE_KEY",
+            ".insert(",
+            ".upsert(",
+            ".update("
+          ];
+
+          for (const operation of forbidden) {
+            assert.ok(
+              !engine.includes(operation),
+              `Unexpected operation: ${operation}`
+            );
+
+            assert.ok(
+              !review.includes(operation),
+              `Unexpected review operation: ${operation}`
+            );
+          }
+
+          assert.ok(
+            page.includes("await commissioner()")
+          );
+
+          assert.ok(
+            page.includes("FICTIONAL DATA ONLY")
+          );
+
+          assert.ok(
+            page.includes("CAREER AGGREGATION BLOCKED")
+          );
+
+          console.log(
+            "PASS: Production safeguards verified"
+          );
+          NODE
+
+      - name: Production build
+        run: npm run build
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Career Statistics" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Manager review regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Seven-season fictional aggregation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Championship and placement separation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Career records and rivalries: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Invalid evidence rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Former manager separation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live historical statistics: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical retention: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
