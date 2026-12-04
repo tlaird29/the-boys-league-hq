@@ -1,0 +1,438 @@
+name: Yahoo Championship Dashboard Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  championship-dashboard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install isolated test runner
+        run: npm install --no-save --package-lock=false --no-audit --no-fund tsx@4.19.3
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Existing progression regression
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-championship-progression.ts
+
+      - name: Existing extraction regression
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-playoff-evidence-extraction.ts
+
+      - name: Integrated fictional pipeline tests
+        run: |
+          cat > scripts/.test-championship-dashboard-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            runChampionshipProgressionDemo,
+            PROGRESSION_DEMO_POLICY,
+            type ProgressionDemoScenario,
+          } from "../lib/yahoo-championship-progression-demo";
+
+          import {
+            COMMISSIONER_SECTIONS,
+            WEBSITE_NAVIGATION,
+          } from "../lib/website-directory";
+
+          const valid =
+            runChampionshipProgressionDemo("valid");
+
+          assert.equal(
+            valid.demonstrationPassed,
+            true
+          );
+
+          assert.equal(
+            valid.extractionComplete,
+            true
+          );
+
+          assert.equal(
+            valid.observedMatchupCount,
+            12
+          );
+
+          assert.equal(
+            valid.extractedMatchupCount,
+            12
+          );
+
+          assert.equal(
+            valid.championshipMatchupCount,
+            7
+          );
+
+          assert.equal(
+            valid.placementMatchupCount,
+            5
+          );
+
+          assert.equal(
+            valid.explicitConsolationMatchupCount,
+            0
+          );
+
+          assert.equal(
+            valid.fictionalChampion,
+            "Fictional Team 1"
+          );
+
+          assert.equal(
+            valid.fictionalRunnerUp,
+            "Fictional Team 2"
+          );
+
+          assert.equal(
+            valid.issues.length,
+            0
+          );
+
+          assert.deepEqual(
+            valid.rounds.map(
+              round =>
+                round.championshipMatchupCount
+            ),
+            [4, 2, 1]
+          );
+
+          assert.deepEqual(
+            valid.rounds.map(
+              round =>
+                round.placementMatchupCount
+            ),
+            [0, 2, 3]
+          );
+
+          assert.ok(
+            valid.weeklyEvidence.every(
+              week =>
+                week.evidenceComplete &&
+                week.extractedMatchupCount === 4 &&
+                week.playoffMarkedMatchupCount === 4
+            )
+          );
+
+          assert.ok(
+            valid.classifiedMatchups.every(
+              game =>
+                game.bracket === "championship"
+            )
+          );
+
+          console.log(
+            "PASS: Integrated extraction and progression"
+          );
+
+          const invalidScenarios:
+            ProgressionDemoScenario[] = [
+              "missing-winner",
+              "invalid-advancement",
+              "unfinished-final",
+            ];
+
+          for (
+            const scenario of invalidScenarios
+          ) {
+            const result =
+              runChampionshipProgressionDemo(
+                scenario
+              );
+
+            assert.equal(
+              result.demonstrationPassed,
+              false
+            );
+
+            assert.equal(
+              result.fictionalChampion,
+              null
+            );
+
+            assert.equal(
+              result.fictionalRunnerUp,
+              null
+            );
+
+            assert.equal(
+              result.rounds.length,
+              0
+            );
+
+            assert.equal(
+              result.classifiedMatchups.length,
+              0
+            );
+
+            assert.equal(
+              result.championshipMatchupCount,
+              0
+            );
+
+            assert.ok(
+              result.issues.length > 0
+            );
+
+            assert.equal(
+              result.yahooRequests,
+              0
+            );
+
+            assert.equal(
+              result.databaseWrites,
+              0
+            );
+
+            assert.equal(
+              result.publicationEnabled,
+              false
+            );
+
+            console.log(
+              `PASS: Rejected ${scenario}`
+            );
+          }
+
+          assert.equal(
+            valid.fictionalDataOnly,
+            true
+          );
+
+          assert.equal(
+            valid.liveYahooEvidenceVerified,
+            false
+          );
+
+          assert.equal(
+            valid.officialChampionshipVerified,
+            false
+          );
+
+          assert.equal(
+            valid.championshipPublicationAuthorized,
+            false
+          );
+
+          assert.equal(
+            valid.liveRetrievalEnabled,
+            false
+          );
+
+          assert.equal(
+            valid.historicalRetention,
+            false
+          );
+
+          assert.equal(
+            valid.publicationEnabled,
+            false
+          );
+
+          assert.equal(valid.yahooRequests, 0);
+          assert.equal(valid.databaseWrites, 0);
+
+          assert.equal(
+            PROGRESSION_DEMO_POLICY
+              .fictionalDataOnly,
+            true
+          );
+
+          const yahooSection =
+            COMMISSIONER_SECTIONS.find(
+              section =>
+                section.title ===
+                "YAHOO INTEGRATION"
+            );
+
+          assert.ok(yahooSection);
+
+          const requiredRoutes = [
+            "/commissioner/yahoo-settings",
+            "/commissioner/yahoo-statistics",
+            "/commissioner/yahoo-playoffs",
+            "/commissioner/championship-progression",
+          ];
+
+          for (const href of requiredRoutes) {
+            assert.ok(
+              yahooSection.links.some(
+                link => link.href === href
+              ),
+              `Missing commissioner route: ${href}`
+            );
+          }
+
+          assert.equal(
+            WEBSITE_NAVIGATION.length,
+            10
+          );
+
+          assert.ok(
+            !WEBSITE_NAVIGATION.some(
+              link =>
+                link.href ===
+                "/commissioner/championship-progression"
+            )
+          );
+
+          console.log(
+            "PASS: Commissioner navigation integration"
+          );
+
+          console.log(
+            "PASS: Production restrictions preserved"
+          );
+
+          console.log(
+            "ALL CHAMPIONSHIP DASHBOARD TESTS PASSED"
+          );
+          TS
+
+          ./node_modules/.bin/tsx scripts/.test-championship-dashboard-ci.ts
+
+          rm scripts/.test-championship-dashboard-ci.ts
+
+      - name: Verify dashboard source safeguards
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+
+          const service = fs.readFileSync(
+            "lib/yahoo-championship-progression-demo.ts",
+            "utf8"
+          );
+
+          const page = fs.readFileSync(
+            "app/commissioner/championship-progression/page.tsx",
+            "utf8"
+          );
+
+          const requiredServiceChecks = [
+            "extractYahooPostseasonWeek",
+            "reconcileChampionshipProgression",
+            "fictionalDataOnly: true",
+            "liveYahooEvidenceVerified: false",
+            "officialChampionshipVerified: false",
+            "championshipPublicationAuthorized: false",
+            "liveRetrievalEnabled: false",
+            "historicalRetention: false",
+            "publicationEnabled: false",
+            "yahooRequests: 0",
+            "databaseWrites: 0"
+          ];
+
+          for (const check of requiredServiceChecks) {
+            assert.ok(
+              service.includes(check),
+              `Missing service safeguard: ${check}`
+            );
+          }
+
+          const requiredPageChecks = [
+            "await commissioner()",
+            "if (!user)",
+            'dynamic = "force-dynamic"',
+            "revalidate = 0",
+            "index: false",
+            "FICTIONAL DATA ONLY",
+            "runChampionshipProgressionDemo(",
+            "result.demonstrationPassed &&",
+            "UNVERIFIED",
+            "DISABLED"
+          ];
+
+          for (const check of requiredPageChecks) {
+            assert.ok(
+              page.includes(check),
+              `Missing page safeguard: ${check}`
+            );
+          }
+
+          const authIndex = page.indexOf(
+            "await commissioner()"
+          );
+
+          const demoIndex = page.indexOf(
+            "runChampionshipProgressionDemo("
+          );
+
+          assert.ok(
+            authIndex >= 0 &&
+            demoIndex > authIndex,
+            "Demo must execute after authentication"
+          );
+
+          const forbiddenOperations = [
+            "fetch(",
+            "yahooAccessToken",
+            "createClient(",
+            "SUPABASE_SERVICE_ROLE_KEY",
+            ".insert(",
+            ".upsert(",
+            ".update("
+          ];
+
+          for (const operation of forbiddenOperations) {
+            assert.ok(
+              !service.includes(operation),
+              `Unexpected operation: ${operation}`
+            );
+
+            assert.ok(
+              !page.includes(operation),
+              `Unexpected page operation: ${operation}`
+            );
+          }
+
+          console.log(
+            "PASS: Fictional-only dashboard safeguards"
+          );
+          NODE
+
+      - name: Production build
+        run: npm run build
+
+      - name: Verification summary
+        run: |
+          echo "## Championship Dashboard Integration" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Extraction regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Progression regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Integrated fictional pipeline: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Invalid scenario rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commissioner navigation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Source authorization safeguards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Authenticated dashboard inspection: Pending" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live championship verification: Pending" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Yahoo API requests: 0 intended" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical storage: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Championship publication: Disabled" >> "$GITHUB_STEP_SUMMARY"

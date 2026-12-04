@@ -144,7 +144,7 @@ export const COMMISSIONER_SECTIONS:
     {
       title: "YAHOO INTEGRATION",
       description:
-        "Manage the authorized fantasy league connection.",
+        "Manage the authorized fantasy league connection and private commissioner verification tools.",
       links: [
         {
           label: "Yahoo Connection Status",
@@ -163,6 +163,36 @@ export const COMMISSIONER_SECTIONS:
           href: "/commissioner/yahoo-matchups",
           description:
             "Access existing matchup inspection tools.",
+        },
+        {
+          label: "Yahoo League Settings",
+          href: "/commissioner/yahoo-settings",
+          description:
+            "Inspect authorized league settings, scoring definitions and playoff configuration.",
+        },
+        {
+          label: "Yahoo Live Statistics",
+          href: "/commissioner/yahoo-statistics",
+          description:
+            "Review temporary commissioner-only statistical previews within existing request limits.",
+        },
+        {
+          label: "Playoff Source Verification",
+          href: "/commissioner/yahoo-playoffs",
+          description:
+            "Inspect a single authorized postseason week without historical storage.",
+        },
+        {
+          label: "Championship Progression",
+          href: "/commissioner/championship-progression",
+          description:
+            "Test fictional championship advancement, placement games and verification safeguards.",
+        },
+        {
+          label: "Historical Season Analysis",
+          href: "/commissioner/season-analysis",
+          description:
+            "Review the existing season analysis workspace and its production restrictions.",
         },
         {
           label: "Connect Yahoo Fantasy",
@@ -286,7 +316,7 @@ export function getActiveWebsitePath(
 }
 
 export const WEBSITE_INTEGRATION_POLICY = {
-  version: "1.1.0",
+  version: "1.2.0",
   commissionerAuthenticationRequired: true,
   liveActivationEnabled: false,
   automaticPublicationEnabled: false,
