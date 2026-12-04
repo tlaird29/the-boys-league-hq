@@ -1,0 +1,131 @@
+name: Yahoo Championship Progression Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  championship-progression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Install isolated test runner
+        run: npm install --no-save --package-lock=false --no-audit --no-fund tsx@4.19.3
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Championship progression tests
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-championship-progression.ts
+
+      - name: Existing playoff extraction regression
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-playoff-evidence-extraction.ts
+
+      - name: Existing playoff and budget regression
+        run: ./node_modules/.bin/tsx scripts/test-yahoo-playoff-budget.ts
+
+      - name: Verify progression authorization safeguards
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+
+          const source = fs.readFileSync(
+            "lib/yahoo-championship-progression.ts",
+            "utf8"
+          );
+
+          const requiredChecks = [
+            "requireOfficialWinners: true",
+            "requireCompletedScoring: true",
+            "requireConsistentAdvancement: true",
+            "allowScoreInferredWinner: false",
+            "sourceSchemaVerified: false",
+            "liveYahooEvidenceVerified: false",
+            "officialChampionshipVerified: false",
+            "championshipPublicationAuthorized: false",
+            "liveRetrievalEnabled: false",
+            "historicalRetention: false",
+            "publicationEnabled: false",
+            "yahooRequests: 0",
+            "databaseWrites: 0"
+          ];
+
+          for (const check of requiredChecks) {
+            assert.ok(
+              source.includes(check),
+              `Missing progression safeguard: ${check}`
+            );
+          }
+
+          const forbiddenChecks = [
+            "fetch(",
+            "yahooAccessToken",
+            "createClient(",
+            "SUPABASE_SERVICE_ROLE_KEY",
+            "process.env",
+            ".insert(",
+            ".upsert(",
+            ".update("
+          ];
+
+          for (const check of forbiddenChecks) {
+            assert.ok(
+              !source.includes(check),
+              `Unexpected live operation: ${check}`
+            );
+          }
+
+          console.log(
+            "PASS: Pure championship progression engine"
+          );
+
+          console.log(
+            "PASS: Live retrieval and storage disabled"
+          );
+          NODE
+
+      - name: Production build
+        run: npm run build
+
+      - name: Verification summary
+        run: |
+          echo "## Championship Progression Verification" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Fictional progression fixtures: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Existing extraction regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Existing budget regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Four-two-one championship progression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Placement game separation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Invalid advancement rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Authorization source checks: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live championship verification: Pending" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Yahoo API requests during tests: 0 intended" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical storage: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Championship publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
