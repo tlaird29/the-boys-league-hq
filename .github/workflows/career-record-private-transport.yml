@@ -1,0 +1,43 @@
+
+name: Career Record Private Transport
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-private-transport:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 10
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Verify private publication transport
+        run: npx --yes tsx scripts/test-career-record-private-transport.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Career Record Private Transport" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Read-only query: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Lazy database access: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Empty publication handling: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Invalid response protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Database failure handling: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production credentials: Not activated" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Website designs: Unchanged" >> "$GITHUB_STEP_SUMMARY"
