@@ -1,0 +1,100 @@
+
+name: Career Record Database Migration
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  career-record-migration:
+    name: Career Record Database Migration Regression
+    runs-on: ubuntu-24.04
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: isolated_ci_password
+          POSTGRES_DB: career_records_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d career_records_ci"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: isolated_ci_password
+      PGDATABASE: career_records_ci
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Verify isolated database
+        run: |
+          test "$PGDATABASE" = "career_records_ci"
+          test "$PGHOST" = "localhost"
+          test "$(psql -Atc 'select current_database()')" = "career_records_ci"
+
+      - name: Prepare simulated Supabase roles
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          create role anon nologin;
+          create role authenticated nologin;
+          create role service_role nologin bypassrls;
+          SQL
+
+      - name: Apply career record migration
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612070001_career_record_snapshots.sql
+
+      - name: Verify database constraints and security
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f scripts/test-career-record-migration.sql
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Career snapshot preparation regression
+        run: npx --yes tsx scripts/test-career-record-snapshot.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Career Record Database Migration" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Isolated PostgreSQL migration: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Row level security: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Direct application access restrictions: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate fingerprint protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical coverage constraints: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unapproved publication protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Test record cleanup: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production database changes: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests: 0" >> "$GITHUB_STEP_SUMMARY"
