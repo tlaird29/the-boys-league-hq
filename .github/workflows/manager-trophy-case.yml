@@ -31,6 +31,9 @@ jobs:
       - name: Verify lifetime Trophy Case
         run: npx --yes tsx scripts/test-manager-trophy-case.ts
 
+      - name: Verify historical Trophy Case adapter
+        run: npx --yes tsx scripts/test-manager-trophy-case-adapter.ts
+
       - name: Verification summary
         run: |
           echo "## Manager Lifetime Trophy Case" >> "$GITHUB_STEP_SUMMARY"
@@ -42,5 +45,9 @@ jobs:
           echo "- Duplicate protection: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Manager attribution: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Publication protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Championship record adapter: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Partial coverage protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Verified zero award handling: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Incomplete award source protection: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Fictional testing only: Confirmed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Existing website designs: Unchanged" >> "$GITHUB_STEP_SUMMARY"
