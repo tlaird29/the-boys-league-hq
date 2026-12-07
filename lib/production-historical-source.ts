@@ -5,14 +5,17 @@ import {
   getHistoricalAccessPolicy,
 } from "./historical-access-policy";
 
-import {
-  loadHistoricalSource,
-  type HistoricalSourceLoader,
+import type {
+  HistoricalSourceLoader,
 } from "./historical-source-adapter";
 
-import {
+import type {
   processHistoricalLeague,
 } from "./historical-processing";
+
+import {
+  reconcileHistoricalSource,
+} from "./historical-reconciliation-coordinator";
 
 export type ProductionHistoricalResult = {
   status:
@@ -22,6 +25,7 @@ export type ProductionHistoricalResult = {
     | "verified";
 
   sourceLoaded: boolean;
+
   verified: boolean;
 
   processing:
@@ -42,80 +46,33 @@ export async function prepareProductionHistoricalSource(
   const policy =
     getHistoricalAccessPolicy();
 
-  const source =
-    await loadHistoricalSource({
+  const result =
+    await reconcileHistoricalSource({
+
       throughSeason,
-      permissions: policy.permissions,
+
+      permissions:
+        policy.permissions,
+
       loader,
     });
 
-  if (source.status !== "loaded") {
-    return {
-      status: source.status,
-      sourceLoaded: false,
-      verified: false,
-      processing: null,
-      issues: source.issues,
-      publicationAuthorized: false,
-    };
-  }
+  return {
+    status:
+      result.status,
 
-  try {
-    const processing =
-      processHistoricalLeague(source.input);
+    sourceLoaded:
+      result.sourceLoaded,
 
-    if (
-      !processing.verified ||
-      !processing.pipeline?.verified ||
-      !processing.records
-    ) {
-      const issues = [
-        ...processing.issues,
+    verified:
+      result.verified,
 
-        ...processing.preparationReports.flatMap(
-          report =>
-            report.issues.map(
-              issue => `${report.season}: ${issue}`
-            )
-        ),
+    processing:
+      result.processing,
 
-        ...(processing.pipeline?.reports.flatMap(
-          report =>
-            report.issues.map(
-              issue => `${report.season}: ${issue}`
-            )
-        ) ?? []),
-      ];
+    issues:
+      result.issues,
 
-      return {
-        status: "needs-review",
-        sourceLoaded: true,
-        verified: false,
-        processing: null,
-        issues: [...new Set(issues)],
-        publicationAuthorized: false,
-      };
-    }
-
-    return {
-      status: "verified",
-      sourceLoaded: true,
-      verified: true,
-      processing,
-      issues: [],
-      publicationAuthorized: false,
-    };
-
-  } catch {
-    return {
-      status: "needs-review",
-      sourceLoaded: true,
-      verified: false,
-      processing: null,
-      issues: [
-        "Historical source processing failed.",
-      ],
-      publicationAuthorized: false,
-    };
-  }
+    publicationAuthorized: false,
+  };
 }

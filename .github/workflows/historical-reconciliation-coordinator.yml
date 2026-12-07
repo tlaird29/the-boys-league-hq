@@ -1,0 +1,70 @@
+
+name: Historical Reconciliation Coordinator
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  historical-reconciliation:
+    name: Historical Reconciliation Regression
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Historical reconciliation safeguards
+        run: npx --yes tsx scripts/test-historical-reconciliation-coordinator.ts
+
+      - name: Production collection planning
+        run: npx --yes tsx scripts/test-production-historical-integration.ts
+
+      - name: Historical collection regression
+        run: npx --yes tsx scripts/test-historical-season-collector.ts
+
+      - name: Historical ingestion regression
+        run: npx --yes tsx scripts/test-historical-ingestion-loader.ts
+
+      - name: Historical source regression
+        run: npx --yes tsx scripts/test-historical-source-adapter.ts
+
+      - name: Production build
+        run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+          NEXT_TELEMETRY_DISABLED: "1"
+          BLTI_REFRESH_ENABLED: "false"
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Reconciliation" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Authorization safeguards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Seven-season ingestion connection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Incomplete evidence rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Interrupted collection protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unverified record exposure protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Database writes: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Successful statistical reconciliation: Pending verification" >> "$GITHUB_STEP_SUMMARY"
