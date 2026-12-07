@@ -1,0 +1,45 @@
+
+name: Historical Integration Audit
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  historical-integration-audit:
+    name: Historical Integration Readiness Regression
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Compile historical audit tests
+        run: |
+          npx tsc scripts/test-historical-integration-audit.ts \
+            --outDir .historical-audit-test-build \
+            --module commonjs \
+            --moduleResolution node \
+            --target ES2022 \
+            --esModuleInterop \
+            --strict \
+            --skipLibCheck
+
+      - name: Run historical integration audit
+        run: |
+          node .historical-audit-test-build/scripts/test-historical-integration-audit.js
