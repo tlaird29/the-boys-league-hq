@@ -1,0 +1,45 @@
+
+name: Historical Source Adapter
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  historical-source-adapter:
+    name: Historical Source Adapter Regression
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Compile historical source tests
+        run: |
+          npx tsc scripts/test-historical-source-adapter.ts \
+            --outDir .historical-source-test-build \
+            --module commonjs \
+            --moduleResolution node \
+            --target ES2022 \
+            --esModuleInterop \
+            --strict \
+            --skipLibCheck
+
+      - name: Run historical source adapter tests
+        run: |
+          node .historical-source-test-build/scripts/test-historical-source-adapter.js
