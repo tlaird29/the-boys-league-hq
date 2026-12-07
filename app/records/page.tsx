@@ -1,6 +1,9 @@
 
 import Link from "next/link";
 
+import RecordBookOverview
+  from "../components/record-book-overview";
+
 import PlayerLeaderboards
   from "../components/player-leaderboards";
 
@@ -24,9 +27,12 @@ import {
   getPublishableLeagueRecords,
 } from "../../lib/league-data-provider";
 
+import "./record-book.css";
+
 export const dynamic = "force-dynamic";
 
 export default async function RecordsPage() {
+
   const snapshot =
     await getLeagueDataSnapshot();
 
@@ -37,154 +43,69 @@ export default async function RecordsPage() {
 
   return (
     <main className="shell">
-      <div className="kicker">
-        THE BOYS • EST. 2020
-      </div>
 
-      <h1>THE RECORD BOOK</h1>
-
-      <p className="muted">
-        Every legendary performance.
-        Every championship.
-        Every manager&apos;s legacy.
-        The complete history of The Boys League.
-      </p>
+      <RecordBookOverview
+        recordsAvailable={Boolean(records)}
+      />
 
       <HistoricalDataStatus
         snapshot={snapshot}
       />
 
-      <nav
-        aria-label="Record Book sections"
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: 10,
-          margin: "24px 0",
-        }}
-      >
-        {[
-          {
-            label: "Player Records",
-            href: "#player-records",
-          },
-          {
-            label: "League Records",
-            href: "#league-records",
-          },
-          {
-            label: "Manager Careers",
-            href: "#manager-careers",
-          },
-          {
-            label: "Championships",
-            href: "#championships",
-          },
-          {
-            label: "Manager Archives",
-            href: "#manager-archives",
-          },
-        ].map(item => (
-          <a
-            key={item.href}
-            href={item.href}
-            style={{
-              background: "#263d32",
-              color: "#ffffff",
-              borderRadius: 9,
-              padding: "12px 16px",
-              fontSize: 13,
-              fontWeight: 800,
-              textDecoration: "none",
-            }}
-          >
-            {item.label}
-          </a>
-        ))}
-      </nav>
-
-      <div
-        id="player-records"
-        style={{
-          scrollMarginTop: 140,
-        }}
-      >
-        <PlayerLeaderboards />
-      </div>
-
-      <div
+      <section
         id="league-records"
-        style={{
-          scrollMarginTop: 140,
-        }}
+        className="rb-content-section"
       >
+
         <LeagueRecordCategories
           records={records}
         />
-      </div>
+
+      </section>
 
       <section
         id="manager-careers"
-        style={{
-          marginTop: 35,
-          scrollMarginTop: 140,
-        }}
+        className="rb-content-section"
       >
-        <div
-          style={{
-            background: "#14251f",
-            color: "#ffffff",
-            borderRadius: 16,
-            padding: 24,
-            marginBottom: 18,
-          }}
-        >
-          <div
-            style={{
-              color: "#48d6a8",
-              fontSize: 11,
-              fontWeight: 800,
-              letterSpacing: 2,
-            }}
-          >
+
+        <div className="rb-manager-banner">
+
+          <div className="rb-eyebrow">
             THE BOYS • MANAGER LEGACY
           </div>
 
-          <h2
-            style={{
-              fontSize:
-                "clamp(26px, 4vw, 38px)",
-              margin: "12px 0",
-            }}
-          >
+          <h2>
             THE ALL-TIME MANAGER RECORD BOOK
           </h2>
 
-          <p
-            style={{
-              color: "#c5d4cd",
-              lineHeight: 1.7,
-            }}
-          >
+          <p>
             From the inaugural 2020 season
             to the present day. Career wins,
             playoff success, scoring records,
             winning streaks and championship
             accomplishments.
           </p>
+
+          <Link
+            href="/managers"
+            className="button"
+          >
+            Explore Manager Profiles
+          </Link>
+
         </div>
 
         <ManagerCareerTable
           records={records}
         />
+
       </section>
 
-      <div
+      <section
         id="championships"
-        style={{
-          scrollMarginTop: 140,
-        }}
+        className="rb-content-section"
       >
+
         <ChampionshipLegacy
           history={
             records?.championshipHistory ??
@@ -198,40 +119,43 @@ export default async function RecordsPage() {
             textAlign: "center",
           }}
         >
+
           <Link
             href="/rafters"
             className="button"
           >
             🏆 Visit the Championship Rafters
           </Link>
-        </div>
-      </div>
 
-      <div
-        id="manager-archives"
-        style={{
-          scrollMarginTop: 140,
-        }}
+        </div>
+
+      </section>
+
+      <section
+        id="player-records"
+        className="rb-content-section"
       >
+
+        <PlayerLeaderboards />
+
+      </section>
+
+      <section
+        id="manager-archives"
+        className="rb-content-section"
+      >
+
         <ManagerTeamHistory
           records={records}
         />
-      </div>
 
-      <footer
-        style={{
-          marginTop: 32,
-          marginBottom: 24,
-          padding: 20,
-          border: "1px solid #dce7df",
-          borderRadius: 12,
-          background: "#f4f8f5",
-          color: "#52665a",
-          fontSize: 12,
-          lineHeight: 1.8,
-        }}
-      >
-        <strong>OFFICIAL RECORD BOOK RULES</strong>
+      </section>
+
+      <footer className="rb-rules">
+
+        <strong>
+          OFFICIAL RECORD BOOK RULES
+        </strong>
 
         <p>
           Historical records begin with the
@@ -242,10 +166,10 @@ export default async function RecordsPage() {
         </p>
 
         <p>
-          Official statistics include regular-season
-          and championship-bracket playoff games.
-          Consolation games are excluded from all
-          official records.
+          Official statistics include
+          regular-season and championship-bracket
+          playoff games. Consolation games are
+          excluded from all official records.
         </p>
 
         <p>
@@ -261,21 +185,23 @@ export default async function RecordsPage() {
           until the underlying data has been
           verified and its use authorized.
         </p>
+
       </footer>
 
-      <div
-        style={{
-          display: "flex",
-          flexWrap: "wrap",
-          gap: 12,
-          marginTop: 24,
-        }}
-      >
+      <div className="rb-footer-links">
+
         <Link
           href="/"
           className="button"
         >
           🏠 Home / League HQ
+        </Link>
+
+        <Link
+          href="/managers"
+          className="button"
+        >
+          Manager Profiles
         </Link>
 
         <Link
@@ -291,7 +217,9 @@ export default async function RecordsPage() {
         >
           Season Archives
         </Link>
+
       </div>
+
     </main>
   );
 }
