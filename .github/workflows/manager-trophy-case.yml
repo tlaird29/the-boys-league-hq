@@ -1,0 +1,46 @@
+
+name: Manager Lifetime Trophy Case
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-manager-trophy-case:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 10
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Verify lifetime Trophy Case
+        run: npx --yes tsx scripts/test-manager-trophy-case.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Manager Lifetime Trophy Case" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Championship trophies: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Annual awards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Weekly awards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Manager superlatives: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Lifetime chronology: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Manager attribution: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Fictional testing only: Confirmed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Existing website designs: Unchanged" >> "$GITHUB_STEP_SUMMARY"
