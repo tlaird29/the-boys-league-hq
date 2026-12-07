@@ -10,12 +10,6 @@ import PlayerLeaderboards
 import ManagerCareerTable
   from "../components/manager-career-table";
 
-import ChampionshipLegacy
-  from "../components/championship-legacy";
-
-import ManagerTeamHistory
-  from "../components/manager-team-history";
-
 import LeagueRecordCategories
   from "../components/league-record-categories";
 
@@ -102,52 +96,11 @@ export default async function RecordsPage() {
       </section>
 
       <section
-        id="championships"
-        className="rb-content-section"
-      >
-
-        <ChampionshipLegacy
-          history={
-            records?.championshipHistory ??
-            null
-          }
-        />
-
-        <div
-          style={{
-            marginTop: 16,
-            textAlign: "center",
-          }}
-        >
-
-          <Link
-            href="/rafters"
-            className="button"
-          >
-            🏆 Visit the Championship Rafters
-          </Link>
-
-        </div>
-
-      </section>
-
-      <section
         id="player-records"
         className="rb-content-section"
       >
 
         <PlayerLeaderboards />
-
-      </section>
-
-      <section
-        id="manager-archives"
-        className="rb-content-section"
-      >
-
-        <ManagerTeamHistory
-          records={records}
-        />
 
       </section>
 

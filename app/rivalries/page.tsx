@@ -27,9 +27,6 @@ import RivalryMatrix
 import RivalryLeaderboards
   from "../components/rivalry-leaderboards";
 
-import ManagerCareerTable
-  from "../components/manager-career-table";
-
 export const dynamic = "force-dynamic";
 
 export default async function RivalriesPage() {
@@ -74,10 +71,6 @@ export default async function RivalriesPage() {
     {
       label: "Rivalry Matrix",
       href: "#matrix",
-    },
-    {
-      label: "Career Standings",
-      href: "#career-standings",
     },
     {
       label: "Rivalry Records",
@@ -316,31 +309,6 @@ export default async function RivalriesPage() {
         />
       </div>
 
-      <section
-        id="career-standings"
-        className="rivalry-anchor"
-        style={{ marginTop: 24 }}
-      >
-        <div className="kicker">
-          ALL-TIME MATCHUP HISTORY
-        </div>
-
-        <h2>
-          MANAGER CAREER STANDINGS
-        </h2>
-
-        <p className="muted">
-          The same career statistics
-          displayed in the official
-          Record Book, including eligible
-          games against former managers.
-        </p>
-
-        <ManagerCareerTable
-          records={snapshot.records}
-        />
-      </section>
-
       <div
         id="rivalry-records"
         className="rivalry-anchor"
@@ -380,9 +348,6 @@ export default async function RivalriesPage() {
             Only active managers appear
             in the head-to-head matrix
             and rivalry leaderboards.
-            Games against former managers
-            still count toward active
-            managers&apos; career records.
           </p>
 
           <p className="muted">

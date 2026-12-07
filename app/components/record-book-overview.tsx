@@ -27,35 +27,11 @@ const sections = [
   },
   {
     number: "03",
-    title: "Championships",
-    description:
-      "Championship history and the pursuit of glory.",
-    href: "#championships",
-    symbol: "👑",
-  },
-  {
-    number: "04",
-    title: "Rivalries",
-    description:
-      "Head-to-head records across league history.",
-    href: "/rivalries",
-    symbol: "⚔️",
-  },
-  {
-    number: "05",
     title: "Player Records",
     description:
       "The all-time individual player leaderboards.",
     href: "#player-records",
     symbol: "🏈",
-  },
-  {
-    number: "06",
-    title: "Season Archives",
-    description:
-      "Explore the history of each league season.",
-    href: "/seasons",
-    symbol: "📚",
   },
 ];
 
@@ -112,9 +88,8 @@ export default function RecordBookOverview({
 
         <p className="rb-intro">
           The definitive home of league
-          history, career achievements,
-          championship legacies and
-          unforgettable performances.
+          records, career rankings and
+          unforgettable player performances.
         </p>
 
         <div className="rb-metrics">
@@ -197,7 +172,7 @@ export default function RecordBookOverview({
         <h2>Explore the Record Book</h2>
 
         <p>
-          Every season. Every rivalry.
+          Every record. Every performance.
           Every achievement.
         </p>
 
