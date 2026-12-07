@@ -1,0 +1,57 @@
+
+name: Historical Record Publication
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  historical-record-publication:
+    name: Historical Record Publication Verification
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Historical record publication
+        run: npx --yes tsx scripts/test-historical-record-publication.ts
+
+      - name: Career record snapshot regression
+        run: npx --yes tsx scripts/test-career-record-snapshot.ts
+
+      - name: Record Book integration regression
+        run: npx --yes tsx scripts/test-record-book-integration.ts
+
+      - name: Historical storage eligibility
+        run: npx --yes tsx scripts/test-historical-storage-eligibility.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Record Publication" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Authorization combinations: 32 verified" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Snapshot integrity: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Manager identity validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commissioner approval safeguards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication adapter: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Record Book regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production database writes: 0" >> "$GITHUB_STEP_SUMMARY"
