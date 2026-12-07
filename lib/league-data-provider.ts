@@ -6,6 +6,10 @@ import {
 } from "./historical-access-policy";
 
 import {
+  evaluateHistoricalRecordAuthorization,
+} from "./historical-record-authorization";
+
+import {
   processHistoricalLeague,
   type HistoricalProcessingInput,
 } from "./historical-processing";
@@ -16,9 +20,7 @@ import {
 
 export type LeagueHistoricalRecords =
   NonNullable<
-    ReturnType<
-      typeof processHistoricalLeague
-    >["records"]
+    ReturnType<typeof processHistoricalLeague>["records"]
   >;
 
 export type LeagueDataSnapshot = {
@@ -29,7 +31,6 @@ export type LeagueDataSnapshot = {
     | "verified";
 
   source: "none" | "yahoo";
-
   verified: boolean;
   publicationAuthorized: boolean;
   throughSeason: number | null;
@@ -66,13 +67,16 @@ function unavailableSnapshot(
 }
 
 function historicalPublicationPermissionsAllowed() {
-  const { permissions } =
-    getHistoricalAccessPolicy();
+  const policy = getHistoricalAccessPolicy();
+
+  const review =
+    evaluateHistoricalRecordAuthorization(
+      policy.permissions
+    );
 
   return (
-    permissions.personalRetrieval === true &&
-    permissions.historicalRetention === true &&
-    permissions.leaguePublication === true
+    policy.historicalRecordPublicationAllowed &&
+    review.publicationAllowed
   );
 }
 
@@ -86,9 +90,6 @@ export async function getLeagueDataSnapshot():
       "authorized data integration."
     );
   }
-
-  // Production source integration remains disabled.
-  // Never substitute fictional historical records.
 
   return unavailableSnapshot(
     "awaiting-data",
@@ -110,9 +111,7 @@ export function prepareHistoricalRecordSnapshot(
   }
 
   try {
-    const result =
-      processHistoricalLeague(input);
-
+    const result = processHistoricalLeague(input);
     const pipeline = result.pipeline;
 
     if (
@@ -153,12 +152,8 @@ export function prepareHistoricalRecordSnapshot(
       publicationAuthorized: false,
 
       throughSeason: input.throughSeason,
-
-      seasonsVerified:
-        pipeline.seasonsVerified,
-
-      matchupsVerified:
-        pipeline.matchupsVerified,
+      seasonsVerified: pipeline.seasonsVerified,
+      matchupsVerified: pipeline.matchupsVerified,
 
       completedChampionships:
         pipeline.completedChampionships,
@@ -189,9 +184,15 @@ export function prepareHistoricalRecordSnapshot(
 export function getRecordBookPublicationReview(
   snapshot: LeagueDataSnapshot
 ) {
-  return evaluateRecordBookPublication({
-    permissions:
-      getHistoricalAccessPolicy().permissions,
+  const policy = getHistoricalAccessPolicy();
+
+  const authorization =
+    evaluateHistoricalRecordAuthorization(
+      policy.permissions
+    );
+
+  const review = evaluateRecordBookPublication({
+    permissions: policy.permissions,
 
     source: snapshot.source,
     status: snapshot.status,
@@ -206,6 +207,18 @@ export function getRecordBookPublicationReview(
     recordsAvailable:
       snapshot.records !== null,
   });
+
+  return {
+    allowed:
+      review.allowed &&
+      authorization.publicationAllowed &&
+      policy.historicalRecordPublicationAllowed,
+
+    issues: [...new Set([
+      ...review.issues,
+      ...authorization.publicationIssues,
+    ])],
+  };
 }
 
 export function getPublishableLeagueRecords(
