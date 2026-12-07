@@ -102,14 +102,16 @@ assert.equal(stats.seasonsPlayed, 2);
 
 assert.equal(
   records.managerProfiles.some(
-    item => item.managerId === formerManagerId
+    item =>
+      String(item.managerId) === formerManagerId
   ),
   false
 );
 
 assert.equal(
   profile.headToHead.some(
-    item => item.opponentId === formerManagerId
+    item =>
+      String(item.opponentId) === formerManagerId
   ),
   false
 );
@@ -120,6 +122,7 @@ const rivalry =
   );
 
 assert.ok(rivalry);
+
 assert.equal(rivalry.games, 4);
 assert.equal(rivalry.wins, 2);
 
@@ -199,14 +202,38 @@ const invalidCases:
         leaguePublication: false,
       },
     },
-    { ...valid, source: "none" },
-    { ...valid, status: "needs-review" },
-    { ...valid, verified: false },
-    { ...valid, publicationAuthorized: false },
-    { ...valid, coveragePercentage: 99 },
-    { ...valid, coveragePercentage: 101 },
-    { ...valid, coveragePercentage: NaN },
-    { ...valid, recordsAvailable: false },
+    {
+      ...valid,
+      source: "none",
+    },
+    {
+      ...valid,
+      status: "needs-review",
+    },
+    {
+      ...valid,
+      verified: false,
+    },
+    {
+      ...valid,
+      publicationAuthorized: false,
+    },
+    {
+      ...valid,
+      coveragePercentage: 99,
+    },
+    {
+      ...valid,
+      coveragePercentage: 101,
+    },
+    {
+      ...valid,
+      coveragePercentage: NaN,
+    },
+    {
+      ...valid,
+      recordsAvailable: false,
+    },
   ];
 
 for (const evidence of invalidCases) {
