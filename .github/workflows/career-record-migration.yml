@@ -71,6 +71,16 @@ jobs:
           psql -v ON_ERROR_STOP=1 \
             -f scripts/test-career-record-migration.sql
 
+      - name: Apply career record access functions
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612070002_career_record_access.sql
+
+      - name: Verify snapshot writer and reader
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f scripts/test-career-record-access.sql
+
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
@@ -88,13 +98,18 @@ jobs:
 
       - name: Verification summary
         run: |
-          echo "## Career Record Database Migration" >> "$GITHUB_STEP_SUMMARY"
+          echo "## Career Record Database Integration" >> "$GITHUB_STEP_SUMMARY"
           echo "- Isolated PostgreSQL migration: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Row level security: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Direct application access restrictions: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Duplicate fingerprint protection: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Historical coverage constraints: Passed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Unapproved publication protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Snapshot writer regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Published snapshot reader regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Idempotent storage: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Draft snapshot protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Superseded snapshot protection: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Test record cleanup: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Production database changes: 0" >> "$GITHUB_STEP_SUMMARY"
           echo "- Live Yahoo requests: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production access: Disabled" >> "$GITHUB_STEP_SUMMARY"
