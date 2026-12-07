@@ -118,8 +118,32 @@ export function prepareHistoricalArchive(
     );
   }
 
+  const finalSeason =
+    seasonInput.finalSeason;
+
+  if (!finalSeason) {
+    return blocked(
+      "needs-review",
+      [
+        "Final season evidence is required.",
+      ]
+    );
+  }
+
   if (
-    seasonInput.finalSeason.finished !== true
+    finalSeason.season !==
+    seasonInput.season
+  ) {
+    return blocked(
+      "needs-review",
+      [
+        "Final season evidence does not match the archive season.",
+      ]
+    );
+  }
+
+  if (
+    finalSeason.finished !== true
   ) {
     return blocked(
       "needs-review",
@@ -131,7 +155,7 @@ export function prepareHistoricalArchive(
 
   if (
     seasonInput.historicalCoverageVerified !== true ||
-    seasonInput.finalSeason.standingsVerified !== true
+    finalSeason.standingsVerified !== true
   ) {
     return blocked(
       "needs-review",
