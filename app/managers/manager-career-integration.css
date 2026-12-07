@@ -1,0 +1,161 @@
+
+.manager-publication-status {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: #d5e0da;
+  font-size: 12px;
+  font-weight: 800;
+  margin-top: 22px;
+}
+
+.manager-data-dot {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #d8b46a;
+}
+
+.manager-data-dot.ready {
+  background: #48d6a8;
+}
+
+.manager-career-expanded {
+  display: grid;
+  grid-template-columns:
+    repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 24px 0;
+}
+
+.manager-career-expanded .manager-stat {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 95px;
+  padding: 18px;
+  border: 1px solid #dce7df;
+  border-radius: 12px;
+  background: #f4f8f5;
+}
+
+.manager-career-expanded .manager-stat span {
+  color: #52665a;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.manager-career-expanded .manager-stat strong {
+  color: #197655;
+  font-size: clamp(22px, 4vw, 32px);
+  line-height: 1.2;
+  font-weight: 900;
+  margin-top: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.manager-title-years {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 20px 0;
+}
+
+.manager-title-years span {
+  padding: 10px 14px;
+  border: 1px solid #dbc68b;
+  border-radius: 8px;
+  background: #fff8e5;
+  color: #80611e;
+  font-size: 12px;
+  font-weight: 900;
+}
+
+.manager-history-timeline {
+  display: grid;
+  gap: 10px;
+  margin: 24px 0;
+}
+
+.manager-history-row {
+  display: grid;
+  grid-template-columns:
+    78px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 18px;
+  min-height: 76px;
+  padding: 14px 18px;
+  border: 1px solid #dce7df;
+  border-radius: 12px;
+  background: #f4f8f5;
+}
+
+.manager-history-year {
+  color: #197655;
+  font-size: 25px;
+  font-weight: 900;
+}
+
+.manager-history-content {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.manager-history-result {
+  color: #68736d;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.7px;
+}
+
+.manager-history-row.champion {
+  border-color: #dbc68b;
+  background: #fff8e5;
+}
+
+.manager-history-row.champion
+.manager-history-result {
+  color: #80611e;
+}
+
+@media (max-width: 760px) {
+  .manager-career-expanded {
+    grid-template-columns:
+      repeat(2, minmax(0, 1fr));
+  }
+
+  .manager-history-row {
+    grid-template-columns:
+      64px minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .manager-history-result {
+    grid-column: 2;
+  }
+}
+
+@media (max-width: 420px) {
+  .manager-career-expanded {
+    gap: 8px;
+  }
+
+  .manager-career-expanded .manager-stat {
+    padding: 12px;
+  }
+
+  .manager-career-expanded .manager-stat span {
+    font-size: 10px;
+  }
+
+  .manager-history-row {
+    padding: 12px;
+  }
+}
