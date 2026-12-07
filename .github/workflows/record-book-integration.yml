@@ -1,0 +1,45 @@
+
+name: Record Book Integration
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  record-book-integration:
+    name: Official Record Book Regression
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Compile regression tests
+        run: |
+          npx tsc scripts/test-record-book-integration.ts \
+            --outDir .record-book-test-build \
+            --module commonjs \
+            --moduleResolution node \
+            --target ES2022 \
+            --esModuleInterop \
+            --strict \
+            --skipLibCheck
+
+      - name: Run Record Book integration tests
+        run: |
+          node .record-book-test-build/scripts/test-record-book-integration.js

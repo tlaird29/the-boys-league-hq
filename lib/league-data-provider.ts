@@ -10,6 +10,10 @@ import {
   type HistoricalProcessingInput,
 } from "./historical-processing";
 
+import {
+  evaluateRecordBookPublication,
+} from "./record-book-publication";
+
 export type LeagueHistoricalRecords =
   NonNullable<
     ReturnType<
@@ -24,30 +28,18 @@ export type LeagueDataSnapshot = {
     | "needs-review"
     | "verified";
 
-  source:
-    | "none"
-    | "yahoo";
+  source: "none" | "yahoo";
 
   verified: boolean;
-
   publicationAuthorized: boolean;
-
   throughSeason: number | null;
-
   seasonsVerified: number;
-
   matchupsVerified: number;
-
   completedChampionships: number;
-
   excludedConsolationMatchups: number;
-
   coveragePercentage: number;
-
   records: LeagueHistoricalRecords | null;
-
   issues: string[];
-
   message: string;
 };
 
@@ -58,59 +50,48 @@ function unavailableSnapshot(
 ): LeagueDataSnapshot {
   return {
     status,
-
     source: "none",
-
     verified: false,
-
     publicationAuthorized: false,
-
     throughSeason: null,
-
     seasonsVerified: 0,
-
     matchupsVerified: 0,
-
     completedChampionships: 0,
-
     excludedConsolationMatchups: 0,
-
     coveragePercentage: 0,
-
     records: null,
-
     issues,
-
     message,
   };
 }
 
-export async function getLeagueDataSnapshot():
-  Promise<LeagueDataSnapshot> {
-  const policy =
+function historicalPublicationPermissionsAllowed() {
+  const { permissions } =
     getHistoricalAccessPolicy();
 
-  if (
-    !policy.permissions.personalRetrieval ||
-    !policy.permissions.historicalRetention ||
-    !policy.permissions.leaguePublication
-  ) {
+  return (
+    permissions.personalRetrieval === true &&
+    permissions.historicalRetention === true &&
+    permissions.leaguePublication === true
+  );
+}
+
+export async function getLeagueDataSnapshot():
+  Promise<LeagueDataSnapshot> {
+
+  if (!historicalPublicationPermissionsAllowed()) {
     return unavailableSnapshot(
       "authorization-required",
-
       "Official historical records are awaiting " +
       "authorized data integration."
     );
   }
 
-  // A verified production source must be
-  // connected before records can be returned.
-  //
-  // Do not substitute fictional records.
+  // Production source integration remains disabled.
+  // Never substitute fictional historical records.
 
   return unavailableSnapshot(
     "awaiting-data",
-
     "Historical records are awaiting " +
     "verified source data."
   );
@@ -119,17 +100,10 @@ export async function getLeagueDataSnapshot():
 export function prepareHistoricalRecordSnapshot(
   input: HistoricalProcessingInput
 ): LeagueDataSnapshot {
-  const policy =
-    getHistoricalAccessPolicy();
 
-  if (
-    !policy.permissions.personalRetrieval ||
-    !policy.permissions.historicalRetention ||
-    !policy.permissions.leaguePublication
-  ) {
+  if (!historicalPublicationPermissionsAllowed()) {
     return unavailableSnapshot(
       "authorization-required",
-
       "Historical processing and publication " +
       "are not authorized."
     );
@@ -139,8 +113,7 @@ export function prepareHistoricalRecordSnapshot(
     const result =
       processHistoricalLeague(input);
 
-    const pipeline =
-      result.pipeline;
+    const pipeline = result.pipeline;
 
     if (
       !result.verified ||
@@ -154,44 +127,32 @@ export function prepareHistoricalRecordSnapshot(
         ...result.preparationReports.flatMap(
           report =>
             report.issues.map(
-              issue =>
-                `${report.season}: ${issue}`
+              issue => `${report.season}: ${issue}`
             )
         ),
 
         ...(pipeline?.reports.flatMap(
           report =>
             report.issues.map(
-              issue =>
-                `${report.season}: ${issue}`
+              issue => `${report.season}: ${issue}`
             )
         ) ?? []),
       ];
 
       return unavailableSnapshot(
         "needs-review",
-
         "Historical verification is incomplete.",
-
         [...new Set(issues)]
       );
     }
 
-    // Successful calculation does not itself
-    // establish trusted Yahoo provenance or
-    // authorize public release.
-
     return {
       status: "verified",
-
       source: "none",
-
       verified: true,
-
       publicationAuthorized: false,
 
-      throughSeason:
-        input.throughSeason,
+      throughSeason: input.throughSeason,
 
       seasonsVerified:
         pipeline.seasonsVerified,
@@ -208,9 +169,7 @@ export function prepareHistoricalRecordSnapshot(
       coveragePercentage:
         pipeline.coveragePercentage,
 
-      records:
-        result.records,
-
+      records: result.records,
       issues: [],
 
       message:
@@ -222,30 +181,41 @@ export function prepareHistoricalRecordSnapshot(
   } catch {
     return unavailableSnapshot(
       "needs-review",
-
-      "Historical processing could not " +
-      "be completed."
+      "Historical processing could not be completed."
     );
   }
+}
+
+export function getRecordBookPublicationReview(
+  snapshot: LeagueDataSnapshot
+) {
+  return evaluateRecordBookPublication({
+    permissions:
+      getHistoricalAccessPolicy().permissions,
+
+    source: snapshot.source,
+    status: snapshot.status,
+    verified: snapshot.verified,
+
+    publicationAuthorized:
+      snapshot.publicationAuthorized,
+
+    coveragePercentage:
+      snapshot.coveragePercentage,
+
+    recordsAvailable:
+      snapshot.records !== null,
+  });
 }
 
 export function getPublishableLeagueRecords(
   snapshot: LeagueDataSnapshot
 ): LeagueHistoricalRecords | null {
-  const policy =
-    getHistoricalAccessPolicy();
 
-  if (
-    !policy.permissions.personalRetrieval ||
-    !policy.permissions.historicalRetention ||
-    !policy.permissions.leaguePublication ||
-    snapshot.source !== "yahoo" ||
-    snapshot.status !== "verified" ||
-    snapshot.verified !== true ||
-    snapshot.publicationAuthorized !== true ||
-    snapshot.coveragePercentage !== 100 ||
-    !snapshot.records
-  ) {
+  const review =
+    getRecordBookPublicationReview(snapshot);
+
+  if (!review.allowed) {
     return null;
   }
 
