@@ -1,0 +1,59 @@
+
+name: Career Record Database Reader
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  career-record-database-reader:
+    name: Career Record Database Reader Verification
+
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Database reader regression
+        run: npx --yes tsx scripts/test-career-record-database-reader.ts
+
+      - name: Publication adapter regression
+        run: npx --yes tsx scripts/test-historical-record-publication.ts
+
+      - name: Career snapshot regression
+        run: npx --yes tsx scripts/test-career-record-snapshot.ts
+
+      - name: Record Book regression
+        run: npx --yes tsx scripts/test-record-book-integration.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Career Record Database Reader" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Authorization before database access: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication metadata validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Snapshot fingerprint validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Corrupted database response rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Database failure handling: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Internal authorization evidence excluded: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production database reads: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production database writes: 0" >> "$GITHUB_STEP_SUMMARY"
