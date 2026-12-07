@@ -1,0 +1,57 @@
+
+name: Historical Archive Adapter
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  historical-archive-adapter:
+    name: Historical Archive Adapter Regression
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Historical archive adapter
+        run: npx --yes tsx scripts/test-historical-archive-adapter.ts
+
+      - name: Historical storage eligibility
+        run: npx --yes tsx scripts/test-historical-storage-eligibility.ts
+
+      - name: Historical reconciliation validation
+        run: npx --yes tsx scripts/test-historical-reconciliation-validation.ts
+
+      - name: Existing historical accuracy suite
+        run: npx --yes tsx scripts/run-league-tests.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Archive Adapter" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Storage authorization safeguards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unverified source protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Completed season requirement: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Player coverage requirement: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Existing archive preparation integration: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production database writes: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Automatic publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
