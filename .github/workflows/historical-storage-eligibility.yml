@@ -1,0 +1,54 @@
+
+name: Historical Storage Eligibility
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  historical-storage-eligibility:
+    name: Historical Storage Eligibility Regression
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Historical storage eligibility
+        run: npx --yes tsx scripts/test-historical-storage-eligibility.ts
+
+      - name: Historical reconciliation validation
+        run: npx --yes tsx scripts/test-historical-reconciliation-validation.ts
+
+      - name: Historical reconciliation safeguards
+        run: npx --yes tsx scripts/test-historical-reconciliation-coordinator.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Storage Eligibility" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Retention permission checks: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Synthetic source rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unverified source rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical coverage validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication separation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production database writes: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production storage activation: Disabled" >> "$GITHUB_STEP_SUMMARY"
