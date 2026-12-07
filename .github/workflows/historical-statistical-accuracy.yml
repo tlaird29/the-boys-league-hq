@@ -1,0 +1,60 @@
+
+name: Historical Statistical Accuracy
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  historical-statistical-accuracy:
+    name: Historical Statistical Accuracy Regression
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Existing league accuracy suite
+        run: npx --yes tsx scripts/run-league-tests.ts
+
+      - name: Historical reconciliation safeguards
+        run: npx --yes tsx scripts/test-historical-reconciliation-coordinator.ts
+
+      - name: Historical reconciliation validation
+        run: npx --yes tsx scripts/test-historical-reconciliation-validation.ts
+
+      - name: Production historical planning
+        run: npx --yes tsx scripts/test-production-historical-integration.ts
+
+      - name: Historical season collection
+        run: npx --yes tsx scripts/test-historical-season-collector.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Statistical Accuracy" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Existing league accuracy suite: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical reconciliation safeguards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Reconciliation validation contract: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical collection planning: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical season collection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live statistical accuracy: Pending authorization" >> "$GITHUB_STEP_SUMMARY"
