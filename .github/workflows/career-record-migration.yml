@@ -19,12 +19,15 @@ jobs:
     services:
       postgres:
         image: postgres:16
+
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: isolated_ci_password
           POSTGRES_DB: career_records_ci
+
         ports:
           - 5432:5432
+
         options: >-
           --health-cmd "pg_isready -U postgres -d career_records_ci"
           --health-interval 10s
@@ -81,6 +84,16 @@ jobs:
           psql -v ON_ERROR_STOP=1 \
             -f scripts/test-career-record-access.sql
 
+      - name: Apply private publication reader
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612070003_career_record_publication_reader.sql
+
+      - name: Verify private publication reader
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f scripts/test-career-record-publication-reader.sql
+
       - name: Setup Node.js
         uses: actions/setup-node@v5
         with:
@@ -96,6 +109,12 @@ jobs:
       - name: Career snapshot preparation regression
         run: npx --yes tsx scripts/test-career-record-snapshot.ts
 
+      - name: Publication adapter regression
+        run: npx --yes tsx scripts/test-historical-record-publication.ts
+
+      - name: Database reader regression
+        run: npx --yes tsx scripts/test-career-record-database-reader.ts
+
       - name: Verification summary
         run: |
           echo "## Career Record Database Integration" >> "$GITHUB_STEP_SUMMARY"
@@ -106,6 +125,10 @@ jobs:
           echo "- Historical coverage constraints: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Snapshot writer regression: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Published snapshot reader regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Private publication reader migration: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication metadata verification: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication adapter regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Database reader regression: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Idempotent storage: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Draft snapshot protection: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Superseded snapshot protection: Passed" >> "$GITHUB_STEP_SUMMARY"
