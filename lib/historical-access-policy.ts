@@ -4,6 +4,9 @@ import "server-only";
 export type HistoricalAccessAction =
   | "personal-retrieval"
   | "historical-retention"
+  | "calculated-statistics-retention"
+  | "historical-record-storage"
+  | "historical-record-publication"
   | "ai-processing"
   | "league-publication"
   | "automatic-import"
@@ -14,6 +17,7 @@ export type HistoricalAccessAction =
 export type HistoricalPermissions = {
   personalRetrieval: boolean;
   historicalRetention: boolean;
+  calculatedStatisticsRetention: boolean;
   aiProcessing: boolean;
   leaguePublication: boolean;
   automaticImport: boolean;
@@ -26,6 +30,7 @@ const AUTHORIZATION: Readonly<HistoricalPermissions> =
   Object.freeze({
     personalRetrieval: false,
     historicalRetention: false,
+    calculatedStatisticsRetention: false,
     aiProcessing: false,
     leaguePublication: false,
     automaticImport: false,
@@ -43,6 +48,14 @@ export function getHistoricalAccessPolicy() {
     permissions.personalRetrieval &&
     permissions.historicalRetention &&
     permissions.automaticImport;
+
+  const historicalRecordStorageAllowed =
+    automaticHistoricalImportAllowed &&
+    permissions.calculatedStatisticsRetention;
+
+  const historicalRecordPublicationAllowed =
+    historicalRecordStorageAllowed &&
+    permissions.leaguePublication;
 
   const automaticNewsletterAllowed =
     permissions.personalRetrieval &&
@@ -66,6 +79,10 @@ export function getHistoricalAccessPolicy() {
     fictionalTestingAllowed: true,
 
     automaticHistoricalImportAllowed,
+
+    historicalRecordStorageAllowed,
+
+    historicalRecordPublicationAllowed,
 
     automaticNewsletterAllowed,
 
@@ -115,6 +132,15 @@ export function assertHistoricalAccess(
     "historical-retention":
       permissions.historicalRetention,
 
+    "calculated-statistics-retention":
+      permissions.calculatedStatisticsRetention,
+
+    "historical-record-storage":
+      policy.historicalRecordStorageAllowed,
+
+    "historical-record-publication":
+      policy.historicalRecordPublicationAllowed,
+
     "ai-processing":
       permissions.aiProcessing,
 
@@ -131,7 +157,7 @@ export function assertHistoricalAccess(
       policy.documentaryProductionAllowed,
 
     "commercial-use":
-      policy.commercialUseAllowed,
+      permissions.commercialUse,
   };
 
   if (allowed[action] !== true) {
