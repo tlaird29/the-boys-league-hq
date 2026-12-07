@@ -1,124 +1,87 @@
 
 import Link from "next/link";
-import { activeManagers } from "../../lib/managers";
+
+import ManagerDirectory
+  from "../components/manager-directory";
+
+import {
+  ACTIVE_MANAGERS,
+  LEAGUE_START_YEAR,
+} from "../../lib/league-managers";
+
+import "./manager-profiles.css";
+
+export const metadata = {
+  title: "Manager Profiles | The Boys League HQ",
+  description:
+    "Meet the managers of The Boys fantasy football league.",
+};
 
 export default function ManagersPage() {
   return (
-    <main className="shell">
-      <div className="kicker">THE BOYS • EST. 2020</div>
+    <main className="shell manager-experience">
+      <div className="kicker">
+        THE BOYS • EST. {LEAGUE_START_YEAR}
+      </div>
 
       <h1>MANAGER PROFILES</h1>
 
       <p className="muted">
-        Every career has a story. Explore the lifetime records,
-        scoring history, playoff success, and championship
-        legacy of The Boys League managers.
+        Ten managers. One league. A legacy
+        still being written.
       </p>
 
-      <section
-        style={{
-          background: "#14251f",
-          color: "white",
-          padding: 26,
-          borderRadius: 18,
-          marginTop: 26,
-        }}
-      >
-        <div
-          style={{
-            color: "#48d6a8",
-            fontSize: 12,
-            fontWeight: 800,
-            letterSpacing: 2,
-          }}
-        >
-          THE BOYS LEAGUE • MANAGER DIRECTORY
+      <section className="manager-hero">
+        <div className="manager-eyebrow">
+          THE BOYS • THE PEOPLE BEHIND THE TEAMS
         </div>
 
-        <h2 style={{ fontSize: 42, marginTop: 10 }}>
-          THE LEAGUE'S LEGACY
-        </h2>
+        <h2>MEET THE LEAGUE</h2>
 
-        <p style={{ color: "#c5d4cd" }}>
-          10 active managers • Historical records from 2020 onward
+        <p>
+          Explore individual manager profiles,
+          navigate the league&apos;s history,
+          and follow the rivalries that make
+          The Boys League what it is.
         </p>
+
+        <div className="manager-metrics">
+          <div>
+            <span>ACTIVE MANAGERS</span>
+            <strong>
+              {ACTIVE_MANAGERS.length}
+            </strong>
+          </div>
+
+          <div>
+            <span>LEAGUE ESTABLISHED</span>
+            <strong>{LEAGUE_START_YEAR}</strong>
+          </div>
+
+          <div>
+            <span>LEAGUE FORMAT</span>
+            <strong>REDRAFT</strong>
+          </div>
+        </div>
       </section>
 
-      <div className="grid">
-        {activeManagers.map((manager) => (
-          <section
-            className="card span6"
-            key={manager.slug}
-            style={{
-              borderTop: "5px solid #48d6a8",
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 14,
-                marginBottom: 18,
-              }}
-            >
-              <div
-                style={{
-                  width: 58,
-                  height: 58,
-                  borderRadius: 14,
-                  background: "#14251f",
-                  color: "#48d6a8",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  fontWeight: 900,
-                  fontSize: 23,
-                  flexShrink: 0,
-                }}
-              >
-                {manager.name
-                  .split(" ")
-                  .map((part) => part[0])
-                  .join("")}
-              </div>
+      <ManagerDirectory />
 
-              <div>
-                <div className="label">ACTIVE MANAGER</div>
-                <h3>{manager.name}</h3>
-              </div>
-            </div>
-
-            <p className="muted">
-              Career statistics, scoring records,
-              championships, and season history.
-            </p>
-
-            <div
-              style={{
-                background: "#f4f8f5",
-                padding: 13,
-                borderRadius: 10,
-                marginBottom: 18,
-                color: "#68736d",
-                fontSize: 12,
-              }}
-            >
-              Historical statistics awaiting Yahoo import
-            </div>
-
-            <Link
-              href={`/managers/${manager.slug}`}
-              className="button"
-            >
-              View Career Profile
-            </Link>
-          </section>
-        ))}
-      </div>
-
-      <div style={{ marginTop: 24 }}>
+      <div className="manager-actions">
         <Link href="/" className="button">
-          🏠 Home / League HQ
+          League HQ
+        </Link>
+
+        <Link href="/records" className="button">
+          Record Book
+        </Link>
+
+        <Link href="/rafters" className="button">
+          Championship Rafters
+        </Link>
+
+        <Link href="/rivalries" className="button">
+          Rivalries
         </Link>
       </div>
     </main>

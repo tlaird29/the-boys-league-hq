@@ -1,7 +1,14 @@
 
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { activeManagers } from "../../../lib/managers";
+
+import {
+  ACTIVE_MANAGERS,
+  LEAGUE_START_YEAR,
+  findManagerById,
+} from "../../../lib/league-managers";
+
+import "../manager-profiles.css";
 
 type Props = {
   params: Promise<{ slug: string }>;
@@ -26,271 +33,341 @@ const careerStats = [
   "Longest Losing Streak",
 ];
 
-const years = [
-  2026, 2025, 2024, 2023, 2022, 2021, 2020
-];
+const ARCHIVE_TARGET_YEAR = 2026;
 
 export function generateStaticParams() {
-  return activeManagers.map((manager) => ({
-    slug: manager.slug,
+  return ACTIVE_MANAGERS.map(manager => ({
+    slug: manager.id,
   }));
 }
 
-export default async function ManagerProfile({ params }: Props) {
+export async function generateMetadata({
+  params,
+}: Props) {
+  const { slug } = await params;
+  const manager = findManagerById(slug);
+
+  return {
+    title: manager
+      ? `${manager.name} | The Boys League HQ`
+      : "Manager Profile | The Boys League HQ",
+  };
+}
+
+export default async function ManagerProfile({
+  params,
+}: Props) {
   const { slug } = await params;
 
-  const manager = activeManagers.find(
-    (person) => person.slug === slug
-  );
+  const manager = findManagerById(slug);
 
   if (!manager) {
     notFound();
   }
 
+  const index = ACTIVE_MANAGERS.findIndex(
+    item => item.id === manager.id
+  );
+
+  const previous =
+    ACTIVE_MANAGERS[
+      (index - 1 + ACTIVE_MANAGERS.length) %
+      ACTIVE_MANAGERS.length
+    ];
+
+  const next =
+    ACTIVE_MANAGERS[
+      (index + 1) % ACTIVE_MANAGERS.length
+    ];
+
+  const opponents = ACTIVE_MANAGERS.filter(
+    item => item.id !== manager.id
+  );
+
   const initials = manager.name
     .split(" ")
-    .map((part) => part[0])
+    .map(part => part[0])
     .join("");
 
-  return (
-    <main className="shell">
-      <Link
-        href="/managers"
-        style={{
-          color: "#159c73",
-          fontWeight: 800,
-          fontSize: 13,
-        }}
-      >
-        ← ALL MANAGERS
-      </Link>
+  const years = Array.from(
+    {
+      length:
+        ARCHIVE_TARGET_YEAR -
+        LEAGUE_START_YEAR + 1,
+    },
+    (_, offset) =>
+      ARCHIVE_TARGET_YEAR - offset
+  );
 
-      <section
-        style={{
-          background: "#14251f",
-          color: "#ffffff",
-          borderRadius: 18,
-          padding: 26,
-          marginTop: 22,
-          marginBottom: 24,
-        }}
+  return (
+    <main className="shell manager-experience">
+      <nav
+        className="manager-breadcrumb"
+        aria-label="Breadcrumb"
       >
-        <div
-          style={{
-            color: "#48d6a8",
-            fontSize: 12,
-            fontWeight: 800,
-            letterSpacing: 2,
-          }}
-        >
-          THE BOYS LEAGUE • MANAGER LEGACY
+        <Link href="/">League HQ</Link>
+        <span>/</span>
+        <Link href="/managers">Managers</Link>
+        <span>/</span>
+        <span>{manager.name}</span>
+      </nav>
+
+      <section className="manager-hero">
+        <div className="manager-eyebrow">
+          THE BOYS • MANAGER LEGACY
         </div>
 
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            flexWrap: "wrap",
-            gap: 20,
-            marginTop: 22,
-          }}
-        >
-          <div
-            style={{
-              width: 90,
-              height: 90,
-              borderRadius: 18,
-              background: "#263d32",
-              color: "#48d6a8",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              fontWeight: 900,
-              fontSize: 34,
-            }}
-          >
+        <div className="manager-profile-heading">
+          <div className="manager-avatar large">
             {initials}
           </div>
 
           <div>
-            <h1
-              style={{
-                fontSize: "clamp(38px, 7vw, 65px)",
-                margin: 0,
-              }}
-            >
-              {manager.name}
-            </h1>
+            <div className="manager-eyebrow">
+              {manager.commissioner
+                ? "LEAGUE COMMISSIONER"
+                : "ACTIVE MANAGER"}
+            </div>
 
-            <p style={{ color: "#c5d4cd" }}>
-              Active Manager • Career History
+            <h1>{manager.name}</h1>
+
+            <p>
+              The Boys Fantasy Football League
             </p>
           </div>
         </div>
 
-        <div
-          style={{
-            borderTop: "1px solid #476055",
-            marginTop: 24,
-            paddingTop: 20,
-            color: "#c5d4cd",
-            fontSize: 13,
-          }}
-        >
-          Lifetime statistics include regular-season and
-          playoff results. Historical data import pending.
+        <div className="manager-metrics">
+          <div>
+            <span>CAREER WINS</span>
+            <strong>—</strong>
+          </div>
+
+          <div>
+            <span>CHAMPIONSHIPS</span>
+            <strong>—</strong>
+          </div>
+
+          <div>
+            <span>WIN PERCENTAGE</span>
+            <strong>—</strong>
+          </div>
         </div>
+
+        <p className="manager-status-note">
+          Official career statistics are awaiting
+          verified and authorized historical data.
+        </p>
       </section>
 
-      <section>
-        <div className="label">THE CAREER NUMBERS</div>
-        <h2 style={{ marginTop: 8 }}>
-          LIFETIME STATISTICS
-        </h2>
+      <nav
+        className="manager-section-nav"
+        aria-label="Profile sections"
+      >
+        <a href="#career">Career Statistics</a>
+        <a href="#trophies">Trophy Case</a>
+        <a href="#history">Season History</a>
+        <a href="#opponents">Rivalries</a>
+      </nav>
 
-        <div className="grid">
-          {careerStats.map((stat) => (
+      <section
+        className="card manager-section"
+        id="career"
+      >
+        <div className="label">
+          THE CAREER NUMBERS
+        </div>
+
+        <h2>LIFETIME STATISTICS</h2>
+
+        <p className="muted">
+          Regular-season and championship-bracket
+          games count toward official career
+          statistics. Consolation games are excluded.
+        </p>
+
+        <details className="manager-details">
+          <summary>
+            View all career statistical categories
+          </summary>
+
+          <div className="manager-stat-grid">
+            {careerStats.map(stat => (
+              <div
+                key={stat}
+                className="manager-stat"
+              >
+                <span>{stat}</span>
+                <strong>—</strong>
+              </div>
+            ))}
+          </div>
+        </details>
+
+        <Link
+          href="/records"
+          className="button"
+        >
+          Explore the Record Book
+        </Link>
+      </section>
+
+      <section
+        className="card manager-section"
+        id="trophies"
+      >
+        <div className="label">
+          THE TROPHY CASE
+        </div>
+
+        <h2>THE HARDWARE</h2>
+
+        <div className="manager-trophy-grid">
+          {[
+            ["🏆", "Championships"],
+            ["🥈", "Runner-Up Finishes"],
+            ["🐐", "GOAT Awards"],
+            ["📋", "BUM Awards"],
+          ].map(([symbol, label]) => (
             <div
-              className="card span4"
-              key={stat}
+              className="manager-trophy"
+              key={label}
             >
-              <div className="label">{stat}</div>
+              <span aria-hidden="true">
+                {symbol}
+              </span>
 
-              <div
-                style={{
-                  fontSize: 30,
-                  fontWeight: 900,
-                  marginTop: 12,
-                  color: "#14251f",
-                }}
-              >
-                —
-              </div>
+              <strong>—</strong>
 
-              <div
-                style={{
-                  color: "#68736d",
-                  fontSize: 11,
-                  marginTop: 6,
-                }}
-              >
-                Awaiting import
-              </div>
+              <div>{label}</div>
             </div>
           ))}
+        </div>
+
+        <p className="muted">
+          Trophy totals have not yet been verified.
+          A dash does not represent zero awards.
+        </p>
+
+        <div className="manager-actions">
+          <Link
+            href="/rafters"
+            className="button"
+          >
+            Championship Rafters
+          </Link>
+
+          <Link
+            href="/awards"
+            className="button"
+          >
+            League Awards
+          </Link>
         </div>
       </section>
 
       <section
-        className="card"
-        style={{ marginTop: 24 }}
+        className="card manager-section"
+        id="history"
       >
-        <div className="label">THE TROPHY CASE</div>
-
-        <h2 style={{ marginTop: 8 }}>
-          CHAMPIONSHIP LEGACY
-        </h2>
-
-        <p className="muted">
-          Championship seasons, runner-up finishes,
-          playoff appearances, and postseason results
-          will appear here once verified.
-        </p>
-
-        <div
-          style={{
-            background: "#f4f8f5",
-            borderRadius: 12,
-            padding: 24,
-            textAlign: "center",
-            color: "#68736d",
-          }}
-        >
-          🏆 Championship history awaiting import
+        <div className="label">
+          YEAR BY YEAR
         </div>
-      </section>
 
-      <section style={{ marginTop: 28 }}>
-        <div className="label">YEAR BY YEAR</div>
-
-        <h2 style={{ marginTop: 8 }}>
-          SEASON HISTORY
-        </h2>
+        <h2>SEASON HISTORY</h2>
 
         <p className="muted">
-          Historical fantasy team names, records,
-          points scored, final standings, and playoff
-          finishes will be connected automatically
-          where Yahoo data is available.
+          Browse the league&apos;s historical seasons.
+          Individual participation and results
+          remain subject to verification.
         </p>
 
-        <div className="grid">
-          {years.map((year) => (
+        <div className="manager-year-grid">
+          {years.map(year => (
             <div
-              className="card span6"
+              className="manager-year"
               key={year}
             >
-              <div className="label">
-                HISTORICAL SEASON
-              </div>
-
-              <h3 style={{ marginTop: 8 }}>
-                {year}
-              </h3>
-
-              <p className="muted">
-                Participation and team history
-                not yet verified.
-              </p>
-
-              <span
-                style={{
-                  fontSize: 11,
-                  fontWeight: 800,
-                  color: "#159c73",
-                }}
-              >
-                IMPORT PENDING
-              </span>
+              <strong>{year}</strong>
+              <span>League season</span>
             </div>
           ))}
         </div>
+
+        <Link
+          href="/seasons"
+          className="button"
+        >
+          Explore Season Archives
+        </Link>
       </section>
 
       <section
-        className="card"
-        style={{ marginTop: 24 }}
+        className="card manager-section"
+        id="opponents"
       >
-        <div className="label">THE RECEIPTS</div>
+        <div className="label">
+          KNOW YOUR OPPONENT
+        </div>
 
-        <h2 style={{ marginTop: 8 }}>
-          HEAD-TO-HEAD RIVALRIES
-        </h2>
+        <h2>THE RIVALRY NETWORK</h2>
 
         <p className="muted">
-          Lifetime records against other active managers,
-          including playoff matchups, will appear here.
+          Explore the other nine active managers.
+          Head-to-head results will appear after
+          historical verification.
         </p>
 
-        <span className="pill">
-          AWAITING MATCHUP HISTORY
-        </span>
+        <div className="manager-opponent-grid">
+          {opponents.map(opponent => (
+            <Link
+              className="manager-opponent"
+              key={opponent.id}
+              href={`/managers/${opponent.id}`}
+            >
+              <span>{opponent.name}</span>
+              <span aria-hidden="true">→</span>
+            </Link>
+          ))}
+        </div>
+
+        <Link
+          href="/rivalries"
+          className="button"
+        >
+          League Rivalries
+        </Link>
       </section>
 
-      <div
-        style={{
-          display: "flex",
-          gap: 12,
-          flexWrap: "wrap",
-          marginTop: 28,
-        }}
+      <nav
+        className="manager-profile-pagination"
+        aria-label="Browse manager profiles"
       >
-        <Link href="/managers" className="button">
-          ← All Managers
+        <Link
+          href={`/managers/${previous.id}`}
+        >
+          <span>← PREVIOUS MANAGER</span>
+          <strong>{previous.name}</strong>
         </Link>
 
-        <Link href="/records" className="button">
-          View Record Book
+        <Link
+          href={`/managers/${next.id}`}
+        >
+          <span>NEXT MANAGER →</span>
+          <strong>{next.name}</strong>
+        </Link>
+      </nav>
+
+      <div className="manager-actions">
+        <Link
+          href="/managers"
+          className="button"
+        >
+          All Managers
+        </Link>
+
+        <Link href="/" className="button">
+          League HQ
         </Link>
       </div>
     </main>

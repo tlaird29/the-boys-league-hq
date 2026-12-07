@@ -1,0 +1,472 @@
+
+.manager-experience {
+  --manager-dark: #14251f;
+  --manager-panel: #20382e;
+  --manager-accent: #48d6a8;
+  --manager-border: #dce7df;
+}
+
+.manager-experience .manager-hero {
+  background: linear-gradient(
+    135deg,
+    #14251f,
+    #20382e
+  );
+  color: #ffffff;
+  border-radius: 18px;
+  padding: clamp(22px, 4vw, 38px);
+  margin: 24px 0;
+}
+
+.manager-hero h1,
+.manager-hero h2 {
+  color: #ffffff;
+  font-size: clamp(32px, 5vw, 56px);
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+
+.manager-hero p {
+  color: #c5d4cd;
+  line-height: 1.65;
+}
+
+.manager-eyebrow {
+  color: #48d6a8;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1.6px;
+}
+
+.manager-metrics {
+  display: grid;
+  grid-template-columns:
+    repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.manager-metrics > div {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid #385548;
+  border-radius: 12px;
+  padding: 18px;
+  min-width: 0;
+}
+
+.manager-metrics span {
+  display: block;
+  color: #a8c4b6;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+
+.manager-metrics strong {
+  display: block;
+  color: #48d6a8;
+  font-size: clamp(20px, 3vw, 34px);
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+
+.manager-directory-controls {
+  display: grid;
+  grid-template-columns: 2fr 1fr;
+  gap: 16px;
+}
+
+.manager-directory-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.manager-directory-controls input,
+.manager-directory-controls select {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 46px;
+  padding: 12px;
+  border: 1px solid #cbd9d0;
+  border-radius: 9px;
+  background: #ffffff;
+  color: #14251f;
+  font-size: 14px;
+}
+
+.manager-directory-grid {
+  display: grid;
+  grid-template-columns:
+    repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 24px 0;
+}
+
+.manager-directory-card {
+  display: block;
+  background: #14251f;
+  color: #ffffff;
+  text-decoration: none;
+  border: 1px solid #315747;
+  border-top: 4px solid #48d6a8;
+  border-radius: 14px;
+  padding: 22px;
+  transition:
+    transform 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.manager-directory-card:hover {
+  color: #ffffff;
+  transform: translateY(-3px);
+  box-shadow:
+    0 8px 20px rgba(20, 37, 31, 0.15);
+}
+
+.manager-card-top {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.manager-card-top h2 {
+  color: #ffffff;
+  font-size: clamp(21px, 3vw, 30px);
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}
+
+.manager-avatar {
+  width: 60px;
+  height: 60px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #29483b;
+  color: #48d6a8;
+  border: 1px solid #416958;
+  border-radius: 14px;
+  font-size: 24px;
+  font-weight: 900;
+}
+
+.manager-avatar.large {
+  width: 92px;
+  height: 92px;
+  font-size: 36px;
+}
+
+.manager-card-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  color: #48d6a8;
+  font-size: 12px;
+  font-weight: 800;
+  border-top: 1px solid #385548;
+  margin-top: 22px;
+  padding-top: 16px;
+}
+
+.manager-card-footer span:last-child {
+  font-size: 22px;
+}
+
+.manager-profile-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 22px;
+  margin: 24px 0;
+}
+
+.manager-profile-heading > div:last-child {
+  min-width: 0;
+}
+
+.manager-breadcrumb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  color: #52665a;
+  font-size: 13px;
+}
+
+.manager-breadcrumb a {
+  color: #167654;
+  font-weight: 700;
+}
+
+.manager-status-note {
+  border-top: 1px solid #385548;
+  padding-top: 16px;
+  margin-bottom: 0;
+  font-size: 12px;
+}
+
+.manager-section-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 24px 0;
+}
+
+.manager-section-nav a {
+  background: #263d32;
+  color: #ffffff;
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 12px 16px;
+  border-radius: 8px;
+}
+
+.manager-section-nav a:hover {
+  background: #365548;
+}
+
+.manager-section {
+  margin: 22px 0;
+  scroll-margin-top: 170px;
+}
+
+.manager-section h2 {
+  margin: 10px 0 16px;
+}
+
+.manager-details {
+  background: #f4f8f5;
+  border: 1px solid #dce7df;
+  border-radius: 10px;
+  padding: 16px;
+  margin: 20px 0;
+}
+
+.manager-details summary {
+  cursor: pointer;
+  color: #14251f;
+  font-weight: 800;
+  line-height: 1.5;
+}
+
+.manager-stat-grid {
+  display: grid;
+  grid-template-columns:
+    repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.manager-stat {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 8px;
+  background: #ffffff;
+  border: 1px solid #dce7df;
+  font-size: 13px;
+}
+
+.manager-stat strong {
+  font-size: 20px;
+}
+
+.manager-trophy-grid {
+  display: grid;
+  grid-template-columns:
+    repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 22px 0;
+}
+
+.manager-trophy {
+  background: #14251f;
+  border: 1px solid #315747;
+  border-radius: 12px;
+  padding: 20px 10px;
+  color: #c5d4cd;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.manager-trophy > span {
+  display: block;
+  font-size: 30px;
+}
+
+.manager-trophy strong {
+  display: block;
+  color: #48d6a8;
+  font-size: 28px;
+  margin: 10px 0;
+}
+
+.manager-year-grid {
+  display: grid;
+  grid-template-columns:
+    repeat(auto-fit, minmax(105px, 1fr));
+  gap: 12px;
+  margin: 20px 0;
+}
+
+.manager-year {
+  background: #f4f8f5;
+  border: 1px solid #dce7df;
+  border-radius: 10px;
+  padding: 18px 10px;
+  text-align: center;
+}
+
+.manager-year strong {
+  display: block;
+  font-size: 25px;
+  color: #14251f;
+}
+
+.manager-year span {
+  font-size: 11px;
+  color: #52665a;
+}
+
+.manager-opponent-grid {
+  display: grid;
+  grid-template-columns:
+    repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 20px 0;
+}
+
+.manager-opponent {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  background: #f4f8f5;
+  border: 1px solid #dce7df;
+  border-radius: 9px;
+  color: #14251f;
+  text-decoration: none;
+  padding: 16px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.manager-opponent:hover {
+  background: #e1f3e9;
+  color: #167654;
+}
+
+.manager-profile-pagination {
+  display: grid;
+  grid-template-columns:
+    repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin: 28px 0;
+}
+
+.manager-profile-pagination a {
+  display: block;
+  background: #14251f;
+  color: #ffffff;
+  border-radius: 12px;
+  padding: 20px;
+  text-decoration: none;
+}
+
+.manager-profile-pagination a:last-child {
+  text-align: right;
+}
+
+.manager-profile-pagination span {
+  display: block;
+  color: #48d6a8;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  margin-bottom: 10px;
+}
+
+.manager-profile-pagination strong {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+
+.manager-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 24px 0;
+}
+
+.manager-experience a:focus-visible,
+.manager-experience button:focus-visible,
+.manager-experience input:focus-visible,
+.manager-experience select:focus-visible,
+.manager-experience summary:focus-visible {
+  outline: 3px solid #159c73;
+  outline-offset: 3px;
+}
+
+@media (max-width: 700px) {
+  .manager-directory-grid,
+  .manager-directory-controls,
+  .manager-stat-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .manager-trophy-grid,
+  .manager-opponent-grid {
+    grid-template-columns:
+      repeat(2, minmax(0, 1fr));
+  }
+
+  .manager-metrics {
+    gap: 7px;
+  }
+
+  .manager-metrics > div {
+    padding: 12px 8px;
+  }
+
+  .manager-metrics span {
+    font-size: 9px;
+  }
+
+  .manager-profile-pagination a {
+    padding: 14px;
+  }
+
+  .manager-profile-pagination strong {
+    font-size: 15px;
+  }
+
+  .manager-section {
+    scroll-margin-top: 100px;
+  }
+}
+
+@media (max-width: 380px) {
+  .manager-opponent-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .manager-metrics {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .manager-directory-card {
+    transition: none;
+  }
+
+  .manager-directory-card:hover {
+    transform: none;
+  }
+}
