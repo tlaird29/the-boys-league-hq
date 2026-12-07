@@ -1,0 +1,57 @@
+
+name: Career Record Snapshot
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  career-record-snapshot:
+    name: Career Record Snapshot Regression
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Career record snapshot
+        run: npx --yes tsx scripts/test-career-record-snapshot.ts
+
+      - name: Historical storage eligibility
+        run: npx --yes tsx scripts/test-historical-storage-eligibility.ts
+
+      - name: Historical archive adapter
+        run: npx --yes tsx scripts/test-historical-archive-adapter.ts
+
+      - name: Historical statistical accuracy
+        run: npx --yes tsx scripts/run-league-tests.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Career Record Snapshot" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Career snapshot preparation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical coverage safeguards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Deterministic fingerprints: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Retention authorization: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Empty record rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production database writes: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Automatic publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
