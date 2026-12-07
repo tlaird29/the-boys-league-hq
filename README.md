@@ -41,3 +41,4 @@ Added server-only commissioner authorization, Yahoo OAuth connect/callback with 
 5. After sign-in, open `/commissioner` and use Authorize Yahoo. The `/api/yahoo/preview` endpoint reads NFL game information as a smoke test. No write calls to Yahoo are implemented.
 
 Security note: Keep Supabase service-role key and Yahoo client secret server-side. Production launch requires a tested Supabase sign-in route, secure deployment, and end-to-end integration testing. Do not expose private data to unauthenticated viewers.
+
