@@ -17,6 +17,9 @@ import {
   getManagerProfileStatistics,
 } from "../../../lib/manager-profile-statistics";
 
+import ChampionshipBanner
+  from "../../components/championship-banner";
+
 import "../manager-profiles.css";
 import "../manager-career-integration.css";
 
@@ -70,6 +73,17 @@ export default async function ManagerProfile({
       manager.id
     );
 
+  const championshipBanners =
+    (records?.championshipHistory.rafters ?? [])
+      .filter(champion =>
+        profile.championshipSeasons.includes(
+          champion.year
+        ) &&
+        champion.managerName === manager.name &&
+        Boolean(champion.teamName)
+      )
+      .sort((a, b) => a.year - b.year);
+
   const index = ACTIVE_MANAGERS.findIndex(
     item => item.id === manager.id
   );
@@ -84,10 +98,6 @@ export default async function ManagerProfile({
     ACTIVE_MANAGERS[
       (index + 1) % ACTIVE_MANAGERS.length
     ];
-
-  const opponents = ACTIVE_MANAGERS.filter(
-    item => item.id !== manager.id
-  );
 
   const initials = manager.name
     .split(" ")
@@ -237,9 +247,6 @@ export default async function ManagerProfile({
         <a href="#history">
           Season History
         </a>
-        <a href="#opponents">
-          Rivalries
-        </a>
       </nav>
 
       <section
@@ -312,13 +319,37 @@ export default async function ManagerProfile({
 
         </div>
 
-        {profile.championshipSeasons.length > 0 && (
-          <div className="manager-title-years">
+        {championshipBanners.length > 0 && (
+          <div
+            aria-label="Earned championship banners"
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "center",
+              alignItems: "flex-start",
+              gap: "24px",
+              margin: "24px 0 32px",
+            }}
+          >
 
-            {profile.championshipSeasons.map(year => (
-              <span key={year}>
-                🏆 {year} CHAMPION
-              </span>
+            {championshipBanners.map(champion => (
+              <div
+                key={champion.year}
+                style={{
+                  width: 260,
+                  maxWidth: "100%",
+                }}
+              >
+
+                <ChampionshipBanner
+                  championship={{
+                    year: champion.year,
+                    teamName: champion.teamName,
+                    managerName: champion.managerName,
+                  }}
+                />
+
+              </div>
             ))}
 
           </div>
@@ -435,50 +466,6 @@ export default async function ManagerProfile({
           className="button"
         >
           Explore Season Archives
-        </Link>
-
-      </section>
-
-      <section
-        className="card manager-section"
-        id="opponents"
-      >
-
-        <div className="label">
-          KNOW YOUR OPPONENT
-        </div>
-
-        <h2>THE RIVALRY NETWORK</h2>
-
-        <p className="muted">
-          Explore the other active managers.
-          Head-to-head records are available
-          through the league rivalry section
-          when authorized and verified.
-        </p>
-
-        <div className="manager-opponent-grid">
-
-          {opponents.map(opponent => (
-            <Link
-              className="manager-opponent"
-              key={opponent.id}
-              href={`/managers/${opponent.id}`}
-            >
-
-              <span>{opponent.name}</span>
-              <span aria-hidden="true">→</span>
-
-            </Link>
-          ))}
-
-        </div>
-
-        <Link
-          href="/rivalries"
-          className="button"
-        >
-          League Rivalries
         </Link>
 
       </section>
