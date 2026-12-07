@@ -1,0 +1,45 @@
+
+name: Historical Ingestion Loader
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  historical-ingestion-loader:
+    name: Historical Ingestion Loader Regression
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Compile historical ingestion tests
+        run: |
+          npx tsc scripts/test-historical-ingestion-loader.ts \
+            --outDir .historical-ingestion-test-build \
+            --module commonjs \
+            --moduleResolution node \
+            --target ES2022 \
+            --esModuleInterop \
+            --strict \
+            --skipLibCheck
+
+      - name: Run historical ingestion tests
+        run: |
+          node .historical-ingestion-test-build/scripts/test-historical-ingestion-loader.js
