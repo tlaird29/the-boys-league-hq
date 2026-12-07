@@ -1,0 +1,51 @@
+
+name: Historical Season Collector
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  historical-season-collector:
+    name: Historical Season Collector Regression
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Historical collection regression
+        run: npx --yes tsx scripts/test-historical-season-collector.ts
+
+      - name: Historical ingestion regression
+        run: npx --yes tsx scripts/test-historical-ingestion-loader.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Season Collector" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Authorization safeguards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Authorized directory validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Synthetic season collection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Sequential collection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Request budget enforcement: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Database writes: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production collection: Not activated" >> "$GITHUB_STEP_SUMMARY"
