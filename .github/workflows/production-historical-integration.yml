@@ -1,0 +1,67 @@
+
+name: Production Historical Integration
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  production-historical-integration:
+    name: Production Historical Integration Regression
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Historical collection planning
+        run: npx --yes tsx scripts/test-production-historical-integration.ts
+
+      - name: Historical season collection
+        run: npx --yes tsx scripts/test-historical-season-collector.ts
+
+      - name: Historical ingestion regression
+        run: npx --yes tsx scripts/test-historical-ingestion-loader.ts
+
+      - name: Historical source regression
+        run: npx --yes tsx scripts/test-historical-source-adapter.ts
+
+      - name: Production build
+        run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+          NEXT_TELEMETRY_DISABLED: "1"
+          BLTI_REFRESH_ENABLED: "false"
+
+      - name: Verification summary
+        run: |
+          echo "## Production Historical Integration" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Seven-season planning: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Request budget allocation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Existing coordinator limit preserved" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical collection regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical ingestion regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical source regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live Yahoo requests: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live production execution: Not tested" >> "$GITHUB_STEP_SUMMARY"
