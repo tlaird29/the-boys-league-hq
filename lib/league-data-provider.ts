@@ -23,6 +23,10 @@ import {
   type CareerRecordDatabaseLoader,
 } from "./career-record-database-reader";
 
+import {
+  getHistoricalDatabaseRuntime,
+} from "./historical-database-runtime";
+
 export type LeagueHistoricalRecords =
   NonNullable<
     ReturnType<typeof processHistoricalLeague>["records"]
@@ -62,13 +66,9 @@ export type LeagueDataSnapshot = {
 };
 
 function unavailableSnapshot(
-
   status: LeagueDataSnapshot["status"],
-
   message: string,
-
   issues: string[] = []
-
 ): LeagueDataSnapshot {
 
   return {
@@ -103,7 +103,8 @@ function unavailableSnapshot(
 
 function historicalPublicationPermissionsAllowed() {
 
-  const policy = getHistoricalAccessPolicy();
+  const policy =
+    getHistoricalAccessPolicy();
 
   const review =
     evaluateHistoricalRecordAuthorization(
@@ -111,37 +112,42 @@ function historicalPublicationPermissionsAllowed() {
     );
 
   return (
-
     policy.historicalRecordPublicationAllowed &&
-
     review.publicationAllowed
   );
 }
 
 export async function getLeagueDataSnapshot():
-
   Promise<LeagueDataSnapshot> {
 
-  // Production database credentials and permissions
-  // are not activated by this integration.
+  if (
+    !historicalPublicationPermissionsAllowed()
+  ) {
 
-  return getLeagueDataSnapshotFromReader();
+    return getLeagueDataSnapshotFromReader();
+  }
+
+  const database =
+    getHistoricalDatabaseRuntime();
+
+  return getLeagueDataSnapshotFromReader(
+    database.careerRecords
+  );
 }
 
 export async function getLeagueDataSnapshotFromReader(
-
   loader?: CareerRecordDatabaseLoader
-
 ): Promise<LeagueDataSnapshot> {
 
-  const policy = getHistoricalAccessPolicy();
+  const policy =
+    getHistoricalAccessPolicy();
 
-  if (!historicalPublicationPermissionsAllowed()) {
+  if (
+    !historicalPublicationPermissionsAllowed()
+  ) {
 
     return unavailableSnapshot(
-
       "authorization-required",
-
       "Official historical records are awaiting " +
       "authorized data integration."
     );
@@ -149,18 +155,13 @@ export async function getLeagueDataSnapshotFromReader(
 
   const result =
     await readCareerRecordDatabase(
-
       policy.permissions,
-
       loader
     );
 
   if (
-
     result.status === "verified" &&
-
     result.snapshot
-
   ) {
 
     const publicationReview =
@@ -174,57 +175,50 @@ export async function getLeagueDataSnapshotFromReader(
     }
 
     return unavailableSnapshot(
-
       "needs-review",
-
       "Historical publication verification is incomplete.",
-
       publicationReview.issues
     );
   }
 
-  if (result.status === "authorization-required") {
+  if (
+    result.status === "authorization-required"
+  ) {
 
     return unavailableSnapshot(
-
       "authorization-required",
-
       "Official historical records are awaiting " +
       "authorized data integration."
     );
   }
 
-  if (result.status === "needs-review") {
+  if (
+    result.status === "needs-review"
+  ) {
 
     return unavailableSnapshot(
-
       "needs-review",
-
       "Historical records are awaiting verification."
     );
   }
 
   return unavailableSnapshot(
-
     "awaiting-data",
-
     "Historical records are awaiting " +
     "verified source data."
   );
 }
 
 export function prepareHistoricalRecordSnapshot(
-
   input: HistoricalProcessingInput
-
 ): LeagueDataSnapshot {
 
-  if (!historicalPublicationPermissionsAllowed()) {
+  if (
+    !historicalPublicationPermissionsAllowed()
+  ) {
 
     return unavailableSnapshot(
-
       "authorization-required",
-
       "Historical processing and publication " +
       "are not authorized."
     );
@@ -235,18 +229,14 @@ export function prepareHistoricalRecordSnapshot(
     const result =
       processHistoricalLeague(input);
 
-    const pipeline = result.pipeline;
+    const pipeline =
+      result.pipeline;
 
     if (
-
       !result.verified ||
-
       !pipeline ||
-
       !pipeline.verified ||
-
       !result.records
-
     ) {
 
       const issues = [
@@ -254,32 +244,25 @@ export function prepareHistoricalRecordSnapshot(
         ...result.issues,
 
         ...result.preparationReports.flatMap(
-
           report =>
-
             report.issues.map(
-
-              issue => `${report.season}: ${issue}`
+              issue =>
+                `${report.season}: ${issue}`
             )
         ),
 
         ...(pipeline?.reports.flatMap(
-
           report =>
-
             report.issues.map(
-
-              issue => `${report.season}: ${issue}`
+              issue =>
+                `${report.season}: ${issue}`
             )
         ) ?? []),
       ];
 
       return unavailableSnapshot(
-
         "needs-review",
-
         "Historical verification is incomplete.",
-
         [...new Set(issues)]
       );
     }
@@ -294,7 +277,8 @@ export function prepareHistoricalRecordSnapshot(
 
       publicationAuthorized: false,
 
-      throughSeason: input.throughSeason,
+      throughSeason:
+        input.throughSeason,
 
       seasonsVerified:
         pipeline.seasonsVerified,
@@ -316,66 +300,62 @@ export function prepareHistoricalRecordSnapshot(
       issues: [],
 
       message:
-
         "Historical calculations verified. " +
-
         "Trusted source verification and " +
-
         "publication approval remain required.",
     };
 
   } catch {
 
     return unavailableSnapshot(
-
       "needs-review",
-
       "Historical processing could not be completed."
     );
   }
 }
 
 export function getRecordBookPublicationReview(
-
   snapshot: LeagueDataSnapshot
-
 ) {
 
-  const policy = getHistoricalAccessPolicy();
+  const policy =
+    getHistoricalAccessPolicy();
 
   const authorization =
     evaluateHistoricalRecordAuthorization(
       policy.permissions
     );
 
-  const review = evaluateRecordBookPublication({
+  const review =
+    evaluateRecordBookPublication({
 
-    permissions: policy.permissions,
+      permissions:
+        policy.permissions,
 
-    source: snapshot.source,
+      source:
+        snapshot.source,
 
-    status: snapshot.status,
+      status:
+        snapshot.status,
 
-    verified: snapshot.verified,
+      verified:
+        snapshot.verified,
 
-    publicationAuthorized:
-      snapshot.publicationAuthorized,
+      publicationAuthorized:
+        snapshot.publicationAuthorized,
 
-    coveragePercentage:
-      snapshot.coveragePercentage,
+      coveragePercentage:
+        snapshot.coveragePercentage,
 
-    recordsAvailable:
-      snapshot.records !== null,
-  });
+      recordsAvailable:
+        snapshot.records !== null,
+    });
 
   return {
 
     allowed:
-
       review.allowed &&
-
       authorization.publicationAllowed &&
-
       policy.historicalRecordPublicationAllowed,
 
     issues: [...new Set([
@@ -388,13 +368,13 @@ export function getRecordBookPublicationReview(
 }
 
 export function getPublishableLeagueRecords(
-
   snapshot: LeagueDataSnapshot
-
 ): LeagueHistoricalRecords | null {
 
   const review =
-    getRecordBookPublicationReview(snapshot);
+    getRecordBookPublicationReview(
+      snapshot
+    );
 
   if (!review.allowed) {
 

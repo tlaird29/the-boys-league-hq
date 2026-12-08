@@ -21,6 +21,10 @@ import {
   getManagerTrophyProfile,
 } from "../../../lib/manager-trophy-profile-provider";
 
+import {
+  getHistoricalDatabaseRuntime,
+} from "../../../lib/historical-database-runtime";
+
 import ChampionshipBanner
   from "../../components/championship-banner";
 
@@ -32,6 +36,8 @@ import "../manager-career-integration.css";
 
 export const dynamic = "force-dynamic";
 
+export const runtime = "nodejs";
+
 type Props = {
   params: Promise<{ slug: string }>;
 };
@@ -39,6 +45,7 @@ type Props = {
 const ARCHIVE_TARGET_YEAR = 2026;
 
 export function generateStaticParams() {
+
   return ACTIVE_MANAGERS.map(manager => ({
     slug: manager.id,
   }));
@@ -47,10 +54,14 @@ export function generateStaticParams() {
 export async function generateMetadata({
   params,
 }: Props) {
+
   const { slug } = await params;
-  const manager = findManagerById(slug);
+
+  const manager =
+    findManagerById(slug);
 
   return {
+
     title: manager
       ? `${manager.name} | The Boys League HQ`
       : "Manager Profile | The Boys League HQ",
@@ -60,11 +71,14 @@ export async function generateMetadata({
 export default async function ManagerProfile({
   params,
 }: Props) {
+
   const { slug } = await params;
 
-  const manager = findManagerById(slug);
+  const manager =
+    findManagerById(slug);
 
   if (!manager) {
+
     notFound();
   }
 
@@ -72,7 +86,9 @@ export default async function ManagerProfile({
     await getLeagueDataSnapshot();
 
   const records =
-    getPublishableLeagueRecords(snapshot);
+    getPublishableLeagueRecords(
+      snapshot
+    );
 
   const profile =
     getManagerProfileStatistics(
@@ -80,16 +96,30 @@ export default async function ManagerProfile({
       manager.id
     );
 
+  const publicationAuthorized =
+    snapshot.publicationAuthorized &&
+    records !== null;
+
+  const database =
+    publicationAuthorized
+      ? getHistoricalDatabaseRuntime()
+      : null;
+
   const lifetimeTrophies =
     await getManagerTrophyProfile({
+
       records,
+
       managerId: manager.id,
+
       lastCompletedSeason:
         snapshot.throughSeason ??
         LEAGUE_START_YEAR - 1,
-      publicationAuthorized:
-        snapshot.publicationAuthorized &&
-        records !== null,
+
+      publicationAuthorized,
+
+      loadArchive:
+        database?.trophyArchive,
     });
 
   const championshipBanners =

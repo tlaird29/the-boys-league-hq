@@ -1,0 +1,272 @@
+
+name: Historical Website Integration
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-historical-website-integration:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    env:
+      HISTORICAL_DATABASE_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install application dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify PostgreSQL dependency
+        run: |
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const pg = require("pg");
+
+          assert.equal(
+            typeof pg.Pool,
+            "function"
+          );
+
+          console.log(
+            "PASS: PostgreSQL runtime dependency"
+          );
+          NODE
+
+      - name: Verify TypeScript compatibility
+        run: |
+          npx tsc --noEmit
+
+      - name: Verify historical database transport
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-private-database.ts
+
+      - name: Verify Trophy Case profile integration
+        run: |
+          npx --yes tsx \
+            scripts/test-manager-trophy-profile-integration.ts
+
+      - name: Verify historical website wiring
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+
+          const runtime = fs.readFileSync(
+            "lib/historical-database-runtime.ts",
+            "utf8"
+          );
+
+          const provider = fs.readFileSync(
+            "lib/league-data-provider.ts",
+            "utf8"
+          );
+
+          const profile = fs.readFileSync(
+            "app/managers/[slug]/page.tsx",
+            "utf8"
+          );
+
+          const policy = fs.readFileSync(
+            "lib/historical-access-policy.ts",
+            "utf8"
+          );
+
+          assert.ok(
+            runtime.includes('import "server-only"')
+          );
+
+          assert.ok(
+            runtime.includes(
+              "historicalDatabaseAccessAllowed"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "historicalRecordPublicationAllowed"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "HISTORICAL_DATABASE_ENABLED"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "HISTORICAL_DATABASE_URL"
+            )
+          );
+
+          assert.ok(
+            !runtime.includes(
+              "NEXT_PUBLIC_HISTORICAL_DATABASE_URL"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "rejectUnauthorized: true"
+            )
+          );
+
+          assert.ok(
+            !runtime.includes(
+              "rejectUnauthorized: false"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "BEGIN READ ONLY"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "client.release("
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "CAREER_PUBLICATION_QUERY"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "TROPHY_ARCHIVE_QUERY"
+            )
+          );
+
+          assert.ok(
+            provider.includes(
+              "getHistoricalDatabaseRuntime()"
+            )
+          );
+
+          assert.ok(
+            provider.includes(
+              "database.careerRecords"
+            )
+          );
+
+          assert.ok(
+            provider.includes(
+              "getRecordBookPublicationReview"
+            )
+          );
+
+          assert.ok(
+            profile.includes(
+              "database?.trophyArchive"
+            )
+          );
+
+          assert.ok(
+            profile.includes(
+              "<ManagerLifetimeTrophyCase"
+            )
+          );
+
+          assert.ok(
+            profile.includes(
+              "<ChampionshipBanner"
+            )
+          );
+
+          for (const section of [
+            'id="career"',
+            'id="trophies"',
+            'id="history"'
+          ]) {
+
+            assert.ok(
+              profile.includes(section)
+            );
+          }
+
+          for (const stylesheet of [
+            "manager-profiles.css",
+            "manager-career-integration.css"
+          ]) {
+
+            assert.ok(
+              profile.includes(stylesheet)
+            );
+          }
+
+          for (const permission of [
+            "personalRetrieval",
+            "historicalRetention",
+            "calculatedStatisticsRetention",
+            "automaticImport",
+            "leaguePublication",
+            "aiProcessing",
+            "newsletterDelivery",
+            "documentaryProduction",
+            "commercialUse"
+          ]) {
+
+            assert.ok(
+              policy.includes(
+                `${permission}: false`
+              )
+            );
+          }
+
+          console.log(
+            "PASS: Historical provider wiring"
+          );
+
+          console.log(
+            "PASS: Trophy Case runtime wiring"
+          );
+
+          console.log(
+            "PASS: Existing profile design structure"
+          );
+
+          console.log(
+            "PASS: Historical authorization remains disabled"
+          );
+          NODE
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Website Integration" >> "$GITHUB_STEP_SUMMARY"
+          echo "- PostgreSQL runtime dependency: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript compatibility: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical database transport: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Trophy Case profile integration: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Server-only runtime structure: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TLS configuration structure: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Read-only transaction structure: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Private query restrictions: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical provider wiring: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Trophy Case archive wiring: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Existing profile design structure: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical authorization disabled: Confirmed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production database connection: Not activated" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch F.69-F.73: Passed" >> "$GITHUB_STEP_SUMMARY"
