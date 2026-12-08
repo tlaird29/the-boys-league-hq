@@ -1,4 +1,3 @@
-
 import type {
   LeagueHistoricalRecords,
 } from "./league-data-provider";
@@ -13,15 +12,28 @@ import {
   type TrophyCategory,
 } from "./manager-trophy-case";
 
-export type VerifiedAwardCollection = {
-  complete: boolean;
-  awards: readonly ManagerTrophy[];
+import {
+  buildVerifiedAwardCoverage,
+  type AwardSeasonCoverage,
+  type VerifiedAwardCollection,
+} from "./manager-trophy-case-coverage";
+
+export type {
+  VerifiedAwardCollection,
+} from "./manager-trophy-case-coverage";
+
+export type HistoricalAwardCoverage = {
+  expectedSeasons: readonly number[];
+  annual?: readonly AwardSeasonCoverage[];
+  weekly?: readonly AwardSeasonCoverage[];
+  superlatives?: readonly AwardSeasonCoverage[];
 };
 
 export type TrophyCaseSources = {
   annual?: VerifiedAwardCollection;
   weekly?: VerifiedAwardCollection;
   superlatives?: VerifiedAwardCollection;
+  historicalCoverage?: HistoricalAwardCoverage;
 };
 
 export function getLifetimeManagerTrophies(
@@ -29,7 +41,6 @@ export function getLifetimeManagerTrophies(
   managerId: string,
   sources: TrophyCaseSources = {}
 ) {
-
   const manager = findManagerById(managerId);
 
   const profile = records?.managerProfiles.find(
@@ -41,17 +52,11 @@ export function getLifetimeManagerTrophies(
 
   const championshipAwards: ManagerTrophy[] = [];
 
-  if (
-    manager &&
-    championshipData &&
-    records
-  ) {
-
+  if (manager && championshipData && records) {
     for (
       const champion of
       records.championshipHistory.rafters
     ) {
-
       if (
         champion.managerName !== manager.name ||
         !championshipData.championshipSeasons.includes(
@@ -77,7 +82,6 @@ export function getLifetimeManagerTrophies(
     category: TrophyCategory,
     source?: VerifiedAwardCollection
   ) {
-
     const authorized = Boolean(
       records &&
       manager &&
@@ -96,37 +100,62 @@ export function getLifetimeManagerTrophies(
   const expectedChampionships =
     championshipData?.championships;
 
-  const distinctChampionships =
-    new Set(
-      championshipAwards.map(
-        award => award.season
-      )
-    ).size;
+  const distinctChampionships = new Set(
+    championshipAwards.map(
+      award => award.season
+    )
+  ).size;
 
   const championships = collection(
     "championship",
     {
       complete:
         championshipData !== null &&
-        expectedChampionships ===
-          distinctChampionships,
+        expectedChampionships === distinctChampionships,
       awards: championshipAwards,
     }
   );
 
+  const historical = sources.historicalCoverage;
+
+  const annualCoverage = historical
+    ? buildVerifiedAwardCoverage(
+        historical.expectedSeasons,
+        historical.annual ?? [],
+        "annual"
+      )
+    : null;
+
+  const weeklyCoverage = historical
+    ? buildVerifiedAwardCoverage(
+        historical.expectedSeasons,
+        historical.weekly ?? [],
+        "weekly"
+      )
+    : null;
+
+  const superlativeCoverage = historical
+    ? buildVerifiedAwardCoverage(
+        historical.expectedSeasons,
+        historical.superlatives ?? [],
+        "superlative"
+      )
+    : null;
+
   const annual = collection(
     "annual",
-    sources.annual
+    annualCoverage?.collection ?? sources.annual
   );
 
   const weekly = collection(
     "weekly",
-    sources.weekly
+    weeklyCoverage?.collection ?? sources.weekly
   );
 
   const superlatives = collection(
     "superlative",
-    sources.superlatives
+    superlativeCoverage?.collection ??
+      sources.superlatives
   );
 
   const complete =
@@ -140,10 +169,11 @@ export function getLifetimeManagerTrophies(
     ...annual.trophies,
     ...weekly.trophies,
     ...superlatives.trophies,
-  ].sort((a, b) =>
-    b.season - a.season ||
-    (b.week ?? 99) - (a.week ?? 99) ||
-    a.title.localeCompare(b.title)
+  ].sort(
+    (a, b) =>
+      b.season - a.season ||
+      (b.week ?? 99) - (a.week ?? 99) ||
+      a.title.localeCompare(b.title)
   );
 
   return {
@@ -155,6 +185,11 @@ export function getLifetimeManagerTrophies(
     weekly,
     superlatives,
     trophies,
+    coverage: {
+      annual: annualCoverage,
+      weekly: weeklyCoverage,
+      superlatives: superlativeCoverage,
+    },
   };
 }
 

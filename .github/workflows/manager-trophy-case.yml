@@ -1,4 +1,3 @@
-
 name: Manager Lifetime Trophy Case
 
 on:
@@ -15,11 +14,9 @@ jobs:
   verify-manager-trophy-case:
 
     runs-on: ubuntu-latest
-
     timeout-minutes: 10
 
     steps:
-
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -34,6 +31,9 @@ jobs:
       - name: Verify historical Trophy Case adapter
         run: npx --yes tsx scripts/test-manager-trophy-case-adapter.ts
 
+      - name: Verify historical award coverage
+        run: npx --yes tsx scripts/test-manager-trophy-case-coverage.ts
+
       - name: Verification summary
         run: |
           echo "## Manager Lifetime Trophy Case" >> "$GITHUB_STEP_SUMMARY"
@@ -46,8 +46,17 @@ jobs:
           echo "- Manager attribution: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Publication protection: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Championship record adapter: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Nullable championship protection: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Partial coverage protection: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Verified zero award handling: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Incomplete award source protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical season coverage: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Missing season protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate season protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unexpected season protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unverified award protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical adapter integration: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical publication protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Lifetime total protection: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Fictional testing only: Confirmed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Existing website designs: Unchanged" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch F.44-F.48: Passed" >> "$GITHUB_STEP_SUMMARY"
