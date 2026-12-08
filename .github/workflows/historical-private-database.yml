@@ -1,0 +1,296 @@
+
+name: Historical Private Database
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-historical-private-database:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fictional_test_password
+          POSTGRES_DB: trophy_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d trophy_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: fictional_test_password
+      PGDATABASE: trophy_test
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Prepare isolated database roles
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE anon NOLOGIN;
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE ROLE service_role NOLOGIN;
+          SQL
+
+      - name: Apply private Trophy Case migration
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612080001_manager_trophy_archive.sql
+
+      - name: Verify private database permissions
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            role_name text;
+          BEGIN
+            FOREACH role_name IN ARRAY ARRAY[
+              'anon',
+              'authenticated',
+              'service_role'
+            ]
+            LOOP
+              IF has_table_privilege(
+                role_name,
+                'public.manager_trophy_archives',
+                'SELECT'
+              ) THEN
+                RAISE EXCEPTION
+                  'Unauthorized table access: %',
+                  role_name;
+              END IF;
+
+              IF has_table_privilege(
+                role_name,
+                'public.manager_trophy_archives',
+                'INSERT'
+              ) THEN
+                RAISE EXCEPTION
+                  'Unauthorized insert access: %',
+                  role_name;
+              END IF;
+
+              IF has_table_privilege(
+                role_name,
+                'public.manager_trophy_archives',
+                'UPDATE'
+              ) THEN
+                RAISE EXCEPTION
+                  'Unauthorized update access: %',
+                  role_name;
+              END IF;
+
+              IF has_table_privilege(
+                role_name,
+                'public.manager_trophy_archives',
+                'DELETE'
+              ) THEN
+                RAISE EXCEPTION
+                  'Unauthorized delete access: %',
+                  role_name;
+              END IF;
+
+              IF has_function_privilege(
+                role_name,
+                'public.read_verified_manager_trophy_archive()',
+                'EXECUTE'
+              ) THEN
+                RAISE EXCEPTION
+                  'Unauthorized function access: %',
+                  role_name;
+              END IF;
+            END LOOP;
+
+            IF NOT EXISTS (
+              SELECT 1
+              FROM pg_class
+              WHERE oid =
+                'public.manager_trophy_archives'::regclass
+                AND relrowsecurity = true
+            ) THEN
+              RAISE EXCEPTION
+                'Row level security is not enabled';
+            END IF;
+          END;
+          $$;
+          SQL
+
+      - name: Verify published archive selection
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          BEGIN;
+
+          DO $$
+          BEGIN
+            IF public.read_verified_manager_trophy_archive()
+              IS NOT NULL THEN
+              RAISE EXCEPTION
+                'Empty archive returned unexpected data';
+            END IF;
+          END;
+          $$;
+
+          INSERT INTO public.manager_trophy_archives (
+            revision,
+            status,
+            source,
+            authorization_reference,
+            archive
+          )
+          VALUES (
+            1,
+            'draft',
+            'yahoo',
+            'fictional-test-authorization',
+            '{"weekly":[],"annual":[],"superlatives":[]}'
+          );
+
+          DO $$
+          BEGIN
+            IF public.read_verified_manager_trophy_archive()
+              IS NOT NULL THEN
+              RAISE EXCEPTION
+                'Draft archive became visible';
+            END IF;
+          END;
+          $$;
+
+          UPDATE public.manager_trophy_archives
+          SET
+            status = 'published',
+            coverage_verified = true,
+            annual_awards_approved = true,
+            published_at = now()
+          WHERE revision = 1;
+
+          DO $$
+          BEGIN
+            IF public.read_verified_manager_trophy_archive()
+              IS DISTINCT FROM
+                '{"weekly":[],"annual":[],"superlatives":[]}'::jsonb
+            THEN
+              RAISE EXCEPTION
+                'Published archive did not match';
+            END IF;
+          END;
+          $$;
+
+          INSERT INTO public.manager_trophy_archives (
+            revision,
+            status,
+            source,
+            authorization_reference,
+            archive
+          )
+          VALUES (
+            2,
+            'draft',
+            'yahoo',
+            'fictional-test-authorization',
+            '{"weekly":[],"annual":[],"superlatives":[]}'
+          );
+
+          DO $$
+          BEGIN
+            BEGIN
+              UPDATE public.manager_trophy_archives
+              SET status = 'published'
+              WHERE revision = 2;
+
+              RAISE EXCEPTION
+                'Unverified archive publication succeeded';
+
+            EXCEPTION
+              WHEN check_violation THEN
+                NULL;
+            END;
+
+            BEGIN
+              UPDATE public.manager_trophy_archives
+              SET
+                status = 'published',
+                coverage_verified = true,
+                annual_awards_approved = true,
+                published_at = now()
+              WHERE revision = 2;
+
+              RAISE EXCEPTION
+                'Duplicate published archive succeeded';
+
+            EXCEPTION
+              WHEN unique_violation THEN
+                NULL;
+            END;
+          END;
+          $$;
+
+          UPDATE public.manager_trophy_archives
+          SET status = 'superseded'
+          WHERE revision = 1;
+
+          DO $$
+          BEGIN
+            IF public.read_verified_manager_trophy_archive()
+              IS NOT NULL THEN
+              RAISE EXCEPTION
+                'Superseded archive became visible';
+            END IF;
+          END;
+          $$;
+
+          ROLLBACK;
+          SQL
+
+      - name: Verify private database transport
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-private-database.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Private Database" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Private archive migration: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Row level security: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Public API role restrictions: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Draft archive protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Verified archive selection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unverified publication protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate publication protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Superseded archive protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unified database transport: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Required authorization checks: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Lazy database access: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Invalid response protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Database outage protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Fictional testing only: Confirmed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch F.64-F.68: Passed" >> "$GITHUB_STEP_SUMMARY"
