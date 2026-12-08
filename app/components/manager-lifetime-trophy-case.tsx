@@ -34,8 +34,27 @@ export default function ManagerLifetimeTrophyCase({
     },
   ];
 
+  const goatCount =
+    collection.weekly.available
+      ? collection.weekly.trophies.filter(
+          trophy =>
+            trophy.awardId === "weekly-goat"
+        ).length
+      : null;
+
+  const bumCount =
+    collection.weekly.available
+      ? collection.weekly.trophies.filter(
+          trophy =>
+            trophy.awardId === "weekly-bum"
+        ).length
+      : null;
+
   return (
-    <div style={{ marginTop: 28 }}>
+    <div
+      style={{ marginTop: 28 }}
+      aria-label="Lifetime award collection"
+    >
 
       <div className="label">
         EVERY AWARD. EVERY SEASON.
@@ -70,6 +89,30 @@ export default function ManagerLifetimeTrophyCase({
       </div>
 
       <div
+        className="manager-stat-grid"
+        style={{ marginTop: 20 }}
+      >
+
+        <div className="manager-stat">
+          <span>🐐 GOAT OF THE WEEK</span>
+          <strong>{goatCount ?? "—"}</strong>
+        </div>
+
+        <div className="manager-stat">
+          <span>📋 BUM OF THE WEEK</span>
+          <strong>{bumCount ?? "—"}</strong>
+        </div>
+
+        <div className="manager-stat">
+          <span>TOTAL LIFETIME AWARDS</span>
+          <strong>
+            {collection.total ?? "—"}
+          </strong>
+        </div>
+
+      </div>
+
+      <div
         className="manager-publication-status"
         style={{ marginTop: 20 }}
       >
@@ -91,57 +134,81 @@ export default function ManagerLifetimeTrophyCase({
           key={category.title}
           style={{ marginTop: 28 }}
         >
-          <h3>
-            {category.icon} {category.title}
-          </h3>
 
-          {!category.result.available ? (
-            <p className="muted">
-              Awaiting verified historical awards.
-            </p>
-          ) : category.result.trophies.length === 0 ? (
-            <p className="muted">
-              No awards earned in this category.
-            </p>
-          ) : (
-            <div className="manager-history-timeline">
+          <details
+            open={
+              category.title === "CHAMPIONSHIPS"
+            }
+          >
 
-              {category.result.trophies.map(
-                trophy => (
-                  <article
-                    className="manager-history-row"
-                    key={[
-                      trophy.category,
-                      trophy.season,
-                      trophy.week ?? "season",
-                      trophy.awardId,
-                    ].join("-")}
-                  >
-                    <div className="manager-history-year">
-                      {trophy.season}
-                    </div>
+            <summary
+              style={{
+                cursor: "pointer",
+                fontWeight: 700,
+                padding: "12px 0",
+              }}
+            >
+              {category.icon} {category.title}
+              {" — "}
+              {category.result.total ?? "Unavailable"}
+            </summary>
 
-                    <div className="manager-history-content">
-                      <strong>{trophy.title}</strong>
+            {!category.result.available ? (
+              <p className="muted">
+                Awaiting verified historical awards.
+              </p>
+            ) : category.result.trophies.length === 0 ? (
+              <p className="muted">
+                No awards earned in this category.
+              </p>
+            ) : (
+              <div className="manager-history-timeline">
 
-                      {trophy.teamName && (
-                        <span className="muted">
-                          {trophy.teamName}
-                        </span>
-                      )}
-                    </div>
+                {category.result.trophies.map(
+                  trophy => (
+                    <article
+                      className="manager-history-row"
+                      key={[
+                        trophy.category,
+                        trophy.season,
+                        trophy.week ?? "season",
+                        trophy.awardId,
+                      ].join("-")}
+                    >
 
-                    <div className="manager-history-result">
-                      {trophy.week
-                        ? `WEEK ${trophy.week}`
-                        : "SEASON AWARD"}
-                    </div>
-                  </article>
-                )
-              )}
+                      <div className="manager-history-year">
+                        {trophy.season}
+                      </div>
 
-            </div>
-          )}
+                      <div className="manager-history-content">
+
+                        <strong>
+                          {trophy.title}
+                        </strong>
+
+                        {trophy.teamName && (
+                          <span className="muted">
+                            {trophy.teamName}
+                          </span>
+                        )}
+
+                      </div>
+
+                      <div className="manager-history-result">
+                        {trophy.week
+                          ? `WEEK ${trophy.week}`
+                          : "SEASON AWARD"}
+                      </div>
+
+                    </article>
+                  )
+                )}
+
+              </div>
+            )}
+
+          </details>
+
         </section>
       ))}
 

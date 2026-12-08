@@ -17,8 +17,15 @@ import {
   getManagerProfileStatistics,
 } from "../../../lib/manager-profile-statistics";
 
+import {
+  getManagerTrophyProfile,
+} from "../../../lib/manager-trophy-profile-provider";
+
 import ChampionshipBanner
   from "../../components/championship-banner";
+
+import ManagerLifetimeTrophyCase
+  from "../../components/manager-lifetime-trophy-case";
 
 import "../manager-profiles.css";
 import "../manager-career-integration.css";
@@ -73,6 +80,18 @@ export default async function ManagerProfile({
       manager.id
     );
 
+  const lifetimeTrophies =
+    await getManagerTrophyProfile({
+      records,
+      managerId: manager.id,
+      lastCompletedSeason:
+        snapshot.throughSeason ??
+        LEAGUE_START_YEAR - 1,
+      publicationAuthorized:
+        snapshot.publicationAuthorized &&
+        records !== null,
+    });
+
   const championshipBanners =
     (records?.championshipHistory.rafters ?? [])
       .filter(champion =>
@@ -121,29 +140,6 @@ export default async function ManagerProfile({
     (_, offset) =>
       targetYear - offset
   );
-
-  const trophies = [
-    {
-      symbol: "🏆",
-      label: "Championships",
-      value: profile.championships,
-    },
-    {
-      symbol: "🥈",
-      label: "Runner-Up Finishes",
-      value: profile.runnerUpFinishes,
-    },
-    {
-      symbol: "🐐",
-      label: "GOAT Awards",
-      value: "—",
-    },
-    {
-      symbol: "📋",
-      label: "BUM Awards",
-      value: "—",
-    },
-  ];
 
   return (
     <main className="shell manager-experience">
@@ -300,25 +296,6 @@ export default async function ManagerProfile({
 
         <h2>THE HARDWARE</h2>
 
-        <div className="manager-trophy-grid">
-
-          {trophies.map(trophy => (
-            <div
-              className="manager-trophy"
-              key={trophy.label}
-            >
-              <span aria-hidden="true">
-                {trophy.symbol}
-              </span>
-
-              <strong>{trophy.value}</strong>
-
-              <div>{trophy.label}</div>
-            </div>
-          ))}
-
-        </div>
-
         {championshipBanners.length > 0 && (
           <div
             aria-label="Earned championship banners"
@@ -355,10 +332,13 @@ export default async function ManagerProfile({
           </div>
         )}
 
+        <ManagerLifetimeTrophyCase
+          collection={lifetimeTrophies}
+        />
+
         <p className="muted">
-          Weekly GOAT and BUM trophy totals
-          require separate verified awards data.
-          A dash does not represent zero awards.
+          A dash indicates unavailable or incomplete
+          award data, not zero awards.
         </p>
 
         <div className="manager-actions">

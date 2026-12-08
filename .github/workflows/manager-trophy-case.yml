@@ -39,6 +39,89 @@ jobs:
       - name: Verify automatic Trophy Case refresh
         run: npx --yes tsx scripts/test-manager-trophy-refresh.ts
 
+      - name: Verify profile integration and archive reader
+        run: npx --yes tsx scripts/test-manager-trophy-profile-integration.ts
+
+      - name: Verify historical award source adapters
+        shell: bash
+        run: |
+          mapfile -t candidates < <(
+            grep -l 'All historical trophy source tests passed.' scripts/test-*.ts || true
+          )
+
+          if [ "${#candidates[@]}" -ne 1 ]; then
+            echo "Expected exactly one historical trophy source test file."
+            exit 1
+          fi
+
+          npx --yes tsx "${candidates[0]}"
+
+      - name: Verify manager profile component integration
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const assert = require("node:assert/strict");
+
+          const profile = fs.readFileSync(
+            "app/managers/[slug]/page.tsx",
+            "utf8"
+          );
+
+          const component = fs.readFileSync(
+            "app/components/manager-lifetime-trophy-case.tsx",
+            "utf8"
+          );
+
+          assert.ok(
+            profile.includes("<ManagerLifetimeTrophyCase")
+          );
+
+          assert.ok(
+            profile.includes("getManagerTrophyProfile(")
+          );
+
+          assert.ok(
+            profile.includes("getPublishableLeagueRecords(")
+          );
+
+          assert.ok(
+            profile.includes("<ChampionshipBanner")
+          );
+
+          assert.ok(
+            profile.includes("manager-profiles.css")
+          );
+
+          assert.ok(
+            profile.includes("manager-career-integration.css")
+          );
+
+          for (const section of [
+            'id="career"',
+            'id="trophies"',
+            'id="history"'
+          ]) {
+            assert.ok(profile.includes(section));
+          }
+
+          for (const category of [
+            "CHAMPIONSHIPS",
+            "ANNUAL AWARDS",
+            "WEEKLY AWARDS",
+            "MANAGER SUPERLATIVES",
+            "GOAT OF THE WEEK",
+            "BUM OF THE WEEK",
+            "TOTAL LIFETIME AWARDS"
+          ]) {
+            assert.ok(component.includes(category));
+          }
+
+          console.log(
+            "PASS: Profile integration and existing design structure"
+          );
+          NODE
+
       - name: Verification summary
         run: |
           echo "## Manager Lifetime Trophy Case" >> "$GITHUB_STEP_SUMMARY"
@@ -72,5 +155,12 @@ jobs:
           echo "- Existing archive integrity: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Unified refresh coordinator: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Unauthorized profile loader protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical award source adapters: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Private archive reader validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Manager profile integration tests: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Championship fallback protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Individual manager attribution: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Profile component structure: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- GOAT and BUM display structure: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Fictional testing only: Confirmed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Batch F.54-F.58: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch F.59-F.63: Passed" >> "$GITHUB_STEP_SUMMARY"
