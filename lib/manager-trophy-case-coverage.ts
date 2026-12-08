@@ -3,9 +3,10 @@ import type {
   TrophyCategory,
 } from "./manager-trophy-case";
 
-import type {
-  VerifiedAwardCollection,
-} from "./manager-trophy-case-adapter";
+export type VerifiedAwardCollection = {
+  complete: boolean;
+  awards: readonly ManagerTrophy[];
+};
 
 export type AwardSeasonCoverage = {
   season: number;
@@ -25,6 +26,15 @@ export function buildVerifiedAwardCoverage(
   const incompleteSeasons: number[] = [];
   const duplicateSeasons: number[] = [];
   const invalidSeasons: number[] = [];
+
+  const unexpectedSeasons = [
+    ...new Set(
+      seasons
+        .filter(item => !expected.includes(item.season))
+        .map(item => item.season)
+    ),
+  ];
+
   const awards: ManagerTrophy[] = [];
 
   for (const season of expected) {
@@ -49,14 +59,14 @@ export function buildVerifiedAwardCoverage(
       continue;
     }
 
-    const invalid = source.awards.some(
-      award =>
-        award.season !== season ||
-        award.category !== category ||
-        award.verified !== true
-    );
-
-    if (invalid) {
+    if (
+      source.awards.some(
+        award =>
+          award.season !== season ||
+          award.category !== category ||
+          award.verified !== true
+      )
+    ) {
       invalidSeasons.push(season);
       continue;
     }
@@ -66,10 +76,14 @@ export function buildVerifiedAwardCoverage(
 
   const complete =
     expected.length > 0 &&
+    expected.every(
+      season => Number.isInteger(season) && season >= 2020
+    ) &&
     missingSeasons.length === 0 &&
     incompleteSeasons.length === 0 &&
     duplicateSeasons.length === 0 &&
-    invalidSeasons.length === 0;
+    invalidSeasons.length === 0 &&
+    unexpectedSeasons.length === 0;
 
   const collection: VerifiedAwardCollection = {
     complete,
@@ -83,6 +97,7 @@ export function buildVerifiedAwardCoverage(
     incompleteSeasons,
     duplicateSeasons,
     invalidSeasons,
+    unexpectedSeasons,
     collection,
   };
 }
