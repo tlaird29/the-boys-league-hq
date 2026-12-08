@@ -1,3 +1,4 @@
+
 name: Manager Lifetime Trophy Case
 
 on:
@@ -14,6 +15,7 @@ jobs:
   verify-manager-trophy-case:
 
     runs-on: ubuntu-latest
+
     timeout-minutes: 10
 
     steps:
@@ -33,6 +35,9 @@ jobs:
 
       - name: Verify historical award coverage
         run: npx --yes tsx scripts/test-manager-trophy-case-coverage.ts
+
+      - name: Verify automatic Trophy Case refresh
+        run: npx --yes tsx scripts/test-manager-trophy-refresh.ts
 
       - name: Verification summary
         run: |
@@ -58,5 +63,14 @@ jobs:
           echo "- Historical adapter integration: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Historical publication protection: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Lifetime total protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Automatic season edition addition: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate refresh protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Statistical correction revisions: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Outdated revision protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Conflicting revision protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Atomic revision validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Existing archive integrity: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unified refresh coordinator: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unauthorized profile loader protection: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Fictional testing only: Confirmed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Batch F.44-F.48: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch F.54-F.58: Passed" >> "$GITHUB_STEP_SUMMARY"
