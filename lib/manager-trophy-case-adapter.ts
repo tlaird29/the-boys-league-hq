@@ -36,9 +36,16 @@ export function getLifetimeManagerTrophies(
     item => item.managerId === managerId
   );
 
+  const championshipData =
+    profile?.championships ?? null;
+
   const championshipAwards: ManagerTrophy[] = [];
 
-  if (manager && profile && records) {
+  if (
+    manager &&
+    championshipData &&
+    records
+  ) {
 
     for (
       const champion of
@@ -47,7 +54,7 @@ export function getLifetimeManagerTrophies(
 
       if (
         champion.managerName !== manager.name ||
-        !profile.championships.championshipSeasons.includes(
+        !championshipData.championshipSeasons.includes(
           champion.year
         )
       ) {
@@ -87,7 +94,7 @@ export function getLifetimeManagerTrophies(
   }
 
   const expectedChampionships =
-    profile?.championships.championships;
+    championshipData?.championships;
 
   const distinctChampionships =
     new Set(
@@ -100,7 +107,7 @@ export function getLifetimeManagerTrophies(
     "championship",
     {
       complete:
-        Boolean(profile) &&
+        championshipData !== null &&
         expectedChampionships ===
           distinctChampionships,
       awards: championshipAwards,
