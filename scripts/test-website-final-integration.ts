@@ -1,3 +1,4 @@
+
 import assert from "node:assert/strict";
 
 import {
@@ -19,6 +20,12 @@ import {
 import {
   assessBltiProductionReadiness,
 } from "../lib/blti-production-readiness";
+
+import {
+  ACTIVATION_GUIDES,
+  TROUBLESHOOTING_ISSUES,
+  findTroubleshootingIssues,
+} from "../lib/commissioner-support";
 
 let passed = 0;
 
@@ -181,7 +188,7 @@ test("Commissioner HQ requires authentication", () => {
   );
 });
 
-test("System Control Center requires authentication", () => {
+test("Troubleshooting Center requires authentication", () => {
   const page =
     source("app/commissioner/system/page.tsx");
 
@@ -192,7 +199,209 @@ test("System Control Center requires authentication", () => {
   assert.ok(page.includes("if (!user)"));
 
   assert.ok(
-    page.includes("READ-ONLY CONTROL CENTER")
+    page.includes("COMMISSIONER SIGN IN REQUIRED")
+  );
+
+  assert.ok(
+    page.includes("TROUBLESHOOTING CENTER")
+  );
+
+  assert.ok(
+    page.includes('method="get"')
+  );
+
+  assert.ok(
+    page.includes("not live provider health")
+  );
+
+  assert.ok(
+    page.includes("ADVANCED DIAGNOSTICS")
+  );
+
+  assert.ok(
+    page.includes("getFinalProductionAudit()")
+  );
+
+  assert.ok(
+    page.includes("getDocumentaryCoordinatorStatus()")
+  );
+
+  assert.ok(
+    page.includes("assessBltiProductionReadiness()")
+  );
+});
+
+test("Activation Center requires authentication", () => {
+  const page = source(
+    "app/commissioner/production-audit/page.tsx"
+  );
+
+  assert.ok(
+    page.includes("await commissioner()")
+  );
+
+  assert.ok(page.includes("if (!user)"));
+
+  assert.ok(
+    page.includes("COMMISSIONER SIGN IN REQUIRED")
+  );
+
+  assert.ok(
+    page.includes("ACTIVATION CENTER")
+  );
+
+  assert.ok(
+    page.includes("LIVE ACTIVATION BLOCKED")
+  );
+
+  assert.ok(
+    page.includes("audit.groups.map")
+  );
+
+  assert.ok(
+    page.includes("group.requirements.map")
+  );
+
+  assert.ok(
+    page.includes("audit.authorizationFlags")
+  );
+
+  assert.ok(
+    page.includes("audit.restrictions")
+  );
+
+  assert.ok(
+    page.includes(
+      "/api/commissioner/production-audit"
+    )
+  );
+});
+
+test("Automation workspace requires authentication", () => {
+  const page = source(
+    "app/commissioner/automation/page.tsx"
+  );
+
+  assert.ok(
+    page.includes("await commissioner()")
+  );
+
+  assert.ok(page.includes("if (!user)"));
+
+  assert.ok(
+    page.includes("COMMISSIONER SIGN IN REQUIRED")
+  );
+
+  assert.ok(
+    page.includes("vercelConfig.crons")
+  );
+
+  assert.ok(
+    page.includes("AUTOMATION & COSTS")
+  );
+});
+
+test("Activation categories are preserved", () => {
+  const requiredCategories = [
+    "authorization",
+    "historical",
+    "newsletter",
+    "trade",
+    "documentaries",
+    "infrastructure",
+  ];
+
+  for (const category of requiredCategories) {
+    const guide =
+      ACTIVATION_GUIDES[category];
+
+    assert.ok(
+      guide,
+      `Missing activation category: ${category}`
+    );
+
+    assert.ok(guide.title.trim());
+    assert.ok(guide.owner.trim());
+    assert.ok(guide.action.trim());
+    assert.ok(guide.verification.trim());
+    assert.ok(guide.links.length > 0);
+  }
+});
+
+test("Troubleshooting topics are unique and complete", () => {
+  const ids = TROUBLESHOOTING_ISSUES.map(
+    issue => issue.id
+  );
+
+  assert.equal(
+    new Set(ids).size,
+    ids.length
+  );
+
+  const requiredTopics = [
+    "yahoo",
+    "records",
+    "newsletter",
+    "email",
+    "trade",
+    "awards",
+    "video",
+    "deployment",
+    "rollover",
+  ];
+
+  for (const id of requiredTopics) {
+    assert.ok(
+      ids.includes(id),
+      `Missing troubleshooting topic: ${id}`
+    );
+  }
+
+  for (const issue of TROUBLESHOOTING_ISSUES) {
+    assert.ok(
+      ACTIVATION_GUIDES[issue.category]
+    );
+
+    assert.ok(issue.title.trim());
+    assert.ok(issue.possibleCauses.length > 0);
+    assert.ok(issue.steps.length > 0);
+    assert.ok(issue.verification.trim());
+    assert.ok(issue.escalation.trim());
+    assert.ok(issue.links.length > 0);
+  }
+});
+
+test("Troubleshooting search returns relevant topics", () => {
+  assert.equal(
+    findTroubleshootingIssues("").length,
+    TROUBLESHOOTING_ISSUES.length
+  );
+
+  assert.ok(
+    findTroubleshootingIssues("Yahoo")
+      .some(issue => issue.id === "yahoo")
+  );
+
+  assert.ok(
+    findTroubleshootingIssues("approval email")
+      .some(issue => issue.id === "email")
+  );
+
+  assert.ok(
+    findTroubleshootingIssues("TRADE")
+      .some(issue => issue.id === "trade")
+  );
+
+  assert.ok(
+    findTroubleshootingIssues("recap video")
+      .some(issue => issue.id === "video")
+  );
+
+  assert.equal(
+    findTroubleshootingIssues(
+      "nonexistent-test-topic-xyz"
+    ).length,
+    0
   );
 });
 
@@ -308,6 +517,12 @@ test("Readiness endpoints exist", () => {
 
   assert.ok(
     routeExists("/api/trade-hub/blti/readiness")
+  );
+
+  assert.ok(
+    routeExists(
+      "/api/commissioner/production-audit"
+    )
   );
 });
 
