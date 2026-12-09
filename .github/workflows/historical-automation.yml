@@ -1,0 +1,261 @@
+
+name: Historical Automation
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-historical-automation:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fictional_test_password
+          POSTGRES_DB: automation_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d automation_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: fictional_test_password
+      PGDATABASE: automation_test
+      HISTORICAL_DATABASE_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Prepare isolated database roles
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE anon NOLOGIN;
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE ROLE service_role NOLOGIN;
+          CREATE ROLE boys_historical_reader NOLOGIN;
+          CREATE ROLE boys_historical_publisher NOLOGIN;
+
+          GRANT USAGE ON SCHEMA public
+            TO boys_historical_publisher;
+          SQL
+
+      - name: Apply historical automation migration
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612090001_historical_automation.sql
+
+      - name: Verify private approval storage
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            role_name text;
+          BEGIN
+            FOREACH role_name IN ARRAY ARRAY[
+              'anon',
+              'authenticated',
+              'service_role',
+              'boys_historical_reader'
+            ]
+            LOOP
+              IF has_table_privilege(
+                role_name,
+                'public.historical_award_approvals',
+                'SELECT'
+              ) OR has_table_privilege(
+                role_name,
+                'public.historical_award_approvals',
+                'INSERT'
+              ) OR has_table_privilege(
+                role_name,
+                'public.historical_award_approvals',
+                'UPDATE'
+              ) THEN
+                RAISE EXCEPTION
+                  'Unauthorized approval access: %',
+                  role_name;
+              END IF;
+
+              IF has_function_privilege(
+                role_name,
+                'public.claim_historical_refresh(text,uuid)',
+                'EXECUTE'
+              ) THEN
+                RAISE EXCEPTION
+                  'Unauthorized execution access: %',
+                  role_name;
+              END IF;
+
+              IF has_function_privilege(
+                role_name,
+                'public.read_historical_award_approvals()',
+                'EXECUTE'
+              ) THEN
+                RAISE EXCEPTION
+                  'Unauthorized approval reader: %',
+                  role_name;
+              END IF;
+            END LOOP;
+          END;
+          $$;
+          SQL
+
+      - name: Verify execution claims and completion
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          BEGIN;
+
+          SET LOCAL ROLE boys_historical_publisher;
+
+          DO $$
+          DECLARE
+            token_one uuid :=
+              '00000000-0000-0000-0000-000000000001';
+
+            token_two uuid :=
+              '00000000-0000-0000-0000-000000000002';
+          BEGIN
+            IF NOT public.claim_historical_refresh(
+              'fictional-daily-job',
+              token_one
+            ) THEN
+              RAISE EXCEPTION
+                'Initial claim failed';
+            END IF;
+
+            IF public.claim_historical_refresh(
+              'fictional-daily-job',
+              token_two
+            ) THEN
+              RAISE EXCEPTION
+                'Duplicate claim succeeded';
+            END IF;
+
+            IF public.finish_historical_refresh(
+              'fictional-daily-job',
+              token_two,
+              'unchanged',
+              1
+            ) THEN
+              RAISE EXCEPTION
+                'Incorrect token completed job';
+            END IF;
+
+            IF NOT public.finish_historical_refresh(
+              'fictional-daily-job',
+              token_one,
+              'unchanged',
+              1
+            ) THEN
+              RAISE EXCEPTION
+                'Valid completion failed';
+            END IF;
+
+            IF public.claim_historical_refresh(
+              'fictional-daily-job',
+              token_two
+            ) THEN
+              RAISE EXCEPTION
+                'Completed job was reclaimed';
+            END IF;
+
+            IF NOT public.claim_historical_refresh(
+              'fictional-retry-job',
+              token_one
+            ) THEN
+              RAISE EXCEPTION
+                'Retry fixture claim failed';
+            END IF;
+
+            IF NOT public.finish_historical_refresh(
+              'fictional-retry-job',
+              token_one,
+              'failed',
+              NULL
+            ) THEN
+              RAISE EXCEPTION
+                'Failed execution recording failed';
+            END IF;
+
+            IF NOT public.claim_historical_refresh(
+              'fictional-retry-job',
+              token_two
+            ) THEN
+              RAISE EXCEPTION
+                'Failed execution could not retry';
+            END IF;
+
+            IF public.read_historical_award_approvals()
+              IS DISTINCT FROM '[]'::jsonb
+            THEN
+              RAISE EXCEPTION
+                'Unexpected approval evidence';
+            END IF;
+          END;
+          $$;
+
+          RESET ROLE;
+
+          ROLLBACK;
+          SQL
+
+      - name: Verify scheduling and execution runner
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-refresh-execution.ts
+
+      - name: Verify historical refresh coordinator
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-refresh-coordinator.ts
+
+      - name: Verify historical publication
+        run: |
+          npx --yes tsx \
+            scripts/test-manager-trophy-publication.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Automation" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Private approval storage: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Restricted database access: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Execution claim protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate execution protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Execution token verification: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Completed execution protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Failed execution retry: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Boise local scheduling: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Award approval refresh keys: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical refresh regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production activation: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch F.84-F.88: Passed" >> "$GITHUB_STEP_SUMMARY"
