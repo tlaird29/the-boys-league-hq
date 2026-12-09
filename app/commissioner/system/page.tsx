@@ -1,3 +1,4 @@
+
 import Link from "next/link";
 
 import {
@@ -12,33 +13,94 @@ import {
   assessBltiProductionReadiness,
 } from "../../../lib/blti-production-readiness";
 
-export const dynamic = "force-dynamic";
+import {
+  getFinalProductionAudit,
+} from "../../../lib/final-production-audit";
 
+import {
+  TROUBLESHOOTING_ISSUES,
+  ACTIVATION_GUIDES,
+} from "../../../lib/commissioner-support";
+
+import styles from "../support.module.css";
+
+export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-export default async function SystemControlPage() {
+type PageProps = {
+  searchParams: Promise<{
+    q?: string | string[];
+    category?: string | string[];
+  }>;
+};
+
+export default async function SystemControlPage({
+  searchParams,
+}: PageProps) {
   const user = await commissioner();
 
   if (!user) {
     return (
       <main className="shell">
         <div className="kicker">
-          THE BOYS • SYSTEM MANAGEMENT
+          THE BOYS • COMMISSIONER
         </div>
 
-        <h1>
-          COMMISSIONER SIGN IN REQUIRED
-        </h1>
+        <h1>COMMISSIONER SIGN IN REQUIRED</h1>
 
-        <Link
-          href="/login"
-          className="button"
-        >
+        <Link href="/login" className="button">
           Commissioner Sign In
         </Link>
       </main>
     );
   }
+
+  const params = await searchParams;
+
+  const query =
+    typeof params.q === "string"
+      ? params.q.trim().slice(0, 150)
+      : "";
+
+  const category =
+    typeof params.category === "string" &&
+    Object.hasOwn(
+      ACTIVATION_GUIDES,
+      params.category
+    )
+      ? params.category
+      : "";
+
+  const terms = query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  const issues = TROUBLESHOOTING_ISSUES.filter(
+    issue => {
+      if (
+        category &&
+        issue.category !== category
+      ) {
+        return false;
+      }
+
+      const searchable = [
+        issue.title,
+        issue.category,
+        ...issue.possibleCauses,
+        ...issue.steps,
+        issue.verification,
+        issue.escalation,
+      ].join(" ").toLowerCase();
+
+      return terms.every(
+        term => searchable.includes(term)
+      );
+    }
+  );
+
+  const audit = getFinalProductionAudit();
 
   const documentaries =
     getDocumentaryCoordinatorStatus();
@@ -46,487 +108,541 @@ export default async function SystemControlPage() {
   const tradeHub =
     assessBltiProductionReadiness();
 
-  const integrations = [
-    {
-      title: "Yahoo Historical Integration",
-      status: "AUTHORIZATION REQUIRED",
-      description:
-        "Live historical imports require authorized access, verified coverage and reconciliation.",
-      href: "/commissioner/yahoo-status",
-    },
-    {
-      title: "Weekly Newspaper",
-      status: "EDITORIAL WORKSPACE",
-      description:
-        "Manage newsletter drafts and approvals through the existing editor.",
-      href: "/commissioner/newsletters",
-    },
-    {
-      title: "Historical Archives",
-      status: "PREPRODUCTION",
-      description:
-        "Historical collections remain subject to verified data and publication requirements.",
-      href: "/seasons",
-    },
-    {
-      title: "Documentary Production",
-      status: "LIVE EXECUTION DISABLED",
-      description:
-        "Fictional previews are available. Actual media execution and publication require activation.",
-      href: "/commissioner/documentaries",
-    },
-    {
-      title: "Trade Intelligence",
-      status: "OFFICIAL RULINGS DISABLED",
-      description:
-        "Experimental valuation and sandbox tools are available without official production rulings.",
-      href: "/trade-hub/sandbox",
-    },
-    {
-      title: "Postseason Processing",
-      status: "READINESS COORDINATION",
-      description:
-        "Season finale processing is protected by historical evidence and production safeguards.",
-      href: "/commissioner/season-finales",
-    },
-  ];
-
-  const verifiedInfrastructure =
-    Object.values(
-      documentaries.infrastructure
-    ).filter(value => value === true).length;
-
   const infrastructureCount =
     Object.keys(
       documentaries.infrastructure
     ).length;
 
+  const verifiedInfrastructure =
+    Object.values(
+      documentaries.infrastructure
+    ).filter(
+      value => value === true
+    ).length;
+
   return (
-    <main className="shell system-control">
+    <main className={`shell ${styles.page}`}>
+
+      <Link
+        href="/commissioner"
+        className={styles.back}
+      >
+        ← Commissioner HQ
+      </Link>
 
       <div className="kicker">
         THE BOYS • SYSTEM MANAGEMENT
       </div>
 
-      <h1>SYSTEM CONTROL CENTER</h1>
+      <h1>TROUBLESHOOTING CENTER</h1>
 
       <p className="muted">
-        Centralized reporting for league
-        infrastructure, production safeguards
-        and activation requirements.
+        Find the problem you are experiencing,
+        review possible causes and locate
+        the appropriate solution.
       </p>
 
-      <section className="system-notice">
-        <strong>READ-ONLY CONTROL CENTER</strong>
+      <section className={styles.panel}>
+
+        <div className={styles.eyebrow}>
+          Current operating mode
+        </div>
+
+        <h2 className={styles.warning}>
+          {audit.allRestrictionsIntact
+            ? "PREPRODUCTION MODE"
+            : "POLICY REVIEW REQUIRED"}
+        </h2>
 
         <p>
-          Viewing this page does not initiate
-          Yahoo imports, AI generation, video
-          rendering, email delivery, database
-          writes or publication.
+          {audit.pendingRequirements} production
+          requirements remain pending.
+          Disabled features may be expected
+          during development rather than
+          evidence of a new system failure.
         </p>
 
-        <p>
-          These reports describe application
-          policies and available readiness
-          evidence. They are not live provider
-          health checks.
-        </p>
+        <div className={styles.actions}>
+
+          <Link
+            href="/commissioner/production-audit"
+            className={styles.button}
+          >
+            View Activation Requirements
+          </Link>
+
+          <Link
+            href="/commissioner/automation"
+            className={styles.button}
+          >
+            Scheduled Jobs & Costs
+          </Link>
+
+        </div>
+
       </section>
 
-      <div className="system-metrics">
+      <section className={styles.section}>
 
-        <article className="system-card">
-          <div className="system-label">
-            DOCUMENTARY INFRASTRUCTURE
-          </div>
+        <h2>WHAT ISN'T WORKING?</h2>
 
-          <div className="system-number">
-            {verifiedInfrastructure}/
-            {infrastructureCount}
-          </div>
+        <form
+          action="/commissioner/system"
+          method="get"
+        >
 
-          <p>
-            Implemented infrastructure
-            indicators.
-          </p>
-        </article>
-
-        <article className="system-card">
-          <div className="system-label">
-            TRADE ACTIVATION EVIDENCE
-          </div>
-
-          <div className="system-number">
-            {tradeHub.verifiedRequirementCount}/
-            {tradeHub.totalRequirements}
-          </div>
-
-          <p>
-            Verified production readiness
-            requirements.
-          </p>
-        </article>
-
-        <article className="system-card">
-          <div className="system-label">
-            ARCHIVE SEASON
-          </div>
-
-          <div className="system-number">
-            {documentaries.currentSeason}
-          </div>
-
-          <p>
-            Current season under the existing
-            archive calendar.
-          </p>
-        </article>
-
-        <article className="system-card">
-          <div className="system-label">
-            DOCUMENTARY AUTOMATIC BUDGET
-          </div>
-
-          <div className="system-number">
-            $
-            {(
-              documentaries.executionPolicy
-                .authorizedBudgetCents / 100
-            ).toFixed(2)}
-          </div>
-
-          <p>
-            Authorized automatic media
-            production spending.
-          </p>
-        </article>
-
-      </div>
-
-      <h2>INTEGRATION STATUS</h2>
-
-      <div className="system-grid">
-        {integrations.map(item => (
-          <article
-            className="system-card"
-            key={item.href}
+          <label
+            htmlFor="support-search"
+            className={styles.eyebrow}
           >
-            <div className="system-status">
-              {item.status}
+            Search troubleshooting topics
+          </label>
+
+          <input
+            id="support-search"
+            name="q"
+            type="search"
+            maxLength={150}
+            defaultValue={query}
+            placeholder="Search Yahoo, email, records, trade values..."
+            className={styles.search}
+          />
+
+          {category && (
+            <input
+              type="hidden"
+              name="category"
+              value={category}
+            />
+          )}
+
+          <div className={styles.actions}>
+
+            <button
+              type="submit"
+              className={styles.button}
+            >
+              Search
+            </button>
+
+            {(query || category) && (
+              <Link
+                href="/commissioner/system"
+                className={styles.button}
+              >
+                Clear Filters
+              </Link>
+            )}
+
+          </div>
+
+        </form>
+
+        <nav
+          className={styles.filters}
+          aria-label="Troubleshooting categories"
+        >
+
+          {[
+            { id: "", label: "All Problems" },
+            { id: "authorization", label: "Yahoo" },
+            { id: "historical", label: "Records" },
+            { id: "newsletter", label: "Newsletter & Email" },
+            { id: "trade", label: "Trade Hub" },
+            { id: "documentaries", label: "Awards & Video" },
+            { id: "infrastructure", label: "Website" },
+          ].map(item => {
+
+            const next = new URLSearchParams();
+
+            if (query) {
+              next.set("q", query);
+            }
+
+            if (item.id) {
+              next.set("category", item.id);
+            }
+
+            const suffix = next.toString();
+
+            return (
+              <Link
+                key={item.id}
+                href={
+                  "/commissioner/system" +
+                  (suffix ? `?${suffix}` : "")
+                }
+                prefetch={false}
+                className={styles.filter}
+                aria-current={
+                  category === item.id
+                    ? "page"
+                    : undefined
+                }
+                style={{
+                  background:
+                    category === item.id
+                      ? "#65d1a6"
+                      : "transparent",
+                  color:
+                    category === item.id
+                      ? "#10271e"
+                      : "#b7c9be",
+                  textDecoration: "none",
+                }}
+              >
+                {item.label}
+              </Link>
+            );
+          })}
+
+        </nav>
+
+        <p className="muted">
+          {issues.length} troubleshooting topics
+        </p>
+
+        {issues.length === 0 && (
+          <div className={styles.panel}>
+            <h2>No matching topics</h2>
+            <p>
+              Try a shorter search or clear
+              the category filter.
+            </p>
+          </div>
+        )}
+
+        {issues.map(issue => (
+          <details
+            key={issue.id}
+            id={issue.id}
+            className={styles.issue}
+            open={issues.length === 1}
+          >
+
+            <summary>
+
+              <span className={styles.summaryTitle}>
+                {issue.title}
+              </span>
+
+            </summary>
+
+            <div className={styles.body}>
+
+              <h3>Possible causes</h3>
+
+              <ul>
+                {issue.possibleCauses.map(
+                  cause => (
+                    <li key={cause}>
+                      {cause}
+                    </li>
+                  )
+                )}
+              </ul>
+
+              <h3>What to do</h3>
+
+              <ol>
+                {issue.steps.map(step => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
+
+              <h3>How to confirm it is fixed</h3>
+
+              <p>{issue.verification}</p>
+
+              <div className={styles.actions}>
+
+                {issue.links.map(link =>
+                  link.href.startsWith("https://")
+                    ? (
+                      <a
+                        key={link.href}
+                        href={link.href}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={styles.button}
+                      >
+                        {link.label}
+                      </a>
+                    )
+                    : (
+                      <Link
+                        key={link.href}
+                        href={link.href}
+                        prefetch={false}
+                        className={styles.button}
+                      >
+                        {link.label}
+                      </Link>
+                    )
+                )}
+
+              </div>
+
+              <div className={styles.note}>
+                {issue.escalation}
+              </div>
+
             </div>
 
-            <h3>{item.title}</h3>
-
-            <p>{item.description}</p>
-
-            <Link
-              href={item.href}
-              className="button"
-              prefetch={false}
-            >
-              OPEN WORKSPACE
-            </Link>
-          </article>
+          </details>
         ))}
-      </div>
-
-      <section className="system-section">
-
-        <h2>DOCUMENTARY ACTIVATION</h2>
-
-        <p className="muted">
-          Requirements that remain outstanding
-          before live production.
-        </p>
-
-        <div className="system-requirements">
-          {documentaries.activationRequirements.map(
-            requirement => (
-              <div
-                key={requirement}
-                className="system-requirement"
-              >
-                <span>{requirement}</span>
-                <strong>PENDING</strong>
-              </div>
-            )
-          )}
-        </div>
-
-        <Link
-          href="/api/documentaries/readiness"
-          prefetch={false}
-          className="button"
-        >
-          VIEW DOCUMENTARY READINESS JSON
-        </Link>
 
       </section>
 
-      <section className="system-section">
+      <section className={styles.section}>
 
-        <h2>TRADE HUB ACTIVATION</h2>
+        <h2>ADVANCED DIAGNOSTICS</h2>
 
-        <div className="system-requirements">
-          {tradeHub.requirements.map(
-            requirement => (
-              <div
-                key={requirement.key}
-                className="system-requirement"
-              >
-                <span>{requirement.label}</span>
+        <details className={styles.group}>
 
-                <strong
-                  className={
-                    requirement.verified
-                      ? "system-verified"
-                      : ""
-                  }
+          <summary>
+            <span className={styles.summaryTitle}>
+              Documentary Production Readiness
+            </span>
+          </summary>
+
+          <div className={styles.body}>
+
+            <p>
+              Infrastructure indicators:{" "}
+              {verifiedInfrastructure}/
+              {infrastructureCount}
+            </p>
+
+            <p>
+              Current archive season:{" "}
+              {documentaries.currentSeason}
+            </p>
+
+            <p>
+              Authorized automatic media budget: $
+              {(
+                documentaries.executionPolicy
+                  .authorizedBudgetCents / 100
+              ).toFixed(2)}
+            </p>
+
+            <h3>Activation requirements</h3>
+
+            {documentaries.activationRequirements.map(
+              requirement => (
+                <div
+                  className={styles.requirement}
+                  key={requirement}
                 >
-                  {requirement.verified
-                    ? "VERIFIED"
-                    : "PENDING"}
-                </strong>
-              </div>
-            )
-          )}
-        </div>
+                  <div className={
+                    styles.requirementHeader
+                  }>
+                    <strong>{requirement}</strong>
+                    <span className={styles.count}>
+                      PENDING
+                    </span>
+                  </div>
+                </div>
+              )
+            )}
 
-        <Link
-          href="/api/trade-hub/blti/readiness"
-          prefetch={false}
-          className="button"
-        >
-          VIEW TRADE READINESS JSON
-        </Link>
-
-      </section>
-
-      <section className="system-section">
-
-        <h2>DOCUMENTARY SEASON QUEUE</h2>
-
-        <p className="muted">
-          Readiness-only season queue.
-          No production jobs are started here.
-        </p>
-
-        <div className="system-grid">
-          {documentaries.queue.map(item => (
-            <article
-              className="system-card"
-              key={item.season}
-            >
-              <div className="system-label">
-                SEASON {item.season}
-              </div>
-
-              <h3>
-                {item.production.status
-                  .replace(/-/g, " ")
-                  .toUpperCase()}
-              </h3>
-
-              <p>{item.nextAction}</p>
+            <div className={styles.actions}>
 
               <Link
-                href={`/seasons/${item.season}`}
-                className="button"
+                href="/api/documentaries/readiness"
+                prefetch={false}
+                className={styles.button}
               >
-                SEASON ARCHIVE
+                Full Documentary Readiness JSON
               </Link>
-            </article>
-          ))}
-        </div>
+
+            </div>
+
+          </div>
+
+        </details>
+
+        <details className={styles.group}>
+
+          <summary>
+            <span className={styles.summaryTitle}>
+              Trade Hub Production Readiness
+            </span>
+          </summary>
+
+          <div className={styles.body}>
+
+            <p>
+              Verified requirements:{" "}
+              {tradeHub.verifiedRequirementCount}/
+              {tradeHub.totalRequirements}
+            </p>
+
+            {tradeHub.requirements.map(
+              requirement => (
+                <div
+                  key={requirement.key}
+                  className={styles.requirement}
+                >
+
+                  <div className={
+                    styles.requirementHeader
+                  }>
+
+                    <strong>
+                      {requirement.label}
+                    </strong>
+
+                    <span className={
+                      requirement.verified
+                        ? styles.good
+                        : styles.count
+                    }>
+                      {requirement.verified
+                        ? "VERIFIED"
+                        : "PENDING"}
+                    </span>
+
+                  </div>
+
+                </div>
+              )
+            )}
+
+            <div className={styles.actions}>
+
+              <Link
+                href="/api/trade-hub/blti/readiness"
+                prefetch={false}
+                className={styles.button}
+              >
+                Full Trade Readiness JSON
+              </Link>
+
+            </div>
+
+          </div>
+
+        </details>
+
+        <details className={styles.group}>
+
+          <summary>
+            <span className={styles.summaryTitle}>
+              Documentary Season Queue
+            </span>
+          </summary>
+
+          <div className={styles.body}>
+
+            <p>
+              Readiness-only queue.
+              No production jobs are initiated
+              from this report.
+            </p>
+
+            {documentaries.queue.map(item => (
+              <div
+                key={item.season}
+                className={styles.requirement}
+              >
+
+                <h3>Season {item.season}</h3>
+
+                <span className={styles.count}>
+                  {item.production.status
+                    .replace(/-/g, " ")
+                    .toUpperCase()}
+                </span>
+
+                <p>{item.nextAction}</p>
+
+                <Link
+                  href={`/seasons/${item.season}`}
+                  className={styles.button}
+                >
+                  Season Archive
+                </Link>
+
+              </div>
+            ))}
+
+          </div>
+
+        </details>
+
+        <details className={styles.group}>
+
+          <summary>
+            <span className={styles.summaryTitle}>
+              Deployment & Production Reports
+            </span>
+          </summary>
+
+          <div className={styles.body}>
+
+            <p>
+              Use actual provider logs and
+              production evidence when
+              investigating failures.
+            </p>
+
+            <div className={styles.actions}>
+
+              <Link
+                href="/api/commissioner/production-audit"
+                prefetch={false}
+                className={styles.button}
+              >
+                Full Production Audit JSON
+              </Link>
+
+              <a
+                href="https://github.com/tlaird29/the-boys-league-hq/actions"
+                target="_blank"
+                rel="noreferrer"
+                className={styles.button}
+              >
+                GitHub Actions
+              </a>
+
+              <a
+                href="https://vercel.com/the-boys-01d0/the-boys-league-hq/deployments"
+                target="_blank"
+                rel="noreferrer"
+                className={styles.button}
+              >
+                Vercel Deployments
+              </a>
+
+            </div>
+
+          </div>
+
+        </details>
 
       </section>
 
-      <div className="system-actions">
+      <p className="muted">
+        This center provides troubleshooting
+        guidance and application readiness
+        reports, not live provider health
+        checks. Viewing it does not send emails,
+        retrieve Yahoo data, modify records,
+        generate media or initiate spending.
+      </p>
+
+      <div className={styles.actions}>
+
         <Link
           href="/commissioner"
-          className="button"
+          className={styles.button}
         >
-          COMMISSIONER HQ
+          Return to Commissioner HQ
         </Link>
 
-        <Link
-          href="/"
-          className="button"
-        >
-          DASHBOARD
-        </Link>
       </div>
-
-      <style>{`
-        .system-control {
-          min-width: 0;
-        }
-
-        .system-notice {
-          margin: 24px 0;
-          padding: 20px;
-          border: 1px solid #315747;
-          border-radius: 10px;
-          background: #10271e;
-          color: #edf7f1;
-          line-height: 1.6;
-        }
-
-        .system-notice strong {
-          color: #48d6a8;
-        }
-
-        .system-metrics,
-        .system-grid {
-          display: grid;
-          gap: 14px;
-          margin: 20px 0 32px;
-        }
-
-        .system-metrics {
-          grid-template-columns:
-            repeat(4, minmax(0, 1fr));
-        }
-
-        .system-grid {
-          grid-template-columns:
-            repeat(3, minmax(0, 1fr));
-        }
-
-        .system-card {
-          display: flex;
-          flex-direction: column;
-          align-items: flex-start;
-          min-width: 0;
-          padding: 20px;
-          background: #10271e;
-          border: 1px solid #315747;
-          border-radius: 10px;
-          color: #edf7f1;
-        }
-
-        .system-card h3 {
-          margin: 12px 0 8px;
-          overflow-wrap: anywhere;
-        }
-
-        .system-card p {
-          flex: 1;
-          color: #b9ccc1;
-          line-height: 1.6;
-          font-size: 14px;
-        }
-
-        .system-label {
-          color: #48d6a8;
-          font-size: 11px;
-          font-weight: 800;
-          letter-spacing: 1px;
-          overflow-wrap: anywhere;
-        }
-
-        .system-number {
-          margin-top: 14px;
-          font-size: 34px;
-          font-weight: 900;
-          color: #edf7f1;
-        }
-
-        .system-status {
-          color: #e9c875;
-          font-size: 10px;
-          font-weight: 800;
-          letter-spacing: 1px;
-        }
-
-        .system-section {
-          margin-top: 38px;
-        }
-
-        .system-requirements {
-          border: 1px solid #315747;
-          border-radius: 10px;
-          margin: 20px 0;
-          overflow: hidden;
-        }
-
-        .system-requirement {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          gap: 16px;
-          padding: 15px;
-          border-bottom: 1px solid #315747;
-          background: #10271e;
-          color: #edf7f1;
-        }
-
-        .system-requirement:last-child {
-          border-bottom: 0;
-        }
-
-        .system-requirement span {
-          min-width: 0;
-          overflow-wrap: anywhere;
-        }
-
-        .system-requirement strong {
-          flex-shrink: 0;
-          font-size: 11px;
-          color: #e9c875;
-        }
-
-        .system-requirement .system-verified {
-          color: #48d6a8;
-        }
-
-        .system-control .button {
-          box-sizing: border-box;
-          max-width: 100%;
-          white-space: normal;
-          overflow-wrap: anywhere;
-          text-align: center;
-        }
-
-        .system-actions {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 12px;
-          margin: 30px 0;
-        }
-
-        @media (max-width: 1000px) {
-          .system-grid,
-          .system-metrics {
-            grid-template-columns:
-              repeat(2, minmax(0, 1fr));
-          }
-        }
-
-        @media (max-width: 600px) {
-          .system-grid {
-            grid-template-columns: minmax(0, 1fr);
-          }
-
-          .system-card {
-            padding: 14px;
-          }
-
-          .system-number {
-            font-size: 26px;
-          }
-
-          .system-requirement {
-            font-size: 13px;
-            padding: 12px;
-          }
-
-          .system-actions > * {
-            width: 100%;
-          }
-        }
-      `}</style>
 
     </main>
   );

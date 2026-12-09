@@ -1,3 +1,4 @@
+
 import Link from "next/link";
 
 import {
@@ -8,523 +9,458 @@ import {
   getFinalProductionAudit,
 } from "../../../lib/final-production-audit";
 
-export const runtime = "nodejs";
+import {
+  ACTIVATION_GUIDES,
+} from "../../../lib/commissioner-support";
 
+import styles from "../support.module.css";
+
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export default async function ProductionAuditPage() {
-  const user =
-    await commissioner();
+  const user = await commissioner();
 
   if (!user) {
     return (
       <main className="shell">
         <div className="kicker">
-          THE BOYS • PRODUCTION AUDIT
+          THE BOYS • COMMISSIONER
         </div>
 
-        <h1>
-          COMMISSIONER SIGN IN REQUIRED
-        </h1>
+        <h1>COMMISSIONER SIGN IN REQUIRED</h1>
 
-        <Link
-          href="/login"
-          className="button"
-        >
+        <Link href="/login" className="button">
           Commissioner Sign In
         </Link>
       </main>
     );
   }
 
-  const audit =
-    getFinalProductionAudit();
+  const audit = getFinalProductionAudit();
+
+  const percentage =
+    audit.totalRequirements > 0
+      ? Math.round(
+          audit.verifiedRequirements /
+          audit.totalRequirements * 100
+        )
+      : 0;
+
+  const firstPending = audit.groups.find(
+    group =>
+      group.verifiedRequirements <
+      group.totalRequirements
+  );
 
   return (
-    <main className="shell production-audit">
+    <main className={`shell ${styles.page}`}>
+
+      <Link
+        href="/commissioner"
+        className={styles.back}
+      >
+        ← Commissioner HQ
+      </Link>
 
       <div className="kicker">
         THE BOYS • RELEASE MANAGEMENT
       </div>
 
-      <h1>PRODUCTION READINESS AUDIT</h1>
+      <h1>ACTIVATION CENTER</h1>
 
       <p className="muted">
-        Final preproduction review and
-        live activation requirements.
+        Everything required to move the website
+        into verified live operation.
       </p>
 
-      <section className="audit-banner">
+      <section className={styles.panel}>
 
-        <div className="audit-label">
-          CURRENT RELEASE STATUS
+        <div className={styles.eyebrow}>
+          Current release status
         </div>
 
-        <h2>
+        <h2 className={styles.warning}>
           {audit.allRestrictionsIntact
             ? "LIVE ACTIVATION BLOCKED"
             : "POLICY REVIEW REQUIRED"}
         </h2>
 
         <p>
-          Infrastructure development and
-          live production readiness are
-          evaluated separately.
+          This is the production readiness
+          checklist, not a measure of how much
+          website code has been written.
         </p>
 
-        <p>
-          No activation controls are available
-          on this page. Requirements must be
-          verified through authorized
-          production testing.
+        <div className={styles.metrics}>
+
+          <div className={styles.metric}>
+            <span className={styles.eyebrow}>
+              Requirements
+            </span>
+            <strong>
+              {audit.totalRequirements}
+            </strong>
+          </div>
+
+          <div className={styles.metric}>
+            <span className={styles.eyebrow}>
+              Verified live
+            </span>
+            <strong>
+              {audit.verifiedRequirements}
+            </strong>
+          </div>
+
+          <div className={styles.metric}>
+            <span className={styles.eyebrow}>
+              Remaining
+            </span>
+            <strong>
+              {audit.pendingRequirements}
+            </strong>
+          </div>
+
+        </div>
+
+        <div
+          className={styles.progress}
+          role="progressbar"
+          aria-label="Production verification"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percentage}
+        >
+          <div
+            className={styles.progressFill}
+            style={{ width: `${percentage}%` }}
+          />
+        </div>
+
+        <p className={styles.muted}>
+          {percentage}% of production
+          requirements recorded as verified.
         </p>
+
+        {firstPending && (
+          <div className={styles.note}>
+            Recommended starting point:{" "}
+            {ACTIVATION_GUIDES[firstPending.id]
+              ?.title ?? firstPending.title}.
+            Review the requirements before
+            enabling production features.
+          </div>
+        )}
 
       </section>
 
-      <div className="audit-metrics">
+      <section className={styles.section}>
 
-        <article className="audit-card">
-          <div className="audit-label">
-            ACTIVATION REQUIREMENTS
-          </div>
+        <h2>ACTIVATION CHECKLIST</h2>
 
-          <strong>
-            {audit.totalRequirements}
-          </strong>
+        <p className="muted">
+          Expand a category to see its
+          requirements, responsible party
+          and verification procedure.
+        </p>
 
-          <p>
-            Master launch checklist.
-          </p>
-        </article>
+        {audit.groups.map(group => {
+          const guide =
+            ACTIVATION_GUIDES[group.id];
 
-        <article className="audit-card">
-          <div className="audit-label">
-            VERIFIED LIVE REQUIREMENTS
-          </div>
+          const pending =
+            group.totalRequirements -
+            group.verifiedRequirements;
 
-          <strong>
-            {audit.verifiedRequirements}
-          </strong>
+          return (
+            <details
+              className={styles.group}
+              key={group.id}
+              id={group.id}
+            >
 
-          <p>
-            Production evidence recorded.
-          </p>
-        </article>
+              <summary>
 
-        <article className="audit-card">
-          <div className="audit-label">
-            PENDING VERIFICATION
-          </div>
+                <span className={styles.summaryTitle}>
+                  {guide?.title ?? group.title}
+                </span>
 
-          <strong>
-            {audit.pendingRequirements}
-          </strong>
+                <span
+                  className={
+                    pending === 0
+                      ? styles.good
+                      : styles.count
+                  }
+                >
+                  {pending === 0
+                    ? "Verified"
+                    : `${pending} pending`}
+                </span>
 
-          <p>
-            Requirements awaiting evidence.
-          </p>
-        </article>
+              </summary>
 
-        <article className="audit-card">
-          <div className="audit-label">
-            AUDIT SPENDING
-          </div>
+              <div className={styles.body}>
 
-          <strong>
-            $
-            {(
-              audit.auditOperations
-                .amountSpentCents / 100
-            ).toFixed(2)}
-          </strong>
+                {guide && (
+                  <>
 
-          <p>
-            External spending by this audit.
-          </p>
-        </article>
+                    <h3>Responsible party</h3>
 
-      </div>
+                    <p>{guide.owner}</p>
 
-      <section className="audit-section">
+                    <h3>What needs to happen</h3>
 
-        <h2>PRODUCTION SAFEGUARDS</h2>
+                    <p>{guide.action}</p>
 
-        <div className="audit-list">
+                    <h3>How to verify completion</h3>
+
+                    <p>{guide.verification}</p>
+
+                    <div className={styles.actions}>
+
+                      {guide.links.map(link =>
+                        link.href.startsWith("https://")
+                          ? (
+                            <a
+                              key={link.href}
+                              href={link.href}
+                              target="_blank"
+                              rel="noreferrer"
+                              className={styles.button}
+                            >
+                              {link.label}
+                            </a>
+                          )
+                          : (
+                            <Link
+                              key={link.href}
+                              href={link.href}
+                              prefetch={false}
+                              className={styles.button}
+                            >
+                              {link.label}
+                            </Link>
+                          )
+                      )}
+
+                    </div>
+
+                  </>
+                )}
+
+                <h3>Detailed requirements</h3>
+
+                {group.requirements.map(
+                  requirement => (
+                    <div
+                      key={requirement.id}
+                      className={styles.requirement}
+                    >
+
+                      <div className={
+                        styles.requirementHeader
+                      }>
+
+                        <strong>
+                          {requirement.title}
+                        </strong>
+
+                        <span
+                          className={
+                            requirement.verified
+                              ? styles.good
+                              : styles.count
+                          }
+                        >
+                          {requirement.verified
+                            ? "VERIFIED"
+                            : "PENDING VERIFICATION"}
+                        </span>
+
+                      </div>
+
+                      <p>
+                        {requirement.description}
+                      </p>
+
+                    </div>
+                  )
+                )}
+
+              </div>
+
+            </details>
+          );
+        })}
+
+      </section>
+
+      <details className={styles.group}>
+
+        <summary>
+          <span className={styles.summaryTitle}>
+            Authorization & Safety Controls
+          </span>
+        </summary>
+
+        <div className={styles.body}>
+
+          <h3>Authorization permissions</h3>
+
+          {Object.entries(
+            audit.authorizationFlags
+          ).map(([name, allowed]) => (
+            <div
+              key={name}
+              className={styles.requirement}
+            >
+              <div className={
+                styles.requirementHeader
+              }>
+                <strong>
+                  {name.replace(
+                    /([A-Z])/g,
+                    " $1"
+                  )}
+                </strong>
+
+                <span className={
+                  allowed
+                    ? styles.good
+                    : styles.count
+                }>
+                  {allowed
+                    ? "ALLOWED"
+                    : "NOT ENABLED"}
+                </span>
+              </div>
+            </div>
+          ))}
+
+          <h3>Production safeguards</h3>
 
           {Object.entries(
             audit.restrictions
           ).map(([name, intact]) => (
             <div
-              className="audit-restriction"
               key={name}
+              className={styles.requirement}
             >
-              <span>
-                {name
-                  .replace(
+              <div className={
+                styles.requirementHeader
+              }>
+                <strong>
+                  {name.replace(
                     /([A-Z])/g,
                     " $1"
-                  )
-                  .replace(
-                    /^./,
-                    value =>
-                      value.toUpperCase()
                   )}
-              </span>
+                </strong>
 
-              <strong
-                className={
+                <span className={
                   intact
-                    ? "audit-intact"
-                    : "audit-pending"
-                }
-              >
-                {intact
-                  ? "ENFORCED"
-                  : "REVIEW"}
-              </strong>
+                    ? styles.good
+                    : styles.count
+                }>
+                  {intact
+                    ? "ENFORCED"
+                    : "REVIEW REQUIRED"}
+                </span>
+              </div>
             </div>
           ))}
 
         </div>
 
-      </section>
+      </details>
 
-      <section className="audit-section">
+      <details className={styles.group}>
 
-        <h2>ACTIVATION CHECKLIST</h2>
+        <summary>
+          <span className={styles.summaryTitle}>
+            Technical Audit & Limitations
+          </span>
+        </summary>
 
-        <p className="muted">
-          Expand each category to review
-          the outstanding implementation
-          and verification requirements.
-        </p>
+        <div className={styles.body}>
 
-        {audit.groups.map(group => (
-          <details
-            key={group.id}
-            className="audit-group"
-          >
-            <summary>
-              <span>
-                {group.title}
-              </span>
+          <p>
+            Persistent evidence tracking:{" "}
+            {audit.evidencePersistenceImplemented
+              ? "Implemented"
+              : "Not implemented"}
+          </p>
 
-              <span className="audit-count">
-                {group.verifiedRequirements}
-                /
-                {group.totalRequirements}
-              </span>
-            </summary>
+          <p>
+            Live provider health checked:{" "}
+            {audit.liveProviderHealthChecked
+              ? "Yes"
+              : "No"}
+          </p>
 
-            <div className="audit-list">
+          <p>
+            Production environment inspected:{" "}
+            {audit.productionEnvironmentInspected
+              ? "Yes"
+              : "No"}
+          </p>
 
-              {group.requirements.map(
-                requirement => (
-                  <article
-                    className="audit-requirement"
-                    key={requirement.id}
-                  >
-                    <div className="audit-pending">
-                      PENDING VERIFICATION
-                    </div>
+          <p>
+            External spending by this audit: $
+            {(
+              audit.auditOperations
+                .amountSpentCents / 100
+            ).toFixed(2)}
+          </p>
 
-                    <h3>
-                      {requirement.title}
-                    </h3>
+          <p>
+            The current report evaluates
+            application policies and readiness
+            requirements. It does not independently
+            verify provider accounts, billing,
+            production database permissions or
+            actual scheduled executions.
+          </p>
 
-                    <p>
-                      {requirement.description}
-                    </p>
-                  </article>
-                )
-              )}
+          <p>
+            Requirements cannot be marked
+            complete through this interface.
+            Verified production evidence is
+            required before activation.
+          </p>
 
-            </div>
-          </details>
-        ))}
+          <div className={styles.actions}>
 
-      </section>
+            <Link
+              href="/api/commissioner/production-audit"
+              prefetch={false}
+              className={styles.button}
+            >
+              Full Audit JSON
+            </Link>
 
-      <section className="audit-section">
+            <Link
+              href="/commissioner/system"
+              className={styles.button}
+            >
+              Troubleshooting
+            </Link>
 
-        <h2>SUBSYSTEM WORKSPACES</h2>
-
-        <div className="audit-links">
-
-          <Link
-            href="/commissioner/system"
-            className="button"
-          >
-            SYSTEM CONTROL CENTER
-          </Link>
-
-          <Link
-            href="/commissioner/yahoo-status"
-            className="button"
-          >
-            YAHOO CONNECTION
-          </Link>
-
-          <Link
-            href="/commissioner/newsletters"
-            className="button"
-          >
-            NEWSLETTER EDITOR
-          </Link>
-
-          <Link
-            href="/commissioner/documentaries"
-            className="button"
-          >
-            DOCUMENTARY HQ
-          </Link>
-
-          <Link
-            href="/trade-hub/sandbox"
-            className="button"
-          >
-            TRADE SANDBOX
-          </Link>
-
-          <Link
-            href="/commissioner/ai-costs"
-            className="button"
-          >
-            AI COST MONITORING
-          </Link>
-
-          <Link
-            href="/api/commissioner/production-audit"
-            prefetch={false}
-            className="button"
-          >
-            VIEW AUDIT JSON
-          </Link>
-
-          <Link
-            href="/commissioner"
-            className="button"
-          >
-            COMMISSIONER HQ
-          </Link>
+          </div>
 
         </div>
 
-      </section>
+      </details>
 
-      <section className="audit-banner">
+      <div className={styles.actions}>
 
-        <h2>AUDIT LIMITATIONS</h2>
+        <Link
+          href="/commissioner"
+          className={styles.button}
+        >
+          Return to Commissioner HQ
+        </Link>
 
-        <p>
-          This report evaluates application
-          policies and outstanding requirements.
-          It does not independently inspect
-          live provider accounts, production
-          credentials, actual billing,
-          production database permissions
-          or live scheduled executions.
-        </p>
-
-        <p>
-          Production evidence must be
-          collected and reviewed before
-          activation. Persistent evidence
-          tracking is not yet implemented.
-        </p>
-
-      </section>
-
-      <style>{`
-        .production-audit {
-          min-width: 0;
-        }
-
-        .audit-banner {
-          margin: 24px 0;
-          padding: 22px;
-          border: 1px solid #315747;
-          border-radius: 10px;
-          background: #10271e;
-          color: #edf7f1;
-        }
-
-        .audit-banner h2 {
-          color: #e9c875;
-          overflow-wrap: anywhere;
-        }
-
-        .audit-banner p {
-          color: #b9ccc1;
-          line-height: 1.6;
-        }
-
-        .audit-label {
-          font-size: 11px;
-          font-weight: 800;
-          letter-spacing: 1px;
-          color: #48d6a8;
-          overflow-wrap: anywhere;
-        }
-
-        .audit-metrics {
-          display: grid;
-          grid-template-columns:
-            repeat(4, minmax(0, 1fr));
-          gap: 14px;
-          margin: 24px 0;
-        }
-
-        .audit-card {
-          min-width: 0;
-          padding: 18px;
-          background: #10271e;
-          border: 1px solid #315747;
-          border-radius: 10px;
-          color: #edf7f1;
-        }
-
-        .audit-card > strong {
-          display: block;
-          font-size: 32px;
-          margin-top: 14px;
-        }
-
-        .audit-card p {
-          color: #b9ccc1;
-          font-size: 13px;
-          line-height: 1.5;
-        }
-
-        .audit-section {
-          margin-top: 36px;
-        }
-
-        .audit-list {
-          overflow: hidden;
-          border: 1px solid #315747;
-          border-radius: 8px;
-          margin: 18px 0;
-        }
-
-        .audit-restriction {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 12px;
-          padding: 16px;
-          background: #10271e;
-          color: #edf7f1;
-          border-bottom: 1px solid #315747;
-        }
-
-        .audit-restriction:last-child {
-          border-bottom: 0;
-        }
-
-        .audit-restriction span {
-          min-width: 0;
-          overflow-wrap: anywhere;
-        }
-
-        .audit-intact {
-          color: #48d6a8;
-          font-size: 11px;
-        }
-
-        .audit-pending {
-          color: #e9c875;
-          font-size: 11px;
-          font-weight: 800;
-          letter-spacing: 1px;
-        }
-
-        .audit-group {
-          margin: 12px 0;
-          padding: 16px;
-          border: 1px solid #315747;
-          border-radius: 8px;
-          background: #14251f;
-          color: #edf7f1;
-        }
-
-        .audit-group summary {
-          cursor: pointer;
-          font-size: 14px;
-          font-weight: 800;
-          line-height: 1.6;
-          overflow-wrap: anywhere;
-        }
-
-        .audit-count {
-          float: right;
-          margin-left: 10px;
-          color: #e9c875;
-        }
-
-        .audit-requirement {
-          padding: 18px;
-          background: #10271e;
-          border-bottom: 1px solid #315747;
-        }
-
-        .audit-requirement:last-child {
-          border-bottom: 0;
-        }
-
-        .audit-requirement h3 {
-          margin: 8px 0;
-        }
-
-        .audit-requirement p {
-          color: #b9ccc1;
-          line-height: 1.6;
-          margin-bottom: 0;
-        }
-
-        .audit-links {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 10px;
-          margin: 20px 0;
-        }
-
-        .production-audit .button {
-          box-sizing: border-box;
-          max-width: 100%;
-          white-space: normal;
-          text-align: center;
-          overflow-wrap: anywhere;
-        }
-
-        @media (max-width: 1000px) {
-          .audit-metrics {
-            grid-template-columns:
-              repeat(2, minmax(0, 1fr));
-          }
-        }
-
-        @media (max-width: 600px) {
-          .audit-banner,
-          .audit-card,
-          .audit-group {
-            padding: 14px;
-          }
-
-          .audit-card > strong {
-            font-size: 26px;
-          }
-
-          .audit-restriction {
-            font-size: 13px;
-            padding: 12px;
-          }
-
-          .audit-links > * {
-            width: 100%;
-          }
-        }
-      `}</style>
+      </div>
 
     </main>
   );
