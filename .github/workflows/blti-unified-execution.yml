@@ -1,0 +1,340 @@
+
+name: BLTI Unified Execution Verification
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-execution:
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: blti_execution_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGPASSWORD: postgres
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Prepare isolated database
+        run: |
+          psql -h localhost -U postgres \
+            -d blti_execution_test \
+            -v ON_ERROR_STOP=1 <<'SQL'
+
+          create role anon;
+          create role authenticated;
+          create role service_role bypassrls;
+
+          SQL
+
+      - name: Apply execution migration
+        run: |
+          psql -h localhost -U postgres \
+            -d blti_execution_test \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612090013_blti_refresh_execution.sql
+
+      - name: Verify durable execution locks
+        run: |
+          psql -h localhost -U postgres \
+            -d blti_execution_test \
+            -v ON_ERROR_STOP=1 <<'SQL'
+
+          do $$
+          declare
+            key_a text :=
+              'blti-2026-2026-12-09';
+
+            key_b text :=
+              'blti-2026-2026-12-10';
+
+            owner_a uuid :=
+              '00000000-0000-4000-8000-000000000001';
+
+            owner_b uuid :=
+              '00000000-0000-4000-8000-000000000002';
+          begin
+
+            if not public.claim_blti_refresh(
+              key_a,
+              owner_a
+            ) then
+              raise exception 'Initial claim failed';
+            end if;
+
+            if public.claim_blti_refresh(
+              key_a,
+              owner_b
+            ) then
+              raise exception 'Duplicate claim accepted';
+            end if;
+
+            if public.finish_blti_refresh(
+              key_a,
+              owner_b,
+              true
+            ) then
+              raise exception 'Incorrect owner accepted';
+            end if;
+
+            if not public.finish_blti_refresh(
+              key_a,
+              owner_a,
+              true
+            ) then
+              raise exception 'Completion failed';
+            end if;
+
+            if public.claim_blti_refresh(
+              key_a,
+              owner_b
+            ) then
+              raise exception 'Completed refresh reclaimed';
+            end if;
+
+            if not public.claim_blti_refresh(
+              key_b,
+              owner_a
+            ) then
+              raise exception 'Second claim failed';
+            end if;
+
+            update public.blti_refresh_execution
+            set lease_expires_at =
+              now() - interval '1 minute'
+            where execution_key = key_b;
+
+            if public.finish_blti_refresh(
+              key_b,
+              owner_a,
+              true
+            ) then
+              raise exception 'Expired owner finalized';
+            end if;
+
+            if not public.claim_blti_refresh(
+              key_b,
+              owner_b
+            ) then
+              raise exception 'Expired lock not recovered';
+            end if;
+
+            if public.finish_blti_refresh(
+              key_b,
+              owner_a,
+              true
+            ) then
+              raise exception 'Previous owner retained access';
+            end if;
+
+            if not public.finish_blti_refresh(
+              key_b,
+              owner_b,
+              false
+            ) then
+              raise exception 'Failure recording failed';
+            end if;
+
+            if not public.claim_blti_refresh(
+              key_b,
+              owner_a
+            ) then
+              raise exception 'Retry failed';
+            end if;
+
+            if not public.finish_blti_refresh(
+              key_b,
+              owner_a,
+              false
+            ) then
+              raise exception 'Final failure recording failed';
+            end if;
+
+            if public.claim_blti_refresh(
+              key_b,
+              owner_b
+            ) then
+              raise exception 'Retry limit exceeded';
+            end if;
+
+            if public.claim_blti_refresh(
+              'invalid-key',
+              owner_a
+            ) then
+              raise exception 'Invalid execution key accepted';
+            end if;
+
+            if has_function_privilege(
+              'anon',
+              'public.claim_blti_refresh(text,uuid)',
+              'EXECUTE'
+            ) then
+              raise exception 'Anonymous claim access enabled';
+            end if;
+
+            if has_function_privilege(
+              'authenticated',
+              'public.finish_blti_refresh(text,uuid,boolean)',
+              'EXECUTE'
+            ) then
+              raise exception 'User completion access enabled';
+            end if;
+
+            if not has_function_privilege(
+              'service_role',
+              'public.claim_blti_refresh(text,uuid)',
+              'EXECUTE'
+            ) then
+              raise exception 'Server claim access missing';
+            end if;
+
+            if has_table_privilege(
+              'service_role',
+              'public.blti_refresh_execution',
+              'UPDATE'
+            ) then
+              raise exception 'Direct execution mutation enabled';
+            end if;
+
+            if has_table_privilege(
+              'anon',
+              'public.blti_refresh_execution',
+              'SELECT'
+            ) then
+              raise exception 'Anonymous execution history exposed';
+            end if;
+
+            raise notice
+              'PASS: Durable execution safeguards';
+
+          end
+          $$;
+
+          SQL
+
+      - name: Verify scheduled integration
+        run: |
+          node <<'JS'
+
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+
+          const route = fs.readFileSync(
+            "app/api/cron/blti-refresh/route.ts",
+            "utf8"
+          );
+
+          const service = fs.readFileSync(
+            "lib/blti-unified-refresh-service.ts",
+            "utf8"
+          );
+
+          const execution = fs.readFileSync(
+            "lib/blti-unified-execution-store.ts",
+            "utf8"
+          );
+
+          assert.ok(
+            route.includes("runBltiUnifiedRefresh()")
+          );
+
+          assert.ok(
+            route.includes("timingSafeEqual")
+          );
+
+          assert.ok(
+            route.includes("CRON_SECRET")
+          );
+
+          assert.ok(
+            route.includes("no-store")
+          );
+
+          assert.ok(
+            !route.includes("refreshBltiValuations()")
+          );
+
+          assert.ok(
+            service.includes("coordinateBltiRefresh")
+          );
+
+          assert.ok(
+            service.includes("storeBltiUnifiedSnapshot")
+          );
+
+          assert.ok(
+            service.includes("createBltiExecutionStore")
+          );
+
+          assert.ok(
+            service.includes(
+              "automaticExecutionEnabled: false"
+            )
+          );
+
+          assert.ok(
+            service.includes(
+              "providerAdaptersVerified: false"
+            )
+          );
+
+          assert.ok(
+            service.includes(
+              "atomicSnapshotFinalizationVerified: false"
+            )
+          );
+
+          assert.ok(
+            execution.includes("claim_blti_refresh")
+          );
+
+          assert.ok(
+            execution.includes("finish_blti_refresh")
+          );
+
+          console.log(
+            "PASS: Scheduled unified execution integration"
+          );
+
+          JS
+
+      - name: Verify production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-anon-key
+        run: npm run build

@@ -1,3 +1,4 @@
+
 import {
   timingSafeEqual,
 } from "node:crypto";
@@ -7,8 +8,9 @@ import {
 } from "next/server";
 
 import {
-  refreshBltiValuations,
-} from "../../../../lib/blti-valuation-refresh";
+  runBltiUnifiedRefresh,
+  getBltiExecutionReadiness,
+} from "../../../../lib/blti-unified-refresh-service";
 
 export const runtime = "nodejs";
 
@@ -53,7 +55,6 @@ function authorized(
 
   return timingSafeEqual(
     suppliedBuffer,
-
     expectedBuffer
   );
 }
@@ -70,41 +71,62 @@ export async function GET(
     return NextResponse.json(
       {
         success: false,
-
         error: "Unauthorized",
       },
-
       {
         status: 401,
-
         headers,
       }
     );
   }
 
+  const startedAt =
+    new Date().toISOString();
+
+  const readiness =
+    getBltiExecutionReadiness();
+
   const result =
-    await refreshBltiValuations();
+    await runBltiUnifiedRefresh();
 
   const failed =
-    result.status === "failed";
+    result.status === "failed" ||
+    result.status === "storage-failed";
+
+  const response = {
+    success: !failed,
+
+    mode: "unified-blti",
+
+    startedAt,
+
+    completedAt:
+      new Date().toISOString(),
+
+    ...result,
+
+    readiness,
+
+    issues:
+      result.status === "blocked"
+        ? readiness.blockers
+        : failed
+          ? [result.reason]
+          : [],
+
+    officialRulingsEnabled: false,
+  };
 
   console.info(
     "[BLTI_REFRESH]",
-
-    JSON.stringify(result)
+    JSON.stringify(response)
   );
 
   return NextResponse.json(
-    {
-      success: !failed,
-
-      ...result,
-    },
-
+    response,
     {
       status:
         failed ? 503 : 200,
-
       headers,
     }
   );
