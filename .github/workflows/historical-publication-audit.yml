@@ -1,0 +1,393 @@
+
+name: Historical Publication Audit
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-historical-publication:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fictional_test_password
+          POSTGRES_DB: publication_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d publication_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: fictional_test_password
+      PGDATABASE: publication_test
+      HISTORICAL_DATABASE_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Prepare isolated database
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE anon NOLOGIN;
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE ROLE service_role NOLOGIN;
+
+          CREATE FUNCTION
+            public.read_verified_career_record_publication()
+          RETURNS jsonb
+          LANGUAGE sql
+          STABLE
+          SECURITY INVOKER
+          SET search_path = pg_catalog, public
+          AS $$
+            SELECT NULL::jsonb;
+          $$;
+
+          REVOKE ALL ON FUNCTION
+            public.read_verified_career_record_publication()
+            FROM PUBLIC, anon, authenticated, service_role;
+          SQL
+
+      - name: Apply Trophy Case migrations
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612080001_manager_trophy_archive.sql
+
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612080002_historical_publication_roles.sql
+
+      - name: Verify database role isolation
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+            role_name text;
+            publish_function text :=
+              'public.publish_verified_manager_trophy_archive(bigint,text,jsonb,boolean,boolean)';
+          BEGIN
+            FOREACH role_name IN ARRAY ARRAY[
+              'anon',
+              'authenticated',
+              'service_role'
+            ]
+            LOOP
+              IF has_function_privilege(
+                role_name,
+                publish_function,
+                'EXECUTE'
+              ) THEN
+                RAISE EXCEPTION
+                  'Unauthorized publication role: %',
+                  role_name;
+              END IF;
+
+              IF has_function_privilege(
+                role_name,
+                'public.read_verified_manager_trophy_archive()',
+                'EXECUTE'
+              ) THEN
+                RAISE EXCEPTION
+                  'Unauthorized reader role: %',
+                  role_name;
+              END IF;
+            END LOOP;
+
+            IF has_function_privilege(
+              'boys_historical_reader',
+              publish_function,
+              'EXECUTE'
+            ) THEN
+              RAISE EXCEPTION
+                'Reader has publication privileges';
+            END IF;
+
+            IF NOT has_function_privilege(
+              'boys_historical_reader',
+              'public.read_verified_manager_trophy_archive()',
+              'EXECUTE'
+            ) THEN
+              RAISE EXCEPTION
+                'Reader function permission missing';
+            END IF;
+
+            IF NOT has_function_privilege(
+              'boys_historical_publisher',
+              publish_function,
+              'EXECUTE'
+            ) THEN
+              RAISE EXCEPTION
+                'Publisher function permission missing';
+            END IF;
+
+            FOREACH role_name IN ARRAY ARRAY[
+              'boys_historical_reader',
+              'boys_historical_publisher'
+            ]
+            LOOP
+              IF has_table_privilege(
+                role_name,
+                'public.manager_trophy_archives',
+                'SELECT'
+              ) OR has_table_privilege(
+                role_name,
+                'public.manager_trophy_archives',
+                'INSERT'
+              ) OR has_table_privilege(
+                role_name,
+                'public.manager_trophy_archives',
+                'UPDATE'
+              ) OR has_table_privilege(
+                role_name,
+                'public.manager_trophy_archives',
+                'DELETE'
+              ) THEN
+                RAISE EXCEPTION
+                  'Direct archive access granted: %',
+                  role_name;
+              END IF;
+            END LOOP;
+          END;
+          $$;
+          SQL
+
+      - name: Verify atomic archive publication
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          BEGIN;
+
+          SET LOCAL ROLE boys_historical_publisher;
+
+          DO $$
+          DECLARE
+            revision bigint;
+
+            first_archive jsonb :=
+              '{"weekly":[{"fictional":1}],"annual":[],"superlatives":[]}';
+
+            second_archive jsonb :=
+              '{"weekly":[{"fictional":2}],"annual":[],"superlatives":[]}';
+
+            rejected boolean;
+          BEGIN
+            revision :=
+              public.publish_verified_manager_trophy_archive(
+                0,
+                'fictional-authorization',
+                first_archive,
+                true,
+                true
+              );
+
+            IF revision <> 1 THEN
+              RAISE EXCEPTION
+                'Initial publication failed';
+            END IF;
+
+            revision :=
+              public.publish_verified_manager_trophy_archive(
+                1,
+                'fictional-authorization',
+                first_archive,
+                true,
+                true
+              );
+
+            IF revision <> 1 THEN
+              RAISE EXCEPTION
+                'Duplicate publication was not prevented';
+            END IF;
+
+            rejected := false;
+
+            BEGIN
+              PERFORM
+                public.publish_verified_manager_trophy_archive(
+                  1,
+                  'fictional-authorization',
+                  second_archive,
+                  true,
+                  false
+                );
+            EXCEPTION WHEN OTHERS THEN
+              rejected := true;
+            END;
+
+            IF NOT rejected THEN
+              RAISE EXCEPTION
+                'Unapproved publication succeeded';
+            END IF;
+
+            rejected := false;
+
+            BEGIN
+              PERFORM
+                public.publish_verified_manager_trophy_archive(
+                  0,
+                  'fictional-authorization',
+                  second_archive,
+                  true,
+                  true
+                );
+            EXCEPTION WHEN OTHERS THEN
+              rejected := true;
+            END;
+
+            IF NOT rejected THEN
+              RAISE EXCEPTION
+                'Stale revision publication succeeded';
+            END IF;
+
+            rejected := false;
+
+            BEGIN
+              PERFORM
+                public.publish_verified_manager_trophy_archive(
+                  1,
+                  'fictional-authorization',
+                  '{"weekly":null}'::jsonb,
+                  true,
+                  true
+                );
+            EXCEPTION WHEN OTHERS THEN
+              rejected := true;
+            END;
+
+            IF NOT rejected THEN
+              RAISE EXCEPTION
+                'Malformed archive publication succeeded';
+            END IF;
+          END;
+          $$;
+
+          RESET ROLE;
+
+          SET LOCAL ROLE boys_historical_reader;
+
+          DO $$
+          BEGIN
+            IF public.read_verified_manager_trophy_archive()
+              IS DISTINCT FROM
+                '{"weekly":[{"fictional":1}],"annual":[],"superlatives":[]}'::jsonb
+            THEN
+              RAISE EXCEPTION
+                'Previous publication was not preserved';
+            END IF;
+          END;
+          $$;
+
+          RESET ROLE;
+
+          SET LOCAL ROLE boys_historical_publisher;
+
+          DO $$
+          DECLARE
+            revision bigint;
+          BEGIN
+            revision :=
+              public.publish_verified_manager_trophy_archive(
+                1,
+                'fictional-authorization',
+                '{"weekly":[{"fictional":2}],"annual":[],"superlatives":[]}'::jsonb,
+                true,
+                true
+              );
+
+            IF revision <> 2 THEN
+              RAISE EXCEPTION
+                'Archive revision update failed';
+            END IF;
+          END;
+          $$;
+
+          RESET ROLE;
+
+          DO $$
+          BEGIN
+            IF (
+              SELECT COUNT(*)
+              FROM public.manager_trophy_archives
+              WHERE status = 'published'
+            ) <> 1 THEN
+              RAISE EXCEPTION
+                'Multiple published archives detected';
+            END IF;
+
+            IF NOT EXISTS (
+              SELECT 1
+              FROM public.manager_trophy_archives
+              WHERE revision = 1
+                AND status = 'superseded'
+            ) THEN
+              RAISE EXCEPTION
+                'Previous archive revision missing';
+            END IF;
+
+            IF public.read_verified_manager_trophy_archive()
+              IS DISTINCT FROM
+                '{"weekly":[{"fictional":2}],"annual":[],"superlatives":[]}'::jsonb
+            THEN
+              RAISE EXCEPTION
+                'Latest archive was not published';
+            END IF;
+          END;
+          $$;
+
+          ROLLBACK;
+          SQL
+
+      - name: Verify publication coordinator guards
+        run: |
+          npx --yes tsx \
+            scripts/test-manager-trophy-publication.ts
+
+      - name: Verify existing private transport
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-private-database.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Publication Audit" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Restricted database roles: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Public role isolation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Reader and publisher separation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Direct archive access restrictions: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Atomic archive publication: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate publication protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Stale revision protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Award approval protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Previous archive preservation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical authorization guards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Private transport regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Fictional database testing only: Confirmed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch F.74-F.78: Passed" >> "$GITHUB_STEP_SUMMARY"

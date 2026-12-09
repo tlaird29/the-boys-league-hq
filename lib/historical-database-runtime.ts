@@ -1,9 +1,7 @@
 
 import "server-only";
 
-import {
-  Pool,
-} from "pg";
+import { Pool } from "pg";
 
 import {
   getHistoricalAccessPolicy,
@@ -55,9 +53,6 @@ function getConnectionString():
     ) {
       return undefined;
     }
-
-    // Prevent URL parameters from overriding
-    // the runtime's TLS configuration.
 
     for (
       const parameter of [
@@ -113,6 +108,7 @@ function getPool(
         "the-boys-league-hq-historical-reader",
 
       ssl: {
+
         rejectUnauthorized: true,
 
         ...(certificate
@@ -169,79 +165,6 @@ export function getHistoricalDatabaseRuntime():
       enabled: false,
     };
   }
-
-  const execute:
-    HistoricalDatabaseExecutor =
-      async statement => {
-
-        if (!runtimeEnabled()) {
-
-          throw new Error(
-            "Historical database access is disabled."
-          );
-        }
-
-        if (
-          statement !== CAREER_PUBLICATION_QUERY &&
-          statement !== TROPHY_ARCHIVE_QUERY
-        ) {
-
-          throw new Error(
-            "Historical database query is not permitted."
-          );
-        }
-
-        const client =
-          await getPool(
-            connectionString
-          ).connect();
-
-        try {
-
-          await client.query(
-            "BEGIN READ ONLY"
-          );
-
-          const result =
-            await client.query<
-              Record<string, unknown>
-            >(statement);
-
-          await client.query(
-            "COMMIT"
-          );
-
-          return {
-            rows: result.rows,
-          };
-
-        } catch {
-
-          try {
-
-            await client.query(
-              "ROLLBACK"
-            );
-
-          } catch {
-
-            client.release(true);
-
-            throw new Error(
-              "Historical database transaction failed."
-            );
-          }
-
-          client.release();
-
-          throw new Error(
-            "Historical database read failed."
-          );
-        }
-      };
-
-  // The executor below handles successful
-  // connection release independently.
 
   const safeExecute:
     HistoricalDatabaseExecutor =
