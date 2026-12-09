@@ -1,0 +1,378 @@
+
+name: Automatic Season Rollover Verification
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-rollover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: rollover_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGPASSWORD: postgres
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify rollover decisions
+        run: |
+          cat > .rollover-test.ts <<'TS'
+
+          import assert from "node:assert/strict";
+
+          import {
+            evaluateSeasonRollover,
+            type RegisteredFantasySeason,
+          } from "./lib/automatic-season-rollover";
+
+          import type {
+            DiscoveredFantasySeason,
+          } from "./lib/automatic-season-discovery";
+
+          const seasons: RegisteredFantasySeason[] =
+            Array.from(
+              { length: 7 },
+              (_, index) => ({
+                season: 2020 + index,
+                leagueKey: `${100 + index}.l.123`,
+                status:
+                  index === 6
+                    ? "active"
+                    : "archived",
+                archiveVerified: true,
+              })
+            );
+
+          const candidate: DiscoveredFantasySeason = {
+            season: 2027,
+            leagueKey: "107.l.123",
+            leagueName: "Synthetic Test League",
+            gameCode: "nfl",
+            teamCount: 10,
+            commissionerVerified: true,
+            continuityVerified: true,
+            sourceAuthorized: true,
+            finished: false,
+            retrievedAt: "2027-07-01T12:00:00Z",
+          };
+
+          const input = {
+            registeredSeasons: seasons,
+            discoveredSeasons: [candidate],
+            sourceAuthorized: true,
+            retentionAuthorized: true,
+            executionEnabled: true,
+            now: Date.parse(
+              "2027-07-01T13:00:00Z"
+            ),
+          };
+
+          const ready =
+            evaluateSeasonRollover(input);
+
+          assert.equal(ready.status, "ready");
+          assert.equal(
+            ready.candidate?.season,
+            2027
+          );
+
+          assert.equal(
+            ready.resetLifetimeStatistics,
+            false
+          );
+
+          assert.equal(
+            ready.commissionerApprovalRequired,
+            false
+          );
+
+          assert.equal(
+            evaluateSeasonRollover({
+              ...input,
+              sourceAuthorized: false,
+            }).status,
+            "blocked"
+          );
+
+          assert.equal(
+            evaluateSeasonRollover({
+              ...input,
+              discoveredSeasons: [],
+            }).status,
+            "not-discovered"
+          );
+
+          assert.equal(
+            evaluateSeasonRollover({
+              ...input,
+              discoveredSeasons: [
+                candidate,
+                {
+                  ...candidate,
+                  leagueKey: "107.l.456",
+                },
+              ],
+            }).status,
+            "unverified"
+          );
+
+          assert.equal(
+            evaluateSeasonRollover({
+              ...input,
+              discoveredSeasons: [{
+                ...candidate,
+                continuityVerified: false,
+              }],
+            }).status,
+            "unverified"
+          );
+
+          assert.equal(
+            evaluateSeasonRollover({
+              ...input,
+              discoveredSeasons: [{
+                ...candidate,
+                commissionerVerified: false,
+              }],
+            }).status,
+            "unverified"
+          );
+
+          assert.equal(
+            evaluateSeasonRollover({
+              ...input,
+              now: Date.parse(
+                "2027-07-04T13:00:00Z"
+              ),
+            }).status,
+            "unverified"
+          );
+
+          assert.equal(
+            evaluateSeasonRollover({
+              ...input,
+              registeredSeasons: seasons.map(
+                season => ({
+                  ...season,
+                  archiveVerified:
+                    season.season !== 2026,
+                })
+              ),
+            }).status,
+            "waiting"
+          );
+
+          assert.equal(
+            evaluateSeasonRollover({
+              ...input,
+              registeredSeasons:
+                seasons.filter(
+                  season => season.season !== 2022
+                ),
+            }).status,
+            "invalid"
+          );
+
+          assert.equal(
+            seasons.length,
+            7
+          );
+
+          console.log(
+            "PASS: Annual rollover decisions"
+          );
+
+          TS
+
+          npx --yes tsx@4.19.3 \
+            .rollover-test.ts
+
+      - name: Prepare test database
+        run: |
+          psql -h localhost -U postgres \
+            -d rollover_test \
+            -v ON_ERROR_STOP=1 <<'SQL'
+
+          create role anon;
+          create role authenticated;
+          create role service_role bypassrls;
+
+          SQL
+
+      - name: Apply season registry migration
+        run: |
+          psql -h localhost -U postgres \
+            -d rollover_test \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612090016_automatic_season_registry.sql
+
+      - name: Verify atomic rollover
+        run: |
+          psql -h localhost -U postgres \
+            -d rollover_test \
+            -v ON_ERROR_STOP=1 <<'SQL'
+
+          insert into public.fantasy_season_registry (
+            season,
+            league_key,
+            league_name,
+            status,
+            archive_verified,
+            authorization_reference,
+            discovered_at,
+            archived_at
+          )
+          select
+            year,
+            (year - 1920)::text || '.l.123',
+            'Synthetic League',
+            case
+              when year = 2026 then 'active'
+              else 'archived'
+            end,
+            true,
+            'synthetic-test-only',
+            now(),
+            case
+              when year = 2026 then null
+              else now()
+            end
+          from generate_series(2020, 2026)
+            as years(year);
+
+          do $$
+          begin
+            if public.register_next_fantasy_season(
+              2026,
+              '106.l.123',
+              2028,
+              '108.l.123',
+              'Synthetic League',
+              'synthetic-test-only',
+              now()
+            ) then
+              raise exception 'Skipped season accepted';
+            end if;
+
+            if public.register_next_fantasy_season(
+              2026,
+              '106.l.123',
+              2027,
+              '105.l.123',
+              'Synthetic League',
+              'synthetic-test-only',
+              now()
+            ) then
+              raise exception 'Historical key reused';
+            end if;
+
+            if not public.register_next_fantasy_season(
+              2026,
+              '106.l.123',
+              2027,
+              '107.l.123',
+              'Synthetic League',
+              'synthetic-test-only',
+              now()
+            ) then
+              raise exception 'Valid rollover failed';
+            end if;
+
+            if (
+              select count(*)
+              from public.fantasy_season_registry
+            ) <> 8 then
+              raise exception 'Historical seasons lost';
+            end if;
+
+            if (
+              select count(*)
+              from public.fantasy_season_registry
+              where status = 'archived'
+            ) <> 7 then
+              raise exception 'Archive preservation failed';
+            end if;
+
+            if not exists (
+              select 1
+              from public.fantasy_season_registry
+              where season = 2027
+                and status = 'active'
+                and archive_verified = false
+            ) then
+              raise exception 'New season not activated';
+            end if;
+
+            if public.register_next_fantasy_season(
+              2026,
+              '106.l.123',
+              2027,
+              '107.l.123',
+              'Synthetic League',
+              'synthetic-test-only',
+              now()
+            ) then
+              raise exception 'Duplicate rollover accepted';
+            end if;
+
+            if has_table_privilege(
+              'anon',
+              'public.fantasy_season_registry',
+              'SELECT'
+            ) then
+              raise exception 'Private registry exposed';
+            end if;
+
+            if has_table_privilege(
+              'service_role',
+              'public.fantasy_season_registry',
+              'DELETE'
+            ) then
+              raise exception 'Historical deletion enabled';
+            end if;
+
+            raise notice
+              'PASS: Atomic rollover and archive preservation';
+          end
+          $$;
+
+          SQL
+
+      - name: Verify production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-anon-key
+        run: npm run build
