@@ -7,6 +7,14 @@ import type {
   calculateAllTimeRecords,
 } from "../../lib/all-time-records";
 
+import {
+  rankAt,
+  formatRecordNumber,
+} from "../../lib/record-book-ranking";
+
+import SeasonRecordTable
+  from "./season-record-table";
+
 type AllTimeRecords =
   ReturnType<typeof calculateAllTimeRecords>;
 
@@ -55,31 +63,6 @@ const metrics = [
   { id: "winStreak", label: "Winning Streaks" },
   { id: "lossStreak", label: "Losing Streaks" },
 ] as const;
-
-function formatNumber(
-  value: number,
-  decimals = 0
-) {
-  return value.toLocaleString(
-    "en-US",
-    {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
-    }
-  );
-}
-
-function rankAt(
-  values: readonly number[],
-  index: number
-) {
-  const firstEqual =
-    values.findIndex(
-      value => value === values[index]
-    );
-
-  return firstEqual + 1;
-}
 
 export default function LeagueRecordCategories({
   records = null,
@@ -134,7 +117,9 @@ export default function LeagueRecordCategories({
       games: manager.career.games,
     };
   }).filter(
-    manager => manager.value !== null
+    manager =>
+      manager.value !== null &&
+      Number.isFinite(manager.value)
   ).sort(
     (a, b) =>
       (b.value ?? 0) - (a.value ?? 0) ||
@@ -148,6 +133,11 @@ export default function LeagueRecordCategories({
       item => item.id === metric
     )?.label ?? "Career Wins";
 
+  const categoryLabel =
+    categories.find(
+      item => item.id === category
+    )?.label ?? "Combined";
+
   function format(value: number | null) {
     if (value === null) return "—";
 
@@ -159,7 +149,7 @@ export default function LeagueRecordCategories({
       metric === "points" ||
       metric === "average"
     ) {
-      return formatNumber(value, 2);
+      return formatRecordNumber(value, 2);
     }
 
     return String(value);
@@ -169,7 +159,7 @@ export default function LeagueRecordCategories({
     {
       title: "HIGHEST WEEKLY SCORES",
       description:
-        "The greatest weekly team scoring performances.",
+        "The greatest individual team scoring performances.",
       unit: "POINTS",
       decimals: 2,
       rows:
@@ -182,6 +172,7 @@ export default function LeagueRecordCategories({
           })
         ) ?? [],
     },
+
     {
       title: "LOWEST WEEKLY SCORES",
       description:
@@ -198,10 +189,11 @@ export default function LeagueRecordCategories({
           })
         ) ?? [],
     },
+
     {
       title: "BIGGEST BLOWOUTS",
       description:
-        "The largest margins of victory.",
+        "The largest margins of victory, showing both the winner and defeated opponent.",
       unit: "MARGIN",
       decimals: 2,
       rows:
@@ -209,31 +201,16 @@ export default function LeagueRecordCategories({
           row => ({
             name: row.winnerName,
             context:
-              `vs. ${row.loserName} • ${row.season} W${row.week} • ${row.winnerPoints.toFixed(2)}–${row.loserPoints.toFixed(2)}`,
+              `Def. ${row.loserName} • ${row.season} W${row.week} • ${row.winnerPoints.toFixed(2)}–${row.loserPoints.toFixed(2)}`,
             value: row.margin,
           })
         ) ?? [],
     },
-    {
-      title: "BIGGEST DEFEATS",
-      description:
-        "The largest losing margins.",
-      unit: "MARGIN",
-      decimals: 2,
-      rows:
-        selected?.biggestDefeats.map(
-          row => ({
-            name: row.loserName,
-            context:
-              `vs. ${row.winnerName} • ${row.season} W${row.week} • ${row.loserPoints.toFixed(2)}–${row.winnerPoints.toFixed(2)}`,
-            value: row.margin,
-          })
-        ) ?? [],
-    },
+
     {
       title: "CLOSEST GAMES",
       description:
-        "The narrowest victories.",
+        "The narrowest victories in league history.",
       unit: "MARGIN",
       decimals: 2,
       rows:
@@ -241,83 +218,16 @@ export default function LeagueRecordCategories({
           row => ({
             name: row.winnerName,
             context:
-              `vs. ${row.loserName} • ${row.season} W${row.week} • ${row.winnerPoints.toFixed(2)}–${row.loserPoints.toFixed(2)}`,
+              `Def. ${row.loserName} • ${row.season} W${row.week} • ${row.winnerPoints.toFixed(2)}–${row.loserPoints.toFixed(2)}`,
             value: row.margin,
           })
         ) ?? [],
-    },
-    {
-      title: "BEST SINGLE-SEASON RECORDS",
-      description:
-        "The winningest completed seasons.",
-      unit: "WINS",
-      decimals: 0,
-      rows:
-        selected?.mostWinsInCompletedSeason.map(
-          row => ({
-            name: row.managerName,
-            context:
-              `${row.season} • ${row.wins}-${row.losses}-${row.ties}`,
-            value: row.wins,
-          })
-        ) ?? [],
-    },
-    {
-      title: "HIGHEST SCORING SEASONS",
-      description:
-        "The most fantasy points in completed seasons.",
-      unit: "POINTS",
-      decimals: 2,
-      rows:
-        selected?.mostPointsInCompletedSeason.map(
-          row => ({
-            name: row.managerName,
-            context: String(row.season),
-            value: row.pointsFor,
-          })
-        ) ?? [],
-    },
-    {
-      title: "BEST SEASON SCORING AVERAGES",
-      description:
-        "The highest points per game in completed seasons.",
-      unit: "PPG",
-      decimals: 2,
-      rows:
-        selected?.bestCompletedSeasonScoringAverage
-          .flatMap(row =>
-            row.pointsPerGame == null
-              ? []
-              : [{
-                  name: row.managerName,
-                  context: String(row.season),
-                  value: row.pointsPerGame,
-                }]
-          ) ?? [],
-    },
-    {
-      title: "BEST SEASON WIN PERCENTAGES",
-      description:
-        "The highest winning percentages in completed seasons.",
-      unit: "WIN %",
-      decimals: 2,
-      rows:
-        selected?.bestCompletedSeasonWinPercentage
-          .flatMap(row =>
-            row.winPercentage == null
-              ? []
-              : [{
-                  name: row.managerName,
-                  context:
-                    `${row.season} • ${row.wins}-${row.losses}-${row.ties}`,
-                  value: row.winPercentage,
-                }]
-          ) ?? [],
     },
   ];
 
   return (
     <section className="league-records">
+
       <div className="lr-kicker">
         THE BOYS • THE HISTORY BOOKS
       </div>
@@ -328,9 +238,14 @@ export default function LeagueRecordCategories({
         Explore the greatest team performances
         and manager achievements since 2020.
         Consolation matchups are excluded.
+        Select a game category to filter every
+        leaderboard below.
       </p>
 
-      <div className="lr-controls">
+      <div
+        className="lr-controls"
+        aria-label="Record game category"
+      >
         {categories.map(item => (
           <button
             key={item.id}
@@ -343,7 +258,14 @@ export default function LeagueRecordCategories({
         ))}
       </div>
 
-      <div className="lr-controls">
+      <div className="lr-group-label">
+        CAREER LEADERBOARDS
+      </div>
+
+      <div
+        className="lr-controls"
+        aria-label="Career ranking metric"
+      >
         {metrics.map(item => (
           <button
             key={item.id}
@@ -357,6 +279,7 @@ export default function LeagueRecordCategories({
       </div>
 
       <div className="lr-spotlight">
+
         <div>
           <div className="lr-gold">
             RECORD HOLDER SPOTLIGHT
@@ -380,25 +303,25 @@ export default function LeagueRecordCategories({
         <div className="lr-score">
           {format(leader?.value ?? null)}
         </div>
+
       </div>
 
       <div className="lr-table">
+
         <div className="lr-heading">
+
           <h3>
             {metricLabel.toUpperCase()}
           </h3>
 
-          <p>
-            {
-              categories.find(
-                item => item.id === category
-              )?.label
-            }
-          </p>
+          <p>{categoryLabel}</p>
+
         </div>
 
         <div className="lr-scroll">
+
           <table>
+
             <thead>
               <tr>
                 <th>RANK</th>
@@ -412,6 +335,7 @@ export default function LeagueRecordCategories({
             </thead>
 
             <tbody>
+
               {managers.length === 0 ? (
                 <tr>
                   <td
@@ -425,6 +349,7 @@ export default function LeagueRecordCategories({
               ) : (
                 managers.map((manager, index) => (
                   <tr key={manager.id}>
+
                     <td>
                       #{rankAt(
                         managers.map(
@@ -451,26 +376,49 @@ export default function LeagueRecordCategories({
                     <td className="lr-value">
                       {format(manager.value)}
                     </td>
+
                   </tr>
                 ))
               )}
+
             </tbody>
+
           </table>
+
         </div>
+
+      </div>
+
+      <div className="lr-group-heading">
+
+        <div className="lr-group-label">
+          SINGLE-GAME RECORDS
+        </div>
+
+        <p>
+          Individual scoring performances
+          and memorable head-to-head results.
+        </p>
+
       </div>
 
       <div className="lr-sections">
+
         {sections.map(section => (
           <details key={section.title}>
+
             <summary>
+
               <strong>
                 {section.title}
               </strong>
 
               <p>{section.description}</p>
+
             </summary>
 
             <div className="lr-section-body">
+
               {section.rows.length === 0 ? (
                 <p className="lr-empty">
                   {records
@@ -479,22 +427,30 @@ export default function LeagueRecordCategories({
                 </p>
               ) : (
                 <div className="lr-scroll">
+
                   <table>
+
                     <thead>
                       <tr>
                         <th>RANK</th>
-                        <th>MANAGER</th>
+                        <th>
+                          {section.unit === "MARGIN"
+                            ? "WINNER"
+                            : "MANAGER"}
+                        </th>
                         <th>PERFORMANCE</th>
                         <th>{section.unit}</th>
                       </tr>
                     </thead>
 
                     <tbody>
+
                       {section.rows.map(
                         (row, index) => (
                           <tr
                             key={`${section.title}-${index}`}
                           >
+
                             <td>
                               #{rankAt(
                                 section.rows.map(
@@ -513,24 +469,111 @@ export default function LeagueRecordCategories({
                             <td>{row.context}</td>
 
                             <td className="lr-value">
-                              {formatNumber(
+                              {formatRecordNumber(
                                 row.value,
                                 section.decimals
                               )}
-
-                              {section.unit ===
-                                "WIN %" ? "%" : ""}
                             </td>
+
                           </tr>
                         )
                       )}
+
                     </tbody>
+
                   </table>
+
                 </div>
               )}
+
             </div>
+
           </details>
         ))}
+
+      </div>
+
+      <div className="lr-group-heading">
+
+        <div className="lr-group-label">
+          SINGLE-SEASON RECORDS
+        </div>
+
+        <p>
+          Compare completed seasons by
+          competitive success and scoring
+          production.
+        </p>
+
+      </div>
+
+      <div className="lr-sections">
+
+        <details>
+
+          <summary>
+
+            <strong>
+              BEST SINGLE-SEASON RECORDS
+            </strong>
+
+            <p>
+              Compare total wins and winning
+              percentages in one leaderboard.
+            </p>
+
+          </summary>
+
+          <div className="lr-section-body">
+
+            <SeasonRecordTable
+              kind="standings"
+              primaryRows={
+                selected?.mostWinsInCompletedSeason ?? []
+              }
+              secondaryRows={
+                selected?.bestCompletedSeasonWinPercentage ?? []
+              }
+              recordsAvailable={Boolean(records)}
+            />
+
+          </div>
+
+        </details>
+
+        <details>
+
+          <summary>
+
+            <strong>
+              HIGHEST SCORING SEASONS
+            </strong>
+
+            <p>
+              Compare cumulative scoring
+              and points per game in one
+              leaderboard.
+            </p>
+
+          </summary>
+
+          <div className="lr-section-body">
+
+            <SeasonRecordTable
+              kind="scoring"
+              primaryRows={
+                selected?.mostPointsInCompletedSeason ?? []
+              }
+              secondaryRows={
+                selected?.bestCompletedSeasonScoringAverage ?? []
+              }
+              recordsAvailable={Boolean(records)}
+            />
+
+          </div>
+
+        </details>
+
       </div>
 
       <style jsx>{`
@@ -584,9 +627,31 @@ export default function LeagueRecordCategories({
           border-color: #48d6a8;
         }
 
-        button:focus-visible {
+        button:focus-visible,
+        summary:focus-visible {
           outline: 2px solid #e9c875;
           outline-offset: 3px;
+        }
+
+        .lr-group-label {
+          color: #48d6a8;
+          font-size: 11px;
+          font-weight: 900;
+          letter-spacing: 1.5px;
+          margin-top: 24px;
+        }
+
+        .lr-group-heading {
+          margin: 30px 0 12px;
+          padding-top: 4px;
+          border-top: 1px solid #476055;
+        }
+
+        .lr-group-heading p {
+          color: #c5d4cd;
+          font-size: 12px;
+          line-height: 1.6;
+          margin: 8px 0 0;
         }
 
         .lr-spotlight {
@@ -688,7 +753,7 @@ export default function LeagueRecordCategories({
         .lr-sections {
           display: grid;
           gap: 12px;
-          margin-top: 24px;
+          margin-top: 14px;
         }
 
         details {
@@ -727,6 +792,7 @@ export default function LeagueRecordCategories({
           }
         }
       `}</style>
+
     </section>
   );
 }
