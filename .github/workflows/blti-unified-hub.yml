@@ -268,6 +268,9 @@ jobs:
             scripts/test-blti-hub-ci.ts
 
       - name: Verify production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-anon-key
         run: npm run build
 
       - name: Verification summary
