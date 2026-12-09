@@ -90,18 +90,20 @@ function validRecord(
     ) &&
     Array.isArray(record.claims) &&
     record.claims.length > 0 &&
-    record.claims.every(claim =>
-      typeof claim.fact === "string" &&
-      claim.fact.trim().length > 0 &&
-      claim.fact.length <= 500 &&
-      Array.isArray(claim.managerIds) &&
-      claim.managerIds.length > 0 &&
-      new Set(claim.managerIds).size ===
-        claim.managerIds.length &&
-      claim.managerIds.every(managerId =>
-        typeof managerId === "string" &&
-        managerId.trim().length > 0
-      )
+    record.claims.every(
+      (claim: NewsletterEvidenceRecord["claims"][number]) =>
+        typeof claim.fact === "string" &&
+        claim.fact.trim().length > 0 &&
+        claim.fact.length <= 500 &&
+        Array.isArray(claim.managerIds) &&
+        claim.managerIds.length > 0 &&
+        new Set(claim.managerIds).size ===
+          claim.managerIds.length &&
+        claim.managerIds.every(
+          (managerId: unknown) =>
+            typeof managerId === "string" &&
+            managerId.trim().length > 0
+        )
     )
   );
 }
