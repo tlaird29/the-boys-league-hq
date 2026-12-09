@@ -1,0 +1,370 @@
+
+name: Newsletter Historical Intelligence
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-newsletter-historical-intelligence:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify TypeScript compatibility
+        run: |
+          npx tsc --noEmit
+
+      - name: Test historical newsletter intelligence
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-newsletter-historical-intelligence-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import type {
+            HistoricalPermissions,
+          } from "../lib/historical-access-policy";
+
+          import type {
+            HistoricalStoryline,
+            NewsletterMatchupContext,
+          } from "../lib/newsletter-historical-intelligence";
+
+          import {
+            validateHistoricalStoryline,
+            filterVerifiedHistoricalStorylines,
+          } from "../lib/newsletter-historical-evidence";
+
+          import {
+            rankHistoricalStorylines,
+          } from "../lib/newsletter-historical-ranking";
+
+          import {
+            buildHistoricalNewsletterContext,
+          } from "../lib/newsletter-historical-context";
+
+          const permissions: HistoricalPermissions = {
+            personalRetrieval: false,
+            historicalRetention: false,
+            calculatedStatisticsRetention: false,
+            aiProcessing: false,
+            leaguePublication: false,
+            automaticImport: false,
+            newsletterDelivery: false,
+            documentaryProduction: false,
+            commercialUse: false,
+          };
+
+          const matchup: NewsletterMatchupContext = {
+            matchupId: "fictional-matchup-1",
+            managerIds: [
+              "tyler-laird",
+              "caleb-burnham",
+            ],
+            season: 2026,
+            week: 12,
+          };
+
+          const base: HistoricalStoryline = {
+            id: "fictional-rivalry",
+            category: "rivalry",
+            managerIds: [
+              "tyler-laird",
+              "caleb-burnham",
+            ],
+            season: 2025,
+            fact: "Fictional rivalry test fixture.",
+            evidence: {
+              source: "fictional-test",
+              recordId: "fixture-1",
+              revision: 1,
+              verified: true,
+            },
+            importance: 80,
+            storylineKey: "fictional-rivalry",
+          };
+
+          assert.equal(
+            validateHistoricalStoryline(
+              base,
+              matchup
+            ),
+            true
+          );
+
+          assert.equal(
+            validateHistoricalStoryline(
+              {
+                ...base,
+                evidence: {
+                  ...base.evidence,
+                  verified: false,
+                },
+              },
+              matchup
+            ),
+            false
+          );
+
+          assert.equal(
+            validateHistoricalStoryline(
+              {
+                ...base,
+                season: 2027,
+              },
+              matchup
+            ),
+            false
+          );
+
+          assert.equal(
+            validateHistoricalStoryline(
+              {
+                ...base,
+                season: 2026,
+                week: 13,
+              },
+              matchup
+            ),
+            false
+          );
+
+          assert.equal(
+            validateHistoricalStoryline(
+              {
+                ...base,
+                managerIds: ["unknown-manager"],
+              },
+              matchup
+            ),
+            false
+          );
+
+          assert.equal(
+            validateHistoricalStoryline(
+              {
+                ...base,
+                evidence: {
+                  ...base.evidence,
+                  recordId: "",
+                },
+              },
+              matchup
+            ),
+            false
+          );
+
+          assert.equal(
+            filterVerifiedHistoricalStorylines(
+              [
+                base,
+                {
+                  ...base,
+                  fact: "Conflicting fictional fact.",
+                },
+              ],
+              matchup
+            ).length,
+            0
+          );
+
+          const record: HistoricalStoryline = {
+            ...base,
+            id: "fictional-record",
+            category: "record-broken",
+            season: 2026,
+            week: 12,
+            importance: 100,
+            storylineKey: "fictional-record",
+          };
+
+          const ranked =
+            rankHistoricalStorylines(
+              [base, record],
+              matchup
+            );
+
+          assert.equal(
+            ranked[0].id,
+            record.id
+          );
+
+          const repeated =
+            rankHistoricalStorylines(
+              [base],
+              matchup,
+              [{
+                storylineKey: base.storylineKey,
+                season: 2026,
+                week: 10,
+              }]
+            );
+
+          assert.equal(repeated.length, 0);
+
+          const expiredCooldown =
+            rankHistoricalStorylines(
+              [base],
+              matchup,
+              [{
+                storylineKey: base.storylineKey,
+                season: 2026,
+                week: 8,
+              }]
+            );
+
+          assert.equal(
+            expiredCooldown.length,
+            1
+          );
+
+          const newlyBroken =
+            rankHistoricalStorylines(
+              [record],
+              matchup,
+              [{
+                storylineKey: record.storylineKey,
+                season: 2026,
+                week: 11,
+              }]
+            );
+
+          assert.equal(
+            newlyBroken.length,
+            1
+          );
+
+          const input = {
+            permissions,
+            matchups: [matchup],
+            candidates: [base, record],
+          };
+
+          const blocked =
+            buildHistoricalNewsletterContext({
+              ...input,
+              mode: "production",
+            });
+
+          assert.equal(
+            blocked.status,
+            "blocked"
+          );
+
+          assert.equal(
+            blocked.selectedStorylineCount,
+            0
+          );
+
+          const fictional =
+            buildHistoricalNewsletterContext({
+              ...input,
+              mode: "fictional",
+            });
+
+          assert.equal(
+            fictional.status,
+            "ready"
+          );
+
+          assert.equal(
+            fictional.selectedStorylineCount,
+            2
+          );
+
+          const empty =
+            buildHistoricalNewsletterContext({
+              ...input,
+              mode: "fictional",
+              candidates: [],
+            });
+
+          assert.equal(
+            empty.status,
+            "empty"
+          );
+
+          const duplicateStoryline =
+            buildHistoricalNewsletterContext({
+              ...input,
+              mode: "fictional",
+              matchups: [
+                matchup,
+                {
+                  ...matchup,
+                  matchupId: "fictional-matchup-2",
+                },
+              ],
+              candidates: [base],
+            });
+
+          assert.equal(
+            duplicateStoryline.selectedStorylineCount,
+            1
+          );
+
+          const manyCandidates =
+            Array.from(
+              { length: 20 },
+              (_, index): HistoricalStoryline => ({
+                ...base,
+                id: `fictional-${index}`,
+                storylineKey: `fictional-${index}`,
+              })
+            );
+
+          const limited =
+            buildHistoricalNewsletterContext({
+              ...input,
+              mode: "fictional",
+              candidates: manyCandidates,
+            });
+
+          assert.equal(
+            limited.selectedStorylineCount,
+            2
+          );
+
+          console.log(
+            "All newsletter historical intelligence tests passed."
+          );
+          TS
+
+          npx --yes tsx \
+            scripts/test-newsletter-historical-intelligence-ci.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Newsletter Historical Intelligence" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript compatibility: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical evidence validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unknown manager protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Future event protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Conflicting evidence protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical relevance ranking: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Storyline repetition cooldown: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Newly broken record exception: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Newsletter storyline deduplication: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production authorization protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch 15B.2A.1-A.5: Passed" >> "$GITHUB_STEP_SUMMARY"
