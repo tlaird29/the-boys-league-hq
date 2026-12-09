@@ -1,0 +1,403 @@
+
+name: Newsletter Historical Adapters
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-historical-newsletter-adapters:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify TypeScript compatibility
+        run: |
+          npx tsc --noEmit
+
+      - name: Test newsletter historical adapters
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-newsletter-historical-adapters-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import type {
+            HistoricalPermissions,
+          } from "../lib/historical-access-policy";
+
+          import type {
+            NewsletterMatchupContext,
+          } from "../lib/newsletter-historical-intelligence";
+
+          import {
+            getEligibleHistoricalGames,
+            buildHistoricalMatchupStorylines,
+            type HistoricalNewsletterGame,
+          } from "../lib/newsletter-historical-matchups";
+
+          import {
+            buildCareerMilestoneStorylines,
+          } from "../lib/newsletter-career-milestones";
+
+          import {
+            buildChampionshipStorylines,
+            type NewsletterChampionshipHistory,
+          } from "../lib/newsletter-championship-storylines";
+
+          import {
+            buildNewsletterHistoricalIntelligence,
+            buildHistoricalStorylineCandidates,
+          } from "../lib/newsletter-historical-adapters";
+
+          const permissions: HistoricalPermissions = {
+            personalRetrieval: false,
+            historicalRetention: false,
+            calculatedStatisticsRetention: false,
+            aiProcessing: false,
+            leaguePublication: false,
+            automaticImport: false,
+            newsletterDelivery: false,
+            documentaryProduction: false,
+            commercialUse: false,
+          };
+
+          const context: NewsletterMatchupContext = {
+            matchupId: "fictional-matchup",
+            managerIds: [
+              "tyler-laird",
+              "caleb-burnham",
+            ],
+            season: 2026,
+            week: 12,
+          };
+
+          const base: HistoricalNewsletterGame = {
+            id: "fictional-game",
+            season: 2025,
+            week: 1,
+            managerA: "tyler-laird",
+            managerB: "caleb-burnham",
+            scoreA: 150,
+            scoreB: 100,
+            phase: "regular-season",
+            final: true,
+            verified: true,
+            revision: 1,
+          };
+
+          const games: HistoricalNewsletterGame[] =
+            Array.from(
+              { length: 3 },
+              (_, index) => ({
+                ...base,
+                id: `fictional-game-${index}`,
+                week: index + 1,
+              })
+            );
+
+          const currentGame: HistoricalNewsletterGame = {
+            ...base,
+            id: "fictional-current",
+            season: 2026,
+            week: 12,
+          };
+
+          const consolation: HistoricalNewsletterGame = {
+            ...base,
+            id: "fictional-consolation",
+            week: 15,
+            phase: "consolation",
+          };
+
+          const future: HistoricalNewsletterGame = {
+            ...base,
+            id: "fictional-future",
+            season: 2026,
+            week: 13,
+          };
+
+          assert.equal(
+            getEligibleHistoricalGames(
+              [
+                ...games,
+                consolation,
+                future,
+                currentGame,
+              ],
+              context
+            ).length,
+            3
+          );
+
+          assert.equal(
+            getEligibleHistoricalGames(
+              [
+                ...games,
+                games[0],
+              ],
+              context
+            ).length,
+            2
+          );
+
+          assert.equal(
+            getEligibleHistoricalGames(
+              [
+                {
+                  ...base,
+                  verified: false,
+                },
+              ],
+              context
+            ).length,
+            0
+          );
+
+          const rivalry =
+            buildHistoricalMatchupStorylines(
+              games,
+              context
+            );
+
+          assert.ok(
+            rivalry.some(
+              storyline =>
+                storyline.category === "head-to-head"
+            )
+          );
+
+          assert.ok(
+            rivalry.some(
+              storyline =>
+                storyline.category === "rivalry"
+            )
+          );
+
+          const championshipGame:
+            HistoricalNewsletterGame = {
+              ...base,
+              id: "fictional-championship",
+              week: 17,
+              phase: "championship",
+            };
+
+          assert.ok(
+            buildHistoricalMatchupStorylines(
+              [...games, championshipGame],
+              context
+            ).some(
+              storyline =>
+                storyline.category ===
+                  "championship-rematch"
+            )
+          );
+
+          const careerGames:
+            HistoricalNewsletterGame[] =
+              Array.from(
+                { length: 24 },
+                (_, index) => ({
+                  ...base,
+                  id: `fictional-career-${index}`,
+                  season:
+                    index < 12 ? 2024 : 2025,
+                  week: index % 12 + 1,
+                })
+              );
+
+          const milestones =
+            buildCareerMilestoneStorylines(
+              careerGames,
+              currentGame,
+              context,
+              true
+            );
+
+          assert.ok(
+            milestones.some(
+              storyline =>
+                storyline.storylineKey ===
+                  "career:tyler-laird:wins:25"
+            )
+          );
+
+          assert.equal(
+            buildCareerMilestoneStorylines(
+              careerGames,
+              currentGame,
+              context,
+              false
+            ).length,
+            0
+          );
+
+          const championshipHistory:
+            NewsletterChampionshipHistory = {
+              throughSeason: 2025,
+              coverageVerified: true,
+              championships:
+                Array.from(
+                  { length: 6 },
+                  (_, index) => ({
+                    id:
+                      `fictional-title-${index}`,
+                    season: 2020 + index,
+                    championManagerId:
+                      index < 2
+                        ? "tyler-laird"
+                        : "caleb-burnham",
+                    runnerUpManagerId:
+                      index < 2
+                        ? "caleb-burnham"
+                        : "tyler-laird",
+                    verified: true,
+                    revision: 1,
+                  })
+                ),
+            };
+
+          const titles =
+            buildChampionshipStorylines(
+              championshipHistory,
+              context
+            );
+
+          assert.ok(
+            titles.some(
+              storyline =>
+                storyline.category ===
+                  "championship-drought"
+            )
+          );
+
+          assert.ok(
+            titles.some(
+              storyline =>
+                storyline.category ===
+                  "championship-history"
+            )
+          );
+
+          assert.equal(
+            buildChampionshipStorylines(
+              {
+                ...championshipHistory,
+                championships:
+                  championshipHistory
+                    .championships.slice(1),
+              },
+              context
+            ).length,
+            0
+          );
+
+          const input = {
+            permissions,
+            matchups: [context],
+            sources: {
+              games,
+              currentGames: [currentGame],
+              careerCoverageVerified: false,
+              matchupCoverageVerified: true,
+              championshipHistory,
+            },
+          };
+
+          const candidates =
+            buildHistoricalStorylineCandidates({
+              ...input,
+              mode: "fictional",
+            });
+
+          assert.ok(candidates.length > 0);
+
+          const selected =
+            buildNewsletterHistoricalIntelligence({
+              ...input,
+              mode: "fictional",
+            });
+
+          assert.equal(
+            selected.status,
+            "ready"
+          );
+
+          assert.ok(
+            selected.selectedStorylineCount <= 2
+          );
+
+          const blocked =
+            buildNewsletterHistoricalIntelligence({
+              ...input,
+              mode: "production",
+            });
+
+          assert.equal(
+            blocked.status,
+            "blocked"
+          );
+
+          const empty =
+            buildNewsletterHistoricalIntelligence({
+              ...input,
+              mode: "fictional",
+              sources: {
+                games: [],
+                currentGames: [],
+                careerCoverageVerified: false,
+                matchupCoverageVerified: false,
+              },
+            });
+
+          assert.equal(empty.status, "empty");
+
+          assert.equal(
+            empty.selectedStorylineCount,
+            0
+          );
+
+          console.log(
+            "Newsletter historical adapter tests passed."
+          );
+          TS
+
+          npx --yes tsx \
+            scripts/test-newsletter-historical-adapters-ci.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Newsletter Historical Adapters" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript compatibility: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical matchup calculations: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Rivalry streak calculations: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Championship rematches: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Career milestones: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Championship history: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Incomplete championship coverage: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Consolation exclusion: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate game protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Future result protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Optional historical references: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production authorization protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch 15B.2A.6-A.10: Passed" >> "$GITHUB_STEP_SUMMARY"
