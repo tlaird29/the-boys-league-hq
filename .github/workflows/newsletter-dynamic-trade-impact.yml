@@ -1,0 +1,375 @@
+
+name: Newsletter Dynamic Trade Impact
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-dynamic-trade-impact:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify TypeScript compatibility
+        run: |
+          npx tsc --noEmit
+
+      - name: Test dynamic trade intelligence
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-newsletter-dynamic-trade-impact-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            evaluateDynamicTradeImpact,
+            DYNAMIC_TRADE_IMPACT_POLICY,
+            type DynamicTradeImpactInput,
+            type VerifiedTradeImpactSignal,
+          } from "../lib/newsletter-dynamic-trade-impact";
+
+          import {
+            buildTradeLineupImpactSignals,
+            type TradePlayerLineupEvidence,
+          } from "../lib/newsletter-trade-lineup-evidence";
+
+          import {
+            buildTradeStorylines,
+            NEWSLETTER_TRADE_POLICY,
+            type NewsletterTradeImpact,
+          } from "../lib/newsletter-trade-storylines";
+
+          import type {
+            NewsletterMatchupContext,
+          } from "../lib/newsletter-historical-intelligence";
+
+          const context: NewsletterMatchupContext = {
+            matchupId: "fictional-matchup",
+            managerIds: [
+              "tyler-laird",
+              "caleb-burnham",
+            ],
+            season: 2026,
+            week: 12,
+          };
+
+          const input: DynamicTradeImpactInput = {
+            managerA: "tyler-laird",
+            managerB: "caleb-burnham",
+            season: 2026,
+            completedWeek: 12,
+            evaluatedThroughWeek: 12,
+            pointsReceivedByA: 24,
+            pointsReceivedByB: 20,
+            playersReceivedByA: 1,
+            playersReceivedByB: 1,
+          };
+
+          assert.equal(
+            DYNAMIC_TRADE_IMPACT_POLICY
+              .fixedPointDifferenceRequired,
+            false
+          );
+
+          assert.equal(
+            NEWSLETTER_TRADE_POLICY
+              .mandatoryWaitingPeriod,
+            false
+          );
+
+          assert.equal(
+            NEWSLETTER_TRADE_POLICY
+              .automaticTradeWinner,
+            false
+          );
+
+          const ordinary =
+            evaluateDynamicTradeImpact(input);
+
+          assert.ok(
+            ordinary.significance < 20
+          );
+
+          const lineup: TradePlayerLineupEvidence = {
+            id: "fictional-lineup",
+            tradeId: "fictional-trade",
+            managerId: "tyler-laird",
+            playerId: "fictional-player",
+            playerName: "Fictional Player",
+            season: 2026,
+            week: 12,
+            acquiredBeforeGame: true,
+            started: true,
+            actualPoints: 24,
+            projectedPoints: 10,
+            positionalBaseline: 12,
+            teamScore: 121,
+            opponentScore: 119,
+            final: true,
+            verified: true,
+            revision: 1,
+          };
+
+          const signals =
+            buildTradeLineupImpactSignals(
+              "fictional-trade",
+              [lineup]
+            );
+
+          assert.equal(signals.length, 3);
+
+          assert.ok(
+            signals.some(
+              signal =>
+                signal.factor === "matchup-impact"
+            )
+          );
+
+          assert.ok(
+            signals.some(
+              signal =>
+                signal.factor === "expectations"
+            )
+          );
+
+          assert.ok(
+            signals.some(
+              signal =>
+                signal.factor === "positional-value"
+            )
+          );
+
+          const significant =
+            evaluateDynamicTradeImpact({
+              ...input,
+              signals,
+            });
+
+          assert.ok(
+            significant.significance >= 90
+          );
+
+          assert.equal(
+            significant.scoringOnly,
+            false
+          );
+
+          assert.ok(
+            significant.verifiedSignals.length <= 3
+          );
+
+          assert.equal(
+            buildTradeLineupImpactSignals(
+              "fictional-trade",
+              [{
+                ...lineup,
+                started: false,
+              }]
+            ).length,
+            0
+          );
+
+          assert.equal(
+            buildTradeLineupImpactSignals(
+              "fictional-trade",
+              [{
+                ...lineup,
+                acquiredBeforeGame: false,
+              }]
+            ).length,
+            0
+          );
+
+          assert.equal(
+            buildTradeLineupImpactSignals(
+              "fictional-trade",
+              [lineup, lineup]
+            ).length,
+            0
+          );
+
+          const futureSignal:
+            VerifiedTradeImpactSignal = {
+              ...signals[0],
+              week: 13,
+            };
+
+          assert.equal(
+            evaluateDynamicTradeImpact({
+              ...input,
+              signals: [futureSignal],
+            }).verifiedSignals.length,
+            0
+          );
+
+          assert.equal(
+            evaluateDynamicTradeImpact({
+              ...input,
+              signals: [{
+                ...signals[0],
+                verified: false,
+              }],
+            }).verifiedSignals.length,
+            0
+          );
+
+          const trade: NewsletterTradeImpact = {
+            id: "fictional-trade",
+            season: 2026,
+            completedWeek: 12,
+            evaluatedThroughWeek: 12,
+            managerA: "tyler-laird",
+            managerB: "caleb-burnham",
+            playersReceivedByA: ["Fictional Player"],
+            playersReceivedByB: ["Other Player"],
+            pointsReceivedByA: 24,
+            pointsReceivedByB: 20,
+            completed: true,
+            verified: true,
+            scoringCoverageVerified: true,
+            revision: 1,
+            impactSignals: signals,
+          };
+
+          const immediate =
+            buildTradeStorylines(
+              [trade],
+              context
+            );
+
+          assert.equal(immediate.length, 1);
+
+          assert.ok(
+            immediate[0].importance >= 90
+          );
+
+          assert.equal(
+            buildTradeStorylines(
+              [{
+                ...trade,
+                impactSignals: [],
+              }],
+              context
+            ).length,
+            0
+          );
+
+          assert.equal(
+            buildTradeStorylines(
+              [trade],
+              {
+                ...context,
+                managerIds: [
+                  "tyler-laird",
+                  "cade-burnham",
+                ],
+              }
+            ).length,
+            1
+          );
+
+          assert.equal(
+            buildTradeStorylines(
+              [trade],
+              {
+                ...context,
+                managerIds: [
+                  "lane-lehman",
+                  "cade-burnham",
+                ],
+              }
+            ).length,
+            0
+          );
+
+          assert.equal(
+            buildTradeStorylines(
+              [{
+                ...trade,
+                completedWeek: 13,
+              }],
+              context
+            ).length,
+            0
+          );
+
+          assert.equal(
+            buildTradeStorylines(
+              [{
+                ...trade,
+                verified: false,
+              }],
+              context
+            ).length,
+            0
+          );
+
+          const equalProduction =
+            evaluateDynamicTradeImpact({
+              ...input,
+              pointsReceivedByA: 100,
+              pointsReceivedByB: 100,
+            });
+
+          assert.equal(
+            equalProduction.significance,
+            0
+          );
+
+          const establishedDifference =
+            evaluateDynamicTradeImpact({
+              ...input,
+              completedWeek: 2,
+              pointsReceivedByA: 200,
+              pointsReceivedByB: 50,
+            });
+
+          assert.ok(
+            establishedDifference.significance >
+              ordinary.significance
+          );
+
+          console.log(
+            "Dynamic trade impact tests passed."
+          );
+          TS
+
+          npx --yes tsx \
+            scripts/test-newsletter-dynamic-trade-impact-ci.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Newsletter Dynamic Trade Impact" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Fixed point difference removed: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Mandatory waiting period removed: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Immediate trade significance: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Starting-lineup contribution: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Projection comparison: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Positional baseline comparison: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Matchup impact calculation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Bench player exclusion: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unverified evidence exclusion: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Future evidence exclusion: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Trade relevance protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch 15B.2A.16-A.20: Passed" >> "$GITHUB_STEP_SUMMARY"

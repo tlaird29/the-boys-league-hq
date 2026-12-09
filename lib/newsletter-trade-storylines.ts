@@ -8,6 +8,11 @@ import type {
   NewsletterMatchupContext,
 } from "./newsletter-historical-intelligence";
 
+import {
+  evaluateDynamicTradeImpact,
+  type VerifiedTradeImpactSignal,
+} from "./newsletter-dynamic-trade-impact";
+
 export type NewsletterTradeImpact = {
   id: string;
   season: number;
@@ -23,12 +28,17 @@ export type NewsletterTradeImpact = {
   verified: boolean;
   scoringCoverageVerified: boolean;
   revision: number;
+  impactSignals?:
+    readonly VerifiedTradeImpactSignal[];
 };
 
 export const NEWSLETTER_TRADE_POLICY =
   Object.freeze({
-    minimumCompletedWeeks: 2,
-    minimumPointDifference: 40,
+    fixedPointDifferenceRequired: false,
+    mandatoryWaitingPeriod: false,
+    minimumEditorialSignificance: 20,
+    automaticTradeWinner: false,
+    allowImmediateImpact: true,
   });
 
 function validPlayers(
@@ -55,6 +65,7 @@ export function buildTradeStorylines(
   const counts = new Map<string, number>();
 
   for (const trade of trades) {
+
     counts.set(
       trade.id,
       (counts.get(trade.id) ?? 0) + 1
@@ -81,10 +92,8 @@ export function buildTradeStorylines(
       ) ||
       trade.evaluatedThroughWeek !== context.week ||
       trade.evaluatedThroughWeek > 18 ||
-      trade.evaluatedThroughWeek -
-        trade.completedWeek <
-          NEWSLETTER_TRADE_POLICY
-            .minimumCompletedWeeks ||
+      trade.completedWeek >
+        trade.evaluatedThroughWeek ||
       trade.managerA === trade.managerB ||
       !isActiveManager(trade.managerA) ||
       !isActiveManager(trade.managerB) ||
@@ -96,27 +105,40 @@ export function buildTradeStorylines(
       continue;
     }
 
-    if (
-      !context.managerIds.includes(
-        trade.managerA
-      ) ||
-      !context.managerIds.includes(
-        trade.managerB
-      )
-    ) {
+    const relevantManagers = [
+      trade.managerA,
+      trade.managerB,
+    ].filter(managerId =>
+      context.managerIds.includes(managerId)
+    );
+
+    if (!relevantManagers.length) {
       continue;
     }
 
-    const difference =
-      Math.abs(
-        trade.pointsReceivedByA -
-        trade.pointsReceivedByB
-      );
+    const impact =
+      evaluateDynamicTradeImpact({
+        managerA: trade.managerA,
+        managerB: trade.managerB,
+        season: trade.season,
+        completedWeek: trade.completedWeek,
+        evaluatedThroughWeek:
+          trade.evaluatedThroughWeek,
+        pointsReceivedByA:
+          trade.pointsReceivedByA,
+        pointsReceivedByB:
+          trade.pointsReceivedByB,
+        playersReceivedByA:
+          trade.playersReceivedByA.length,
+        playersReceivedByB:
+          trade.playersReceivedByB.length,
+        signals: trade.impactSignals,
+      });
 
     if (
-      difference <
+      impact.significance <
         NEWSLETTER_TRADE_POLICY
-          .minimumPointDifference
+          .minimumEditorialSignificance
     ) {
       continue;
     }
@@ -134,14 +156,25 @@ export function buildTradeStorylines(
     const key =
       `trade-impact:${trade.season}:${trade.id}`;
 
-    const fact =
+    const scoringFact =
       `Following their Week ${trade.completedWeek} ` +
       `trade, players received by ${trade.managerA} ` +
       `scored ${pointsA} fantasy points and players ` +
       `received by ${trade.managerB} scored ` +
-      `${pointsB} through Week ${context.week}. ` +
-      `These are player scoring totals, not proof ` +
-      `of lineup contribution or overall trade value.`;
+      `${pointsB} through Week ${context.week}.`;
+
+    const strongestSignal =
+      impact.verifiedSignals[0];
+
+    const fact = strongestSignal
+      ? `${scoringFact} ${strongestSignal.description}`
+      : `${scoringFact} These are player scoring ` +
+        `totals, not proof of lineup contribution ` +
+        `or overall trade value.`;
+
+    if (fact.length > 500) {
+      continue;
+    }
 
     storylines.push({
       id: `${key}:${context.week}`,
@@ -160,7 +193,10 @@ export function buildTradeStorylines(
         verified: true,
       },
       importance:
-        Math.min(90, 50 + difference / 2),
+        Math.min(
+          100,
+          35 + impact.significance * 0.65
+        ),
       storylineKey: key,
     });
   }

@@ -320,18 +320,48 @@ jobs:
             buildTradeStorylines(
               [{
                 ...trade,
-                completedWeek: 11,
+                evaluatedThroughWeek: 13,
               }],
               context
             ).length,
             0
           );
 
+          const immediateTrade:
+            NewsletterTradeImpact = {
+              ...trade,
+              completedWeek: 12,
+              pointsReceivedByA: 24,
+              pointsReceivedByB: 20,
+              impactSignals: [{
+                factor: "matchup-impact",
+                managerId: "tyler-laird",
+                description:
+                  "The acquired player contributed " +
+                  "24 starting-lineup points in " +
+                  "a narrow victory.",
+                significance: 95,
+                verified: true,
+                recordId: "fictional-lineup-impact",
+                revision: 1,
+                season: 2026,
+                week: 12,
+              }],
+            };
+
+          assert.equal(
+            buildTradeStorylines(
+              [immediateTrade],
+              context
+            ).length,
+            1
+          );
+
           assert.equal(
             buildTradeStorylines(
               [{
-                ...trade,
-                evaluatedThroughWeek: 13,
+                ...immediateTrade,
+                impactSignals: [],
               }],
               context
             ).length,
@@ -442,14 +472,11 @@ jobs:
         run: |
           echo "## Expanded Historical Storylines" >> "$GITHUB_STEP_SUMMARY"
           echo "- TypeScript compatibility: Passed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Record-breaking performances: Passed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Near-record performances: Passed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Tied scoring records: Passed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Weekly scoring comparison: Passed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Trophy milestones: Passed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Consecutive trophies: Passed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Historical trade impact: Passed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Missing coverage protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Scoring record regression tests: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Trophy history regression tests: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Dynamic trade significance: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Immediate trade impact: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Low-significance trade exclusion: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical adapter integration: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Optional historical references: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Production authorization protection: Passed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Batch 15B.2A.11-A.15: Passed" >> "$GITHUB_STEP_SUMMARY"
