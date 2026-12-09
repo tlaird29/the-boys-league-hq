@@ -1,0 +1,348 @@
+
+name: BLTI Unified Snapshot Storage
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-storage:
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: blti_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGPASSWORD: postgres
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Prepare isolated database
+        run: |
+          psql -h localhost -U postgres \
+            -d blti_test \
+            -v ON_ERROR_STOP=1 <<'SQL'
+          create role anon;
+          create role authenticated;
+          create role service_role bypassrls;
+          SQL
+
+      - name: Apply snapshot migration
+        run: |
+          psql -h localhost -U postgres \
+            -d blti_test \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612090012_blti_unified_snapshots.sql
+
+      - name: Verify database safeguards
+        run: |
+          psql -h localhost -U postgres \
+            -d blti_test \
+            -v ON_ERROR_STOP=1 <<'SQL'
+
+          do $$
+          begin
+            if has_table_privilege(
+              'anon',
+              'public.blti_unified_snapshots',
+              'SELECT'
+            ) then
+              raise exception 'Anonymous access enabled';
+            end if;
+
+            if has_table_privilege(
+              'authenticated',
+              'public.blti_unified_snapshots',
+              'SELECT'
+            ) then
+              raise exception 'User access enabled';
+            end if;
+
+            if not has_table_privilege(
+              'service_role',
+              'public.blti_unified_snapshots',
+              'SELECT'
+            ) then
+              raise exception 'Server read access missing';
+            end if;
+
+            if not has_table_privilege(
+              'service_role',
+              'public.blti_unified_snapshots',
+              'INSERT'
+            ) then
+              raise exception 'Server insert access missing';
+            end if;
+
+            if has_table_privilege(
+              'service_role',
+              'public.blti_unified_snapshots',
+              'UPDATE'
+            ) then
+              raise exception 'Snapshot mutation enabled';
+            end if;
+
+            if has_table_privilege(
+              'service_role',
+              'public.blti_unified_snapshots',
+              'DELETE'
+            ) then
+              raise exception 'Snapshot deletion enabled';
+            end if;
+
+            if not exists (
+              select 1
+              from pg_class
+              where oid =
+                'public.blti_unified_snapshots'::regclass
+              and relrowsecurity
+            ) then
+              raise exception 'RLS is disabled';
+            end if;
+          end
+          $$;
+
+          SQL
+
+      - name: Verify snapshot integrity
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-storage-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            hashBltiSnapshot,
+            prepareBltiSnapshotRecord,
+            verifyBltiStoredSnapshot,
+          } from "../lib/blti-unified-snapshot-integrity";
+
+          import type {
+            BltiUnifiedSnapshot,
+          } from "../lib/blti-unified-snapshot";
+
+          import {
+            BLTI_DEFAULT_LINEUP,
+          } from "../lib/blti-full-lineup";
+
+          const now =
+            Date.parse("2026-12-09T12:00:00Z");
+
+          const snapshot: BltiUnifiedSnapshot = {
+            snapshotId: "storage-fixture",
+            season: 2026,
+            leagueKey: "fixture-league",
+            throughWeek: 13,
+
+            calculatedAt:
+              new Date(now - 3600000)
+                .toISOString(),
+
+            sourceAuthorized: true,
+            publicationAuthorized: true,
+            historicalCalibrationVerified: false,
+            rosterOwnershipVerified: true,
+            lineupSettingsVerified: true,
+            waiverPoolVerified: true,
+
+            lineupSettings:
+              BLTI_DEFAULT_LINEUP,
+
+            waiverPlayerIds: [],
+
+            teams: Array.from(
+              { length: 10 },
+              (_, index) => ({
+                id: `team-${index}`,
+                name: `Fixture Team ${index}`,
+                playerIds: [`player-${index}`],
+              })
+            ),
+
+            players: Array.from(
+              { length: 10 },
+              (_, index) => ({
+                id: `player-${index}`,
+                name: `Fixture Player ${index}`,
+                team: "FIX",
+                position: "RB",
+                season: 2026,
+                grade: 60,
+                projectedPointsPerGame: 15,
+                classification: "Fixture",
+                confidence: "corroborated",
+              })
+            ),
+          };
+
+          const authorization =
+            "fixture-authorization";
+
+          const record =
+            prepareBltiSnapshotRecord(
+              snapshot,
+              authorization,
+              now
+            );
+
+          const verify = (
+            candidate = record,
+            season = 2026,
+            league = "fixture-league",
+            reference = authorization,
+            time = now
+          ) =>
+            verifyBltiStoredSnapshot(
+              candidate,
+              season,
+              league,
+              reference,
+              time
+            );
+
+          assert.deepEqual(
+            verify(),
+            snapshot
+          );
+
+          assert.equal(
+            hashBltiSnapshot({ a: 1, b: 2 }),
+            hashBltiSnapshot({ b: 2, a: 1 })
+          );
+
+          assert.equal(
+            verify({
+              ...record,
+              payload_hash: "0".repeat(64),
+            }),
+            null
+          );
+
+          assert.equal(
+            verify({
+              ...record,
+              payload: {
+                ...snapshot,
+                players: snapshot.players.map(
+                  player => ({
+                    ...player,
+                    grade: 99,
+                  })
+                ),
+              },
+            }),
+            null
+          );
+
+          assert.equal(
+            verify(record, 2027),
+            null
+          );
+
+          assert.equal(
+            verify(record, 2026, "wrong-league"),
+            null
+          );
+
+          assert.equal(
+            verify(
+              record,
+              2026,
+              "fixture-league",
+              "wrong-authorization"
+            ),
+            null
+          );
+
+          assert.equal(
+            verify({
+              ...record,
+              formula_version: "1.0.0",
+            }),
+            null
+          );
+
+          assert.equal(
+            verify(
+              record,
+              2026,
+              "fixture-league",
+              authorization,
+              now + 72 * 3600000
+            ),
+            null
+          );
+
+          assert.equal(
+            verify({
+              ...record,
+              through_week: 12,
+            }),
+            null
+          );
+
+          assert.throws(() =>
+            prepareBltiSnapshotRecord(
+              {
+                ...snapshot,
+                sourceAuthorized: false,
+              },
+              authorization,
+              now
+            )
+          );
+
+          assert.throws(() =>
+            prepareBltiSnapshotRecord(
+              snapshot,
+              "",
+              now
+            )
+          );
+
+          console.log(
+            "PASS: Snapshot integrity and isolation"
+          );
+          TS
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-blti-storage-ci.ts
+
+      - name: Verify production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-anon-key
+        run: npm run build
