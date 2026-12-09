@@ -257,8 +257,7 @@ export async function GET(
 
     aiRequests: 0,
 
-    emailsSent:
-      delivery.emailsAccepted,
+    emailsSent: 0,
 
     databaseWrites: 0,
 
