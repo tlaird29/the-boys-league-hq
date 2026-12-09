@@ -195,6 +195,11 @@ jobs:
             category: "record-broken",
             season: 2026,
             week: 12,
+            fact: "Fictional new scoring record test fixture.",
+            evidence: {
+              ...base.evidence,
+              recordId: "fixture-record",
+            },
             importance: 100,
             storylineKey: "fictional-record",
           };
@@ -305,7 +310,7 @@ jobs:
             "empty"
           );
 
-          const duplicateStoryline =
+          const duplicateMatchup =
             buildHistoricalNewsletterContext({
               ...input,
               mode: "fictional",
@@ -320,7 +325,55 @@ jobs:
             });
 
           assert.equal(
-            duplicateStoryline.selectedStorylineCount,
+            duplicateMatchup.status,
+            "empty"
+          );
+
+          assert.equal(
+            duplicateMatchup.selectedStorylineCount,
+            0
+          );
+
+          const duplicateFact =
+            buildHistoricalNewsletterContext({
+              ...input,
+              mode: "fictional",
+              candidates: [
+                base,
+                {
+                  ...base,
+                  id: "fictional-duplicate-fact",
+                  storylineKey:
+                    "fictional-duplicate-fact",
+                },
+              ],
+            });
+
+          assert.equal(
+            duplicateFact.selectedStorylineCount,
+            1
+          );
+
+          const normalizedDuplicateFact =
+            buildHistoricalNewsletterContext({
+              ...input,
+              mode: "fictional",
+              candidates: [
+                base,
+                {
+                  ...base,
+                  id: "fictional-normalized-duplicate",
+                  storylineKey:
+                    "fictional-normalized-duplicate",
+                  fact:
+                    "  FICTIONAL  RIVALRY TEST FIXTURE.  ",
+                },
+              ],
+            });
+
+          assert.equal(
+            normalizedDuplicateFact
+              .selectedStorylineCount,
             1
           );
 
@@ -330,6 +383,12 @@ jobs:
               (_, index): HistoricalStoryline => ({
                 ...base,
                 id: `fictional-${index}`,
+                fact:
+                  `Distinct fictional storyline ${index}.`,
+                evidence: {
+                  ...base.evidence,
+                  recordId: `fixture-${index}`,
+                },
                 storylineKey: `fictional-${index}`,
               })
             );
@@ -344,6 +403,79 @@ jobs:
           assert.equal(
             limited.selectedStorylineCount,
             2
+          );
+
+          const leagueManagers = [
+            "tyler-laird",
+            "caleb-burnham",
+            "cade-burnham",
+            "lane-lehman",
+            "braden-riley",
+            "tyler-gay",
+            "hunter-crownover",
+            "hunter-kovick",
+            "kyler-landa",
+            "cody-carpenter",
+          ];
+
+          const leagueMatchups:
+            NewsletterMatchupContext[] =
+              Array.from(
+                { length: 5 },
+                (_, index) => ({
+                  ...matchup,
+                  matchupId:
+                    `fictional-league-matchup-${index}`,
+                  managerIds:
+                    leagueManagers.slice(
+                      index * 2,
+                      index * 2 + 2
+                    ),
+                })
+              );
+
+          const leagueCandidates:
+            HistoricalStoryline[] =
+              leagueMatchups.flatMap(
+                (game, index) =>
+                  Array.from(
+                    { length: 3 },
+                    (_, candidateIndex) => ({
+                      ...base,
+                      id:
+                        `league-${index}-${candidateIndex}`,
+                      managerIds: game.managerIds,
+                      fact:
+                        `Distinct fictional matchup ${index} ` +
+                        `storyline ${candidateIndex}.`,
+                      evidence: {
+                        ...base.evidence,
+                        recordId:
+                          `league-record-${index}-${candidateIndex}`,
+                      },
+                      storylineKey:
+                        `league-${index}-${candidateIndex}`,
+                    })
+                  )
+              );
+
+          const leagueLimited =
+            buildHistoricalNewsletterContext({
+              ...input,
+              mode: "fictional",
+              matchups: leagueMatchups,
+              candidates: leagueCandidates,
+            });
+
+          assert.equal(
+            leagueLimited.selectedStorylineCount,
+            8
+          );
+
+          assert.ok(
+            leagueLimited.matchups.every(
+              game => game.storylines.length <= 2
+            )
           );
 
           console.log(
@@ -365,6 +497,10 @@ jobs:
           echo "- Historical relevance ranking: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Storyline repetition cooldown: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Newly broken record exception: Passed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Newsletter storyline deduplication: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate matchup rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate fact rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Normalized fact deduplication: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Two-storyline matchup maximum: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Eight-storyline newsletter maximum: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Production authorization protection: Passed" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Batch 15B.2A.1-A.5: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch 15B.2A.1-A.5 regression: Passed" >> "$GITHUB_STEP_SUMMARY"
