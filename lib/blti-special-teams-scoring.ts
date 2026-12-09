@@ -102,10 +102,9 @@ function scoreCategories<T extends object>(
 
   let points = 0;
 
-  for (
-    const key of Object.keys(scoring)
-      as (keyof T)[]
-  ) {
+  const keys = Object.keys(scoring) as (keyof T)[];
+
+  for (const key of keys) {
 
     const coefficient = scoring[key];
 
