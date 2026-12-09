@@ -1,0 +1,449 @@
+
+name: BLTI Unified Automatic Refresh
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-refresh:
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify provider and refresh safeguards
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-refresh-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            BLTI_PROVIDER_REGISTRY,
+            authorizedBltiProvider,
+            countIndependentBltiProviders,
+            getBltiProviderReadiness,
+            type BltiProvider,
+          } from "../lib/blti-provider-registry";
+
+          import {
+            evaluateBltiRefreshSchedule,
+            getBltiLocalDate,
+            type BltiRefreshCalendar,
+          } from "../lib/blti-unified-refresh-schedule";
+
+          import {
+            coordinateBltiRefresh,
+            type BltiRefreshDependencies,
+          } from "../lib/blti-unified-refresh-coordinator";
+
+          import {
+            buildBltiUnifiedSnapshot,
+            type BltiUnifiedCalculation,
+            type BltiLeagueSnapshotEvidence,
+          } from "../lib/blti-unified-snapshot-builder";
+
+          import {
+            BLTI_DEFAULT_LINEUP,
+          } from "../lib/blti-full-lineup";
+
+          async function main() {
+            const now =
+              new Date("2026-12-09T16:00:00Z");
+
+            assert.equal(
+              getBltiProviderReadiness().ready,
+              false
+            );
+
+            assert.equal(
+              authorizedBltiProvider(
+                "yahoo",
+                "league"
+              ),
+              null
+            );
+
+            const provider: BltiProvider = {
+              id: "fixture-a",
+              name: "Fixture A",
+              independenceGroup: "fixture-group",
+              categories: ["market"],
+              accessAuthorized: true,
+              retentionAuthorized: true,
+              publicationAuthorized: true,
+              authorizationReference: "fixture",
+            };
+
+            const duplicate: BltiProvider = {
+              ...provider,
+              id: "fixture-b",
+            };
+
+            assert.equal(
+              countIndependentBltiProviders(
+                ["fixture-a", "fixture-b"],
+                "market",
+                [provider, duplicate]
+              ),
+              1
+            );
+
+            assert.equal(
+              authorizedBltiProvider(
+                "fixture-a",
+                "projection",
+                [provider]
+              ),
+              null
+            );
+
+            assert.equal(
+              authorizedBltiProvider(
+                "fixture-a",
+                "market",
+                [provider, provider]
+              ),
+              null
+            );
+
+            assert.equal(
+              authorizedBltiProvider(
+                "fixture-a",
+                "market",
+                [{
+                  ...provider,
+                  retentionAuthorized: false,
+                }]
+              ),
+              null
+            );
+
+            const calendar: BltiRefreshCalendar = {
+              season: 2026,
+              phase: "regular-season",
+              verified: true,
+              throughWeek: 13,
+              finalWeek: 17,
+            };
+
+            assert.equal(
+              evaluateBltiRefreshSchedule(
+                calendar,
+                null,
+                now
+              ).due,
+              true
+            );
+
+            assert.equal(
+              evaluateBltiRefreshSchedule(
+                calendar,
+                now.toISOString(),
+                now
+              ).due,
+              false
+            );
+
+            assert.equal(
+              evaluateBltiRefreshSchedule(
+                {
+                  ...calendar,
+                  verified: false,
+                },
+                null,
+                now
+              ).due,
+              false
+            );
+
+            assert.equal(
+              evaluateBltiRefreshSchedule(
+                {
+                  ...calendar,
+                  phase: "completed",
+                },
+                null,
+                now
+              ).due,
+              false
+            );
+
+            const offseason = {
+              ...calendar,
+              season: 2027,
+              phase: "offseason" as const,
+              throughWeek: 0,
+            };
+
+            assert.equal(
+              evaluateBltiRefreshSchedule(
+                offseason,
+                null,
+                new Date("2027-06-02T16:00:00Z")
+              ).due,
+              true
+            );
+
+            assert.equal(
+              evaluateBltiRefreshSchedule(
+                offseason,
+                null,
+                new Date("2027-06-03T16:00:00Z")
+              ).due,
+              false
+            );
+
+            assert.equal(
+              getBltiLocalDate(
+                new Date("2026-12-09T02:00:00Z")
+              ).date,
+              "2026-12-08"
+            );
+
+            const players =
+              Array.from(
+                { length: 11 },
+                (_, index) => ({
+                  id: `player-${index}`,
+                  name: `Fixture Player ${index}`,
+                  team: "FIX",
+                  position: "RB" as const,
+                  season: 2026,
+                  grade: 50,
+                  projectedPointsPerGame: 15,
+                  classification: "Fixture",
+                  confidence: "corroborated" as const,
+                })
+              );
+
+            const calculation:
+              BltiUnifiedCalculation = {
+                status: "calculated",
+                season: 2026,
+                leagueKey: "fixture-league",
+                throughWeek: 13,
+                calculatedAt: now.toISOString(),
+                players,
+                eligiblePlayers: 11,
+                valuedPlayers: 11,
+                unresolvedPlayers: 0,
+                positionCounts: {
+                  QB: 0,
+                  RB: 11,
+                  WR: 0,
+                  TE: 0,
+                  K: 0,
+                  DEF: 0,
+                },
+                issues: [],
+                databaseWrites: 0,
+                historicalCalibrationVerified: false,
+                officialRulingsEnabled: false,
+              };
+
+            const evidence:
+              BltiLeagueSnapshotEvidence = {
+                season: 2026,
+                leagueKey: "fixture-league",
+                throughWeek: 13,
+                capturedAt: now.toISOString(),
+                sourceAuthorized: true,
+                publicationAuthorized: true,
+                rosterOwnershipVerified: true,
+                lineupSettingsVerified: true,
+                waiverPoolVerified: true,
+
+                teams: Array.from(
+                  { length: 10 },
+                  (_, index) => ({
+                    id: `team-${index}`,
+                    name: `Fixture Team ${index}`,
+                    playerIds: [`player-${index}`],
+                  })
+                ),
+
+                waiverPlayerIds: ["player-10"],
+                lineupSettings: BLTI_DEFAULT_LINEUP,
+              };
+
+            assert.equal(
+              buildBltiUnifiedSnapshot(
+                calculation,
+                evidence,
+                now.getTime()
+              ).status,
+              "ready"
+            );
+
+            assert.equal(
+              buildBltiUnifiedSnapshot(
+                calculation,
+                {
+                  ...evidence,
+                  waiverPlayerIds: [],
+                },
+                now.getTime()
+              ).status,
+              "blocked"
+            );
+
+            assert.equal(
+              buildBltiUnifiedSnapshot(
+                calculation,
+                {
+                  ...evidence,
+                  season: 2027,
+                },
+                now.getTime()
+              ).status,
+              "blocked"
+            );
+
+            assert.equal(
+              buildBltiUnifiedSnapshot(
+                calculation,
+                {
+                  ...evidence,
+                  throughWeek: 12,
+                },
+                now.getTime()
+              ).status,
+              "blocked"
+            );
+
+            let calls = 0;
+
+            const dependencies:
+              BltiRefreshDependencies = {
+                executionEnabled: false,
+                storageAuthorized: false,
+                calendar,
+                lastSuccessfulRefresh: null,
+
+                claim: async () => {
+                  calls++;
+                  return true;
+                },
+
+                loadCandidate: async () => {
+                  calls++;
+                  throw new Error(
+                    "Unauthorized retrieval"
+                  );
+                },
+
+                storeSnapshot: async () => {
+                  calls++;
+                  return {
+                    status: "stored",
+                    databaseWrites: 1,
+                  };
+                },
+
+                finish: async () => {
+                  calls++;
+                },
+              };
+
+            const disabled =
+              await coordinateBltiRefresh(
+                dependencies,
+                now
+              );
+
+            assert.equal(
+              disabled.status,
+              "blocked"
+            );
+
+            assert.equal(calls, 0);
+
+            const unauthorized =
+              await coordinateBltiRefresh(
+                {
+                  ...dependencies,
+                  executionEnabled: true,
+                  storageAuthorized: true,
+                  registry: BLTI_PROVIDER_REGISTRY,
+                },
+                now
+              );
+
+            assert.equal(
+              unauthorized.status,
+              "blocked"
+            );
+
+            assert.equal(calls, 0);
+
+            assert.equal(
+              unauthorized.databaseWrites,
+              0
+            );
+
+            assert.equal(
+              unauthorized.officialRulingsEnabled,
+              false
+            );
+
+            console.log(
+              "PASS: Provider authorization"
+            );
+
+            console.log(
+              "PASS: Source independence"
+            );
+
+            console.log(
+              "PASS: Refresh scheduling"
+            );
+
+            console.log(
+              "PASS: Complete snapshot generation"
+            );
+
+            console.log(
+              "PASS: Season isolation"
+            );
+
+            console.log(
+              "PASS: Unauthorized retrieval prevention"
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-blti-refresh-ci.ts
+
+      - name: Verify production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-anon-key
+        run: npm run build
