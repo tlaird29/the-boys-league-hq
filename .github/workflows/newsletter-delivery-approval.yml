@@ -1,0 +1,434 @@
+
+name: Newsletter Delivery and Approval
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-newsletter-delivery-approval:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify delivery and approval
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-newsletter-delivery-ci.ts <<'TS'
+
+          import assert from "node:assert/strict";
+
+          import {
+            newsletterDeliveryKey,
+            newsletterApprovalUrl,
+            validNewsletterDeliveryIdentity,
+            sameNewsletterDeliveryIdentity,
+            type NewsletterDeliveryIdentity,
+          } from "../lib/newsletter-delivery-identity";
+
+          import {
+            buildNewsletterApprovalEmail,
+          } from "../lib/newsletter-approval-email";
+
+          import {
+            ARTICLE_SECTION_IDS,
+          } from "../lib/newsletter-article-generation";
+
+          import {
+            evaluateNewsletterPublicationReadiness,
+            emptyNewsletterPublicationEvidence,
+            type NewsletterPublicationEvidence,
+          } from "../lib/newsletter-publication-readiness";
+
+          const identity: NewsletterDeliveryIdentity = {
+
+            year: 2026,
+
+            week: 12,
+
+            draftId: "fictional-draft",
+
+            revision: "a".repeat(64),
+          };
+
+          const revised = {
+
+            ...identity,
+
+            revision: "b".repeat(64),
+          };
+
+          assert.equal(
+            validNewsletterDeliveryIdentity(
+              identity
+            ),
+            true
+          );
+
+          assert.equal(
+            validNewsletterDeliveryIdentity({
+              ...identity,
+              revision: "new",
+            }),
+            false
+          );
+
+          assert.equal(
+            validNewsletterDeliveryIdentity({
+              ...identity,
+              week: 0,
+            }),
+            false
+          );
+
+          assert.equal(
+            validNewsletterDeliveryIdentity({
+              ...identity,
+              draftId: "",
+            }),
+            false
+          );
+
+          assert.equal(
+            newsletterDeliveryKey(identity),
+            newsletterDeliveryKey({
+              ...identity,
+            })
+          );
+
+          assert.notEqual(
+            newsletterDeliveryKey(identity),
+            newsletterDeliveryKey(revised)
+          );
+
+          assert.notEqual(
+            newsletterDeliveryKey(identity),
+            newsletterDeliveryKey({
+              ...identity,
+              week: 13,
+            })
+          );
+
+          assert.equal(
+            sameNewsletterDeliveryIdentity(
+              identity,
+              revised
+            ),
+            false
+          );
+
+          const url = new URL(
+            newsletterApprovalUrl(identity)
+          );
+
+          assert.equal(
+            url.hostname,
+            "the-boys-league-hq.vercel.app"
+          );
+
+          assert.equal(
+            url.pathname,
+            "/commissioner/newsletters"
+          );
+
+          assert.equal(
+            url.searchParams.get("year"),
+            "2026"
+          );
+
+          assert.equal(
+            url.searchParams.get("week"),
+            "12"
+          );
+
+          assert.equal(
+            url.searchParams.get("revision"),
+            identity.revision
+          );
+
+          const sections =
+            ARTICLE_SECTION_IDS.map(
+              (id, index) => ({
+
+                id,
+
+                title:
+                  index === 0
+                    ? "Fictional Weekly Edition"
+                    : "",
+
+                body:
+                  index === 7
+                    ? "Another fictional week is officially complete. ICE TF UP! 🏈"
+                    : "This fictional article contains sample commentary for testing only.",
+              })
+            );
+
+          sections[1].body =
+            "Fictional commentary with <script>alert('test')</script> included for HTML escaping verification.";
+
+          const email =
+            buildNewsletterApprovalEmail(
+              identity,
+              sections
+            );
+
+          assert.ok(
+            email.subject.includes(
+              "Commissioner Approval Required"
+            )
+          );
+
+          assert.ok(
+            email.html.includes(
+              "REVIEW NEWSLETTER"
+            )
+          );
+
+          assert.ok(
+            email.html.includes(
+              "&lt;script&gt;"
+            )
+          );
+
+          assert.equal(
+            email.html.includes(
+              "<script>"
+            ),
+            false
+          );
+
+          assert.ok(
+            email.text.includes(
+              "ICE TF UP! 🏈"
+            )
+          );
+
+          assert.equal(
+            email.idempotencyKey,
+            newsletterDeliveryKey(identity)
+          );
+
+          assert.throws(
+            () =>
+              buildNewsletterApprovalEmail(
+                identity,
+                []
+              )
+          );
+
+          const empty =
+            evaluateNewsletterPublicationReadiness(
+              emptyNewsletterPublicationEvidence()
+            );
+
+          assert.equal(
+            empty.deliveryReady,
+            false
+          );
+
+          assert.equal(
+            empty.publicationReady,
+            false
+          );
+
+          const complete:
+            NewsletterPublicationEvidence = {
+
+              currentDraft: identity,
+
+              verifiedDraft: identity,
+
+              deliveredDraft: identity,
+
+              approvedDraft: identity,
+
+              sourceVerified: true,
+
+              articleValidated: true,
+
+              scoringFinal: true,
+
+              commissionerAuthenticated: true,
+
+              approvalRecorded: true,
+
+              deliveryAuthorized: true,
+
+              publicationAuthorized: true,
+            };
+
+          const ready =
+            evaluateNewsletterPublicationReadiness(
+              complete
+            );
+
+          assert.equal(
+            ready.deliveryReady,
+            true
+          );
+
+          assert.equal(
+            ready.approvalReady,
+            true
+          );
+
+          assert.equal(
+            ready.publicationReady,
+            true
+          );
+
+          assert.equal(
+            ready.automaticExecutionEnabled,
+            false
+          );
+
+          assert.equal(
+            ready.published,
+            false
+          );
+
+          const edited =
+            evaluateNewsletterPublicationReadiness({
+              ...complete,
+              currentDraft: revised,
+            });
+
+          assert.equal(
+            edited.deliveryReady,
+            false
+          );
+
+          assert.equal(
+            edited.publicationReady,
+            false
+          );
+
+          assert.equal(
+            edited.requiresNewApproval,
+            true
+          );
+
+          const oldApproval =
+            evaluateNewsletterPublicationReadiness({
+              ...complete,
+              currentDraft: revised,
+              verifiedDraft: revised,
+              deliveredDraft: revised,
+            });
+
+          assert.equal(
+            oldApproval.approvalReady,
+            true
+          );
+
+          assert.equal(
+            oldApproval.publicationReady,
+            false
+          );
+
+          const unauthorized =
+            evaluateNewsletterPublicationReadiness({
+              ...complete,
+              publicationAuthorized: false,
+            });
+
+          assert.equal(
+            unauthorized.publicationReady,
+            false
+          );
+
+          const undelivered =
+            evaluateNewsletterPublicationReadiness({
+              ...complete,
+              deliveredDraft: null,
+            });
+
+          assert.equal(
+            undelivered.approvalReady,
+            false
+          );
+
+          assert.equal(
+            undelivered.publicationReady,
+            false
+          );
+
+          const unauthenticated =
+            evaluateNewsletterPublicationReadiness({
+              ...complete,
+              commissionerAuthenticated: false,
+            });
+
+          assert.equal(
+            unauthenticated.publicationReady,
+            false
+          );
+
+          const unfinished =
+            evaluateNewsletterPublicationReadiness({
+              ...complete,
+              scoringFinal: false,
+            });
+
+          assert.equal(
+            unfinished.deliveryReady,
+            false
+          );
+
+          assert.equal(
+            unfinished.publicationReady,
+            false
+          );
+
+          assert.equal(
+            unfinished.preservePreviousPublishedEdition,
+            true
+          );
+
+          console.log(
+            "Newsletter delivery and approval tests passed."
+          );
+
+          TS
+
+          npx --yes tsx \
+            scripts/test-newsletter-delivery-ci.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Newsletter Delivery and Approval" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Revision-specific delivery keys: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commissioner approval links: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Email formatting and escaping: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Verified revision matching: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Delivered revision matching: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Outdated approval rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commissioner authentication requirement: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication authorization requirement: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Previous edition preservation policy: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Emails sent during tests: 0" >> "$GITHUB_STEP_SUMMARY"
