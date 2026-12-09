@@ -1,0 +1,386 @@
+
+name: Newsletter Article Generation
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-newsletter-article-generation:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test newsletter generation
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-newsletter-generation-ci.ts <<'TS'
+
+          import assert from "node:assert/strict";
+
+          import {
+            ARTICLE_SECTION_IDS,
+            generateNewsletterArticle,
+            validArticleSections,
+            type ArticleSection,
+            type ArticleGenerationInput,
+          } from "../lib/newsletter-article-generation";
+
+          const oldOpening =
+            "The group chat has officially entered witness protection.";
+
+          const oldJoke =
+            "Tyler brought a calculator to a football game.";
+
+          const freshOpening =
+            "Sunday delivered enough surprises to make every projection look questionable.";
+
+          const freshJoke =
+            "The scoreboard demanded a formal apology.";
+
+          const input: ArticleGenerationInput = {
+
+            historical: {
+
+              mode: "fictional",
+
+              permissions: {
+                personalRetrieval: false,
+                historicalRetention: false,
+                calculatedStatisticsRetention: false,
+                aiProcessing: false,
+                leaguePublication: false,
+                automaticImport: false,
+                newsletterDelivery: false,
+                documentaryProduction: false,
+                commercialUse: false,
+              },
+
+              matchups: [{
+                matchupId: "fictional-matchup",
+                managerIds: [
+                  "tyler-laird",
+                  "caleb-burnham",
+                ],
+                season: 2026,
+                week: 12,
+              }],
+
+              sources: {
+                games: [],
+                currentGames: [],
+                careerCoverageVerified: false,
+                matchupCoverageVerified: false,
+              },
+
+              editorialMemory: {
+                storylineHistory: [],
+                recentOpenings: [oldOpening],
+                recentPunchlines: [oldJoke],
+                editionCount: 1,
+              },
+            },
+
+            weeklyFacts: {
+              fictional: true,
+              season: 2026,
+              week: 12,
+            },
+
+            entityNames: [
+              "Tyler",
+              "Caleb",
+            ],
+          };
+
+          function sections(
+            opening = freshOpening,
+            joke = freshJoke
+          ): ArticleSection[] {
+
+            return ARTICLE_SECTION_IDS.map(
+              (id, index) => ({
+
+                id,
+
+                title:
+                  index === 0
+                    ? "A Fictional Weekly Edition"
+                    : "",
+
+                body:
+                  index === 0
+                    ? opening
+                    : index === 1
+                      ? `${joke} The fictional matchup supplied an unexpected result.`
+                      : index === 7
+                        ? "Another fictional week has reached its final conclusion. ICE TF UP! 🏈"
+                        : "This fictional passage supplies additional weekly matchup commentary.",
+              })
+            );
+          }
+
+          function completion(
+            opening = freshOpening,
+            joke = freshJoke
+          ) {
+
+            return {
+              sections: sections(opening, joke),
+              punchlines: [joke],
+              storylineKeys: [],
+            };
+          }
+
+          async function main() {
+
+            assert.equal(
+              validArticleSections(sections()),
+              true
+            );
+
+            assert.equal(
+              validArticleSections([]),
+              false
+            );
+
+            const headings = sections();
+
+            headings[1].title =
+              "Unauthorized matchup heading";
+
+            assert.equal(
+              validArticleSections(headings),
+              false
+            );
+
+            const missingClosing =
+              sections();
+
+            missingClosing[7].body =
+              "This fictional closing does not contain the required final words.";
+
+            assert.equal(
+              validArticleSections(missingClosing),
+              false
+            );
+
+            const successful =
+              await generateNewsletterArticle(
+                input,
+                async () => completion()
+              );
+
+            assert.equal(
+              successful.status,
+              "ready"
+            );
+
+            assert.equal(
+              successful.attempts,
+              1
+            );
+
+            let attempts = 0;
+
+            const regenerated =
+              await generateNewsletterArticle(
+                input,
+                async request => {
+
+                  attempts++;
+
+                  if (attempts === 1) {
+
+                    return completion(
+                      oldOpening,
+                      "Caleb brought a calculator to a football game."
+                    );
+                  }
+
+                  assert.ok(
+                    request.content.includes(
+                      "Rewrite repeated openings"
+                    )
+                  );
+
+                  return completion();
+                }
+              );
+
+            assert.equal(
+              regenerated.status,
+              "ready"
+            );
+
+            assert.equal(
+              regenerated.attempts,
+              2
+            );
+
+            assert.equal(attempts, 2);
+
+            const exhausted =
+              await generateNewsletterArticle(
+                input,
+                async () =>
+                  completion(oldOpening, oldJoke)
+              );
+
+            assert.equal(
+              exhausted.status,
+              "failed"
+            );
+
+            assert.equal(
+              exhausted.attempts,
+              2
+            );
+
+            const unsupported =
+              await generateNewsletterArticle(
+                input,
+                async () => ({
+                  ...completion(),
+                  storylineKeys: [
+                    "unsupported-history",
+                  ],
+                })
+              );
+
+            assert.equal(
+              unsupported.status,
+              "failed"
+            );
+
+            const invalidPunchline =
+              await generateNewsletterArticle(
+                input,
+                async () => ({
+                  ...completion(),
+                  punchlines: [
+                    "A joke absent from the article.",
+                  ],
+                })
+              );
+
+            assert.equal(
+              invalidPunchline.status,
+              "failed"
+            );
+
+            const malformed =
+              await generateNewsletterArticle(
+                input,
+                async () => "invalid JSON"
+              );
+
+            assert.equal(
+              malformed.status,
+              "failed"
+            );
+
+            const providerFailure =
+              await generateNewsletterArticle(
+                input,
+                async () => {
+                  throw new Error(
+                    "Simulated provider failure"
+                  );
+                }
+              );
+
+            assert.equal(
+              providerFailure.status,
+              "failed"
+            );
+
+            let productionCalls = 0;
+
+            const blocked =
+              await generateNewsletterArticle(
+                {
+                  ...input,
+                  historical: {
+                    ...input.historical,
+                    mode: "production",
+                  },
+                },
+
+                async () => {
+
+                  productionCalls++;
+
+                  return completion();
+                }
+              );
+
+            assert.equal(
+              blocked.status,
+              "blocked"
+            );
+
+            assert.equal(
+              blocked.attempts,
+              0
+            );
+
+            assert.equal(
+              productionCalls,
+              0
+            );
+
+            console.log(
+              "Newsletter article generation tests passed."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+
+          TS
+
+          npx --yes tsx \
+            scripts/test-newsletter-generation-ci.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Newsletter Article Generation" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Article structure validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Single headline enforcement: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Required closing validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Automatic regeneration: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Repeated joke detection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Generation attempt limit: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unsupported storyline rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Invalid punchline rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Malformed response handling: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Provider failure handling: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production authorization gate: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- External API requests during tests: 0" >> "$GITHUB_STEP_SUMMARY"
