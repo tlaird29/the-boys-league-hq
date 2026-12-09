@@ -1,0 +1,593 @@
+
+name: Historical Approval Persistence
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-historical-approval-persistence:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fictional_test_password
+          POSTGRES_DB: approval_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d approval_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: fictional_test_password
+      PGDATABASE: approval_test
+      HISTORICAL_DATABASE_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Prepare isolated database
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE anon NOLOGIN;
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE ROLE service_role NOLOGIN;
+          CREATE ROLE boys_historical_reader NOLOGIN;
+          CREATE ROLE boys_historical_publisher NOLOGIN;
+
+          GRANT USAGE ON SCHEMA public
+            TO boys_historical_publisher;
+
+          CREATE FUNCTION
+            public.publish_verified_manager_trophy_archive(
+              bigint, text, jsonb, boolean, boolean
+            )
+          RETURNS bigint
+          LANGUAGE sql
+          AS $$
+            SELECT 1::bigint;
+          $$;
+
+          REVOKE ALL ON FUNCTION
+            public.publish_verified_manager_trophy_archive(
+              bigint, text, jsonb, boolean, boolean
+            )
+          FROM PUBLIC, anon, authenticated, service_role;
+          SQL
+
+      - name: Apply approval storage migrations
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612090001_historical_automation.sql
+
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612090002_historical_approval_writer.sql
+
+      - name: Verify approval role isolation
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          DECLARE
+
+            role_name text;
+
+            approval_function text :=
+              'public.record_historical_award_approval(integer,bigint,text,text)';
+
+          BEGIN
+
+            FOREACH role_name IN ARRAY ARRAY[
+              'anon',
+              'authenticated',
+              'service_role',
+              'boys_historical_reader',
+              'boys_historical_publisher'
+            ]
+            LOOP
+
+              IF has_function_privilege(
+                role_name,
+                approval_function,
+                'EXECUTE'
+              ) THEN
+
+                RAISE EXCEPTION
+                  'Unauthorized approval role: %',
+                  role_name;
+
+              END IF;
+
+            END LOOP;
+
+            IF NOT has_function_privilege(
+              'boys_historical_approval_writer',
+              approval_function,
+              'EXECUTE'
+            ) THEN
+
+              RAISE EXCEPTION
+                'Approval writer permission missing';
+
+            END IF;
+
+            IF has_function_privilege(
+              'boys_historical_approval_writer',
+              'public.claim_historical_refresh(text,uuid)',
+              'EXECUTE'
+            ) THEN
+
+              RAISE EXCEPTION
+                'Approval writer can claim jobs';
+
+            END IF;
+
+            IF has_function_privilege(
+              'boys_historical_approval_writer',
+              'public.publish_verified_manager_trophy_archive(bigint,text,jsonb,boolean,boolean)',
+              'EXECUTE'
+            ) THEN
+
+              RAISE EXCEPTION
+                'Approval writer can publish archives';
+
+            END IF;
+
+            IF has_table_privilege(
+              'boys_historical_approval_writer',
+              'public.historical_award_approvals',
+              'INSERT'
+            ) THEN
+
+              RAISE EXCEPTION
+                'Direct approval table access granted';
+
+            END IF;
+
+          END;
+          $$;
+          SQL
+
+      - name: Verify approval persistence
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          BEGIN;
+
+          SET LOCAL ROLE
+            boys_historical_approval_writer;
+
+          DO $$
+          DECLARE
+
+            rejected boolean;
+
+          BEGIN
+
+            IF NOT public.record_historical_award_approval(
+              2020,
+              1,
+              repeat('a', 64),
+              'fictional-commissioner'
+            ) THEN
+
+              RAISE EXCEPTION
+                'Initial approval failed';
+
+            END IF;
+
+            IF NOT public.record_historical_award_approval(
+              2020,
+              1,
+              repeat('a', 64),
+              'fictional-commissioner'
+            ) THEN
+
+              RAISE EXCEPTION
+                'Idempotent approval failed';
+
+            END IF;
+
+            rejected := false;
+
+            BEGIN
+
+              PERFORM
+                public.record_historical_award_approval(
+                  2020,
+                  1,
+                  repeat('b', 64),
+                  'fictional-commissioner'
+                );
+
+            EXCEPTION WHEN OTHERS THEN
+
+              rejected := true;
+
+            END;
+
+            IF NOT rejected THEN
+
+              RAISE EXCEPTION
+                'Conflicting fingerprint accepted';
+
+            END IF;
+
+            rejected := false;
+
+            BEGIN
+
+              PERFORM
+                public.record_historical_award_approval(
+                  2020,
+                  1,
+                  repeat('a', 64),
+                  'different-commissioner'
+                );
+
+            EXCEPTION WHEN OTHERS THEN
+
+              rejected := true;
+
+            END;
+
+            IF NOT rejected THEN
+
+              RAISE EXCEPTION
+                'Conflicting approver accepted';
+
+            END IF;
+
+            IF NOT public.revoke_historical_award_approval(
+              2020,
+              1,
+              'fictional-commissioner'
+            ) THEN
+
+              RAISE EXCEPTION
+                'Approval revocation failed';
+
+            END IF;
+
+            rejected := false;
+
+            BEGIN
+
+              PERFORM
+                public.record_historical_award_approval(
+                  2020,
+                  1,
+                  repeat('a', 64),
+                  'fictional-commissioner'
+                );
+
+            EXCEPTION WHEN OTHERS THEN
+
+              rejected := true;
+
+            END;
+
+            IF NOT rejected THEN
+
+              RAISE EXCEPTION
+                'Revoked approval was restored';
+
+            END IF;
+
+            IF NOT public.record_historical_award_approval(
+              2020,
+              2,
+              repeat('b', 64),
+              'fictional-commissioner'
+            ) THEN
+
+              RAISE EXCEPTION
+                'New revision approval failed';
+
+            END IF;
+
+          END;
+          $$;
+
+          RESET ROLE;
+
+          SET LOCAL ROLE
+            boys_historical_publisher;
+
+          DO $$
+          DECLARE
+
+            approvals jsonb;
+
+          BEGIN
+
+            approvals :=
+              public.read_historical_award_approvals();
+
+            IF jsonb_array_length(approvals) <> 2 THEN
+
+              RAISE EXCEPTION
+                'Unexpected approval count';
+
+            END IF;
+
+            IF approvals -> 0 ->> 'status'
+              IS DISTINCT FROM 'revoked'
+            THEN
+
+              RAISE EXCEPTION
+                'Revoked approval evidence missing';
+
+            END IF;
+
+            IF approvals -> 1 ->> 'status'
+              IS DISTINCT FROM 'approved'
+            THEN
+
+              RAISE EXCEPTION
+                'Approved revision evidence missing';
+
+            END IF;
+
+          END;
+          $$;
+
+          RESET ROLE;
+
+          ROLLBACK;
+          SQL
+
+      - name: Verify historical database adapters
+        run: |
+          cat > scripts/test-historical-automation-adapter-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            createHistoricalAutomationDatabase,
+            createHistoricalApprovalWriter,
+            HISTORICAL_AUTOMATION_QUERIES,
+          } from "../lib/historical-automation-database";
+
+          import type {
+            HistoricalPermissions,
+          } from "../lib/historical-access-policy";
+
+          const permissions: HistoricalPermissions = {
+            personalRetrieval: true,
+            historicalRetention: true,
+            calculatedStatisticsRetention: true,
+            aiProcessing: false,
+            leaguePublication: true,
+            automaticImport: true,
+            newsletterDelivery: false,
+            documentaryProduction: false,
+            commercialUse: false,
+          };
+
+          async function main() {
+
+            let calls = 0;
+
+            const execute = async (
+              statement: string,
+              parameters: readonly unknown[]
+            ): Promise<{
+              rows: readonly Record<string, unknown>[];
+            }> => {
+
+              calls += 1;
+
+              if (
+                statement ===
+                HISTORICAL_AUTOMATION_QUERIES.claim
+              ) {
+
+                assert.equal(parameters.length, 2);
+
+                return {
+                  rows: [{ claimed: true }],
+                };
+              }
+
+              if (
+                statement ===
+                HISTORICAL_AUTOMATION_QUERIES.finish
+              ) {
+
+                assert.equal(parameters.length, 4);
+
+                return {
+                  rows: [{ finished: true }],
+                };
+              }
+
+              if (
+                statement ===
+                HISTORICAL_AUTOMATION_QUERIES.approvals
+              ) {
+
+                return {
+                  rows: [{ approvals: [] }],
+                };
+              }
+
+              if (
+                statement ===
+                HISTORICAL_AUTOMATION_QUERIES.recordApproval
+              ) {
+
+                assert.equal(parameters.length, 4);
+
+                return {
+                  rows: [{ recorded: true }],
+                };
+              }
+
+              throw new Error("Unexpected query");
+            };
+
+            const database =
+              createHistoricalAutomationDatabase(
+                permissions,
+                execute
+              );
+
+            const token =
+              "00000000-0000-0000-0000-000000000001";
+
+            assert.equal(
+              await database.executionStore.claim(
+                "fictional-job",
+                token
+              ),
+              true
+            );
+
+            assert.equal(
+              await database.executionStore.finish(
+                "fictional-job",
+                token,
+                "unchanged",
+                1
+              ),
+              true
+            );
+
+            assert.deepEqual(
+              await database.loadApprovals(),
+              []
+            );
+
+            const writer =
+              createHistoricalApprovalWriter(
+                permissions,
+                execute
+              );
+
+            assert.equal(
+              await writer.record(
+                2020,
+                1,
+                "a".repeat(64),
+                "fictional-commissioner"
+              ),
+              true
+            );
+
+            assert.equal(calls, 4);
+
+            const denied =
+              createHistoricalAutomationDatabase(
+                {
+                  ...permissions,
+                  leaguePublication: false,
+                },
+                execute
+              );
+
+            await assert.rejects(
+              () => denied.loadApprovals()
+            );
+
+            await assert.rejects(
+              () => denied.executionStore.claim(
+                "fictional-job",
+                token
+              )
+            );
+
+            assert.equal(calls, 4);
+
+            await assert.rejects(
+              () => writer.record(
+                2020,
+                0,
+                "invalid",
+                "fictional-commissioner"
+              )
+            );
+
+            assert.equal(calls, 4);
+
+            const malformed =
+              createHistoricalAutomationDatabase(
+                permissions,
+                async () => ({
+                  rows: [
+                    {
+                      approvals: [
+                        { season: 2020 },
+                      ],
+                    },
+                  ],
+                })
+              );
+
+            await assert.rejects(
+              () => malformed.loadApprovals()
+            );
+
+            console.log(
+              "All historical database adapter tests passed."
+            );
+          }
+
+          main().catch(error => {
+
+            console.error(error);
+
+            process.exitCode = 1;
+          });
+          TS
+
+          npx --yes tsx \
+            scripts/test-historical-automation-adapter-ci.ts
+
+      - name: Verify execution runner regression
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-refresh-execution.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Approval Persistence" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Restricted approval writer role: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publisher cannot grant approvals: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Approval writer cannot publish: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Approval persistence: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate approval protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Fingerprint conflict protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Approver conflict protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Approval revocation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- New revision approval: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Database adapter verification: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Execution runner regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production historical publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch F.89-F.93: Passed" >> "$GITHUB_STEP_SUMMARY"
