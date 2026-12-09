@@ -16,6 +16,13 @@ import {
   getNewsletterAuthorization,
 } from "../../../../lib/newsletter-authorization";
 
+import {
+  getNewsletterDraftRevision,
+  validNewsletterDraftRevision,
+  newsletterDraftRevisionMatches,
+  nextNewsletterDraftTimestamp,
+} from "../../../../lib/newsletter-draft-revision";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -66,6 +73,7 @@ function result(
   data: Record<string, unknown>,
   status = 200
 ) {
+
   return NextResponse.json(data, {
     status,
 
@@ -79,6 +87,7 @@ function result(
 function validSections(
   value: unknown
 ): value is Section[] {
+
   return (
     Array.isArray(value) &&
     value.length === ids.length &&
@@ -98,6 +107,7 @@ function validSections(
 function validHistory(
   value: unknown
 ): HistoryEntry[] {
+
   if (!Array.isArray(value)) {
     return [];
   }
@@ -109,10 +119,11 @@ function validHistory(
       typeof item.at === "string" &&
       typeof item.reason === "string" &&
       validSections(item.sections)
-  );
+  ).slice(-20);
 }
 
 function weekYear(req: NextRequest) {
+
   const year = Number(
     req.nextUrl.searchParams.get("year")
   );
@@ -137,6 +148,7 @@ async function load(
   year: number,
   week: number
 ) {
+
   const { data, error } =
     await db()
       .from("weekly_newsletter_drafts")
@@ -150,10 +162,29 @@ async function load(
   return data;
 }
 
+function conflict() {
+
+  return result(
+    {
+      error:
+        "A newer revision exists. " +
+        "Copy any unsaved edits before " +
+        "reloading the latest draft.",
+
+      conflict: true,
+
+      published: false,
+    },
+    409
+  );
+}
+
 export async function GET(
   req: NextRequest
 ) {
+
   if (!await commissioner()) {
+
     return result(
       { error: "Commissioner only." },
       403
@@ -163,6 +194,7 @@ export async function GET(
   const w = weekYear(req);
 
   if (!w) {
+
     return result(
       { error: "Invalid season/week." },
       400
@@ -170,17 +202,25 @@ export async function GET(
   }
 
   try {
+
+    const draft =
+      await load(w.year, w.week);
+
     return result({
-      draft:
-        await load(w.year, w.week),
+
+      draft,
 
       defaults,
+
+      revision:
+        getNewsletterDraftRevision(draft),
 
       authorization:
         getNewsletterAuthorization(),
     });
 
   } catch {
+
     return result(
       {
         error:
@@ -194,7 +234,9 @@ export async function GET(
 export async function POST(
   req: NextRequest
 ) {
+
   if (!await commissioner()) {
+
     return result(
       { error: "Commissioner only." },
       403
@@ -211,6 +253,7 @@ export async function POST(
     origin !== req.nextUrl.origin ||
     fetchSite === "cross-site"
   ) {
+
     return result(
       {
         error:
@@ -223,6 +266,7 @@ export async function POST(
   const w = weekYear(req);
 
   if (!w) {
+
     return result(
       {
         error:
@@ -235,6 +279,7 @@ export async function POST(
   let body: Record<string, unknown>;
 
   try {
+
     const contentType =
       req.headers.get("content-type") ??
       "";
@@ -244,6 +289,7 @@ export async function POST(
         .toLowerCase()
         .includes("application/json")
     ) {
+
       return result(
         {
           error:
@@ -256,6 +302,7 @@ export async function POST(
     const raw = await req.text();
 
     if (raw.length > 250000) {
+
       return result(
         {
           error:
@@ -272,6 +319,7 @@ export async function POST(
       typeof parsed !== "object" ||
       Array.isArray(parsed)
     ) {
+
       return result(
         {
           error:
@@ -284,6 +332,7 @@ export async function POST(
     body = parsed;
 
   } catch {
+
     return result(
       { error: "Invalid JSON." },
       400
@@ -301,6 +350,7 @@ export async function POST(
       "restore",
     ].includes(action)
   ) {
+
     return result(
       { error: "Unknown action." },
       400
@@ -311,6 +361,7 @@ export async function POST(
     getNewsletterAuthorization();
 
   if (action === "approve") {
+
     return result(
       {
         error:
@@ -327,6 +378,7 @@ export async function POST(
   }
 
   if (action === "regenerate") {
+
     return result(
       {
         error:
@@ -342,23 +394,49 @@ export async function POST(
     );
   }
 
+  if (
+    !validNewsletterDraftRevision(
+      body.expectedRevision
+    )
+  ) {
+
+    return result(
+      {
+        error:
+          "Reload the editor before saving. " +
+          "A valid draft revision is required.",
+      },
+      428
+    );
+  }
+
   try {
+
     const existing =
       await load(w.year, w.week);
 
     if (
-      existing?.status === "approved" ||
-      existing?.status === "published"
+      existing &&
+      existing.status !== "draft"
     ) {
+
       return result(
         {
           error:
             "This edition is locked. " +
-            "Published newsletters " +
-            "cannot be edited.",
+            "Only draft editions may be edited.",
         },
         409
       );
+    }
+
+    if (
+      !newsletterDraftRevisionMatches(
+        body.expectedRevision,
+        existing
+      )
+    ) {
+      return conflict();
     }
 
     const current: Section[] =
@@ -374,14 +452,16 @@ export async function POST(
     let reason: string;
 
     if (action === "restore") {
-      const index =
-        Number(body.index);
+
+      const index = body.index;
 
       if (
+        typeof index !== "number" ||
         !Number.isInteger(index) ||
         index < 0 ||
         index >= history.length
       ) {
+
         return result(
           {
             error:
@@ -398,7 +478,9 @@ export async function POST(
         "Restored version";
 
     } else {
+
       if (!validSections(body.sections)) {
+
         return result(
           {
             error:
@@ -409,14 +491,50 @@ export async function POST(
       }
 
       sections =
-        body.sections;
+        body.sections.map(section => ({
+          id: section.id,
+          title: section.title,
+          body: section.body,
+        }));
 
       reason =
         "Manual edit";
     }
 
+    if (
+      existing &&
+      JSON.stringify(sections) ===
+        JSON.stringify(current)
+    ) {
+
+      return result({
+
+        ok: true,
+
+        sections: current,
+
+        history,
+
+        revision:
+          getNewsletterDraftRevision(existing),
+
+        authorization,
+
+        message:
+          "No changes needed. Draft is already saved.",
+
+        published: false,
+
+        aiRequests: 0,
+
+        emailsSent: 0,
+      });
+    }
+
     const now =
-      new Date().toISOString();
+      nextNewsletterDraftTimestamp(
+        existing?.updated_at
+      );
 
     const nextHistory = [
       ...history,
@@ -428,93 +546,103 @@ export async function POST(
       },
     ].slice(-20);
 
+    const changes = {
+
+      sections,
+
+      history: nextHistory,
+
+      updated_at: now,
+
+      notification_status:
+        "pending",
+
+      notification_sent_at:
+        null,
+
+      notification_message_id:
+        null,
+    };
+
+    let saved;
+
     if (existing) {
-      const { data: saved, error } =
+
+      const { data, error } =
         await db()
           .from("weekly_newsletter_drafts")
-          .update({
-            sections,
-
-            history: nextHistory,
-
-            updated_at: now,
-
-            notification_status:
-              "pending",
-
-            notification_sent_at:
-              null,
-
-            notification_message_id:
-              null,
-          })
+          .update(changes)
           .eq("id", existing.id)
           .eq("status", "draft")
           .eq(
             "updated_at",
             existing.updated_at
           )
-          .select("id")
+          .select("*")
           .maybeSingle();
 
       if (error) throw error;
 
-      if (!saved) {
-        return result(
-          {
-            error:
-              "Edition changed. Refresh " +
-              "before editing again.",
-          },
-          409
-        );
+      if (!data) {
+        return conflict();
       }
 
+      saved = data;
+
     } else {
-      const { error } =
+
+      const { data, error } =
         await db()
           .from("weekly_newsletter_drafts")
           .insert({
+
             year: w.year,
 
             week: w.week,
 
-            sections,
-
-            history: nextHistory,
-
             status: "draft",
 
-            notification_status:
-              "pending",
-
-            updated_at: now,
-          });
+            ...changes,
+          })
+          .select("*")
+          .single();
 
       if (error) {
+
         if (error.code === "23505") {
-          return result(
-            {
-              error:
-                "This edition was created " +
-                "elsewhere. Refresh.",
-            },
-            409
-          );
+          return conflict();
         }
 
         throw error;
       }
+
+      saved = data;
+    }
+
+    if (!saved) {
+
+      throw new Error(
+        "Saved draft was not returned."
+      );
     }
 
     return result({
+
       ok: true,
 
-      sections,
+      sections: saved.sections,
 
-      history: nextHistory,
+      history: saved.history,
+
+      revision:
+        getNewsletterDraftRevision(saved),
 
       authorization,
+
+      message:
+        action === "restore"
+          ? "Previous version restored."
+          : "Draft saved successfully.",
 
       published: false,
 
@@ -524,8 +652,10 @@ export async function POST(
     });
 
   } catch (error) {
+
     console.error(
       "Newsletter editor failed:",
+
       error instanceof Error
         ? error.message
         : "Database operation failed."

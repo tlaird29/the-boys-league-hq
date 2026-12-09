@@ -1,0 +1,301 @@
+
+name: Newsletter Draft Revision
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-newsletter-draft-revision:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify revision protection
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-newsletter-draft-revision-ci.ts <<'TS'
+
+          import assert from "node:assert/strict";
+
+          import {
+            getNewsletterDraftRevision,
+            validNewsletterDraftRevision,
+            newsletterDraftRevisionMatches,
+            nextNewsletterDraftTimestamp,
+          } from "../lib/newsletter-draft-revision";
+
+          const draft = {
+
+            id: "fictional-draft",
+
+            updated_at:
+              "2026-01-01T00:00:00.000Z",
+
+            status: "draft",
+
+            sections: [{
+              id: "intro",
+              title: "Fictional edition",
+              body: "Original article.",
+            }],
+
+            history: [],
+          };
+
+          const revision =
+            getNewsletterDraftRevision(draft);
+
+          assert.equal(
+            revision.length,
+            64
+          );
+
+          assert.equal(
+            validNewsletterDraftRevision(
+              revision
+            ),
+            true
+          );
+
+          assert.equal(
+            getNewsletterDraftRevision(null),
+            "new"
+          );
+
+          assert.equal(
+            newsletterDraftRevisionMatches(
+              "new",
+              null
+            ),
+            true
+          );
+
+          assert.equal(
+            newsletterDraftRevisionMatches(
+              "new",
+              draft
+            ),
+            false
+          );
+
+          assert.equal(
+            newsletterDraftRevisionMatches(
+              revision,
+              draft
+            ),
+            true
+          );
+
+          const reordered = {
+
+            ...draft,
+
+            sections: [{
+              body: "Original article.",
+              title: "Fictional edition",
+              id: "intro",
+            }],
+          };
+
+          assert.equal(
+            getNewsletterDraftRevision(
+              reordered
+            ),
+            revision
+          );
+
+          const edited = {
+
+            ...draft,
+
+            sections: [{
+              ...draft.sections[0],
+              body: "Updated article.",
+            }],
+          };
+
+          assert.notEqual(
+            getNewsletterDraftRevision(
+              edited
+            ),
+            revision
+          );
+
+          assert.equal(
+            newsletterDraftRevisionMatches(
+              revision,
+              edited
+            ),
+            false
+          );
+
+          const changedHistory = {
+
+            ...draft,
+
+            history: [{
+              at: draft.updated_at,
+              reason: "Manual edit",
+              sections: draft.sections,
+            }],
+          };
+
+          assert.notEqual(
+            getNewsletterDraftRevision(
+              changedHistory
+            ),
+            revision
+          );
+
+          const approved = {
+            ...draft,
+            status: "approved",
+          };
+
+          assert.equal(
+            newsletterDraftRevisionMatches(
+              revision,
+              approved
+            ),
+            false
+          );
+
+          const published = {
+            ...draft,
+            status: "published",
+          };
+
+          assert.notEqual(
+            getNewsletterDraftRevision(
+              approved
+            ),
+            getNewsletterDraftRevision(
+              published
+            )
+          );
+
+          const anotherEdition = {
+            ...draft,
+            id: "another-edition",
+          };
+
+          assert.notEqual(
+            getNewsletterDraftRevision(
+              anotherEdition
+            ),
+            revision
+          );
+
+          const malformed = [
+            null,
+            undefined,
+            123,
+            "",
+            "invalid",
+            "a".repeat(63),
+            "a".repeat(65),
+          ];
+
+          for (const value of malformed) {
+
+            assert.equal(
+              validNewsletterDraftRevision(
+                value
+              ),
+              false
+            );
+          }
+
+          const previous =
+            Date.parse(draft.updated_at);
+
+          const next =
+            nextNewsletterDraftTimestamp(
+              draft.updated_at,
+              previous
+            );
+
+          assert.equal(
+            Date.parse(next),
+            previous + 1
+          );
+
+          const clockRollback =
+            nextNewsletterDraftTimestamp(
+              draft.updated_at,
+              previous - 1000
+            );
+
+          assert.equal(
+            Date.parse(clockRollback),
+            previous + 1
+          );
+
+          const later =
+            nextNewsletterDraftTimestamp(
+              draft.updated_at,
+              previous + 1000
+            );
+
+          assert.equal(
+            Date.parse(later),
+            previous + 1000
+          );
+
+          const missingTimestamp =
+            nextNewsletterDraftTimestamp(
+              null,
+              previous
+            );
+
+          assert.equal(
+            Date.parse(missingTimestamp),
+            previous
+          );
+
+          console.log(
+            "Newsletter revision tests passed."
+          );
+
+          TS
+
+          npx --yes tsx \
+            scripts/test-newsletter-draft-revision-ci.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Newsletter Draft Revision" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Deterministic revision hashing: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- New draft protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Stale revision rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Article change detection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- History change detection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Approval state detection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Edition isolation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Timestamp collision protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- External API requests: 0" >> "$GITHUB_STEP_SUMMARY"
