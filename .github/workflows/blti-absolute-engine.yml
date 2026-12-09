@@ -1,0 +1,684 @@
+
+name: BLTI Absolute Valuation Engine
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  verify-absolute-engine:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    steps:
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test integrated BLTI engine
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-absolute-ci.ts <<'TS'
+
+          import assert from "node:assert/strict";
+
+          import {
+            formatBltiGrade,
+            getBltiSeasonWeights,
+            getBltiSeasonPhase,
+          } from "../lib/blti-absolute-policy";
+
+          import {
+            buildBltiMarketConsensus,
+            type BltiMarketRanking,
+          } from "../lib/blti-market-consensus";
+
+          import {
+            calculateBltiAbsoluteValue,
+            type BltiAbsoluteInput,
+          } from "../lib/blti-absolute-valuation";
+
+          import {
+            evaluateBltiAbsoluteTrade,
+          } from "../lib/blti-absolute-trade-engine";
+
+          const now =
+            Date.parse("2026-12-09T12:00:00Z");
+
+          const ranking: BltiMarketRanking = {
+            source: "fixture-alpha",
+            independenceGroup: "alpha",
+            playerId: "fixture-player",
+            season: 2026,
+            rank: 5,
+            playerPoolSize: 200,
+            capturedAt:
+              new Date(now - 3600000)
+                .toISOString(),
+            identityVerified: true,
+            sourceAuthorized: true,
+            scoringCompatible: true,
+            format: "redraft",
+            leagueSize: 10,
+            receptionPoints: 1,
+            passingTouchdownPoints: 6,
+          };
+
+          const rankings = [
+
+            ranking,
+
+            {
+              ...ranking,
+              source: "fixture-beta",
+              independenceGroup: "beta",
+              rank: 9,
+            },
+
+            {
+              ...ranking,
+              source: "fixture-gamma",
+              independenceGroup: "gamma",
+              rank: 50,
+            },
+          ];
+
+          const market =
+            buildBltiMarketConsensus(
+              "fixture-player",
+              2026,
+              rankings,
+              now
+            );
+
+          assert.equal(
+            market.medianRank,
+            9
+          );
+
+          assert.equal(
+            market.sourceCount,
+            3
+          );
+
+          assert.equal(
+            market.confidence,
+            "corroborated"
+          );
+
+          const duplicate =
+            buildBltiMarketConsensus(
+              "fixture-player",
+              2026,
+              [
+                ...rankings,
+                ranking,
+              ],
+              now
+            );
+
+          assert.equal(
+            duplicate.sourceCount,
+            3
+          );
+
+          const stale =
+            buildBltiMarketConsensus(
+              "fixture-player",
+              2026,
+              [
+                {
+                  ...ranking,
+                  capturedAt:
+                    new Date(
+                      now - 72 * 3600000
+                    ).toISOString(),
+                },
+              ],
+              now
+            );
+
+          assert.equal(
+            stale.freshness,
+            "fallback"
+          );
+
+          const wrongScoring =
+            buildBltiMarketConsensus(
+              "fixture-player",
+              2026,
+              [
+                {
+                  ...ranking,
+                  passingTouchdownPoints: 4,
+                },
+              ],
+              now
+            );
+
+          assert.equal(
+            wrongScoring.sourceCount,
+            0
+          );
+
+          const wrongSeason =
+            buildBltiMarketConsensus(
+              "fixture-player",
+              2027,
+              rankings,
+              now
+            );
+
+          assert.equal(
+            wrongSeason.sourceCount,
+            0
+          );
+
+          const base: BltiAbsoluteInput = {
+
+            playerId: "fixture-player",
+
+            season: 2026,
+
+            position: "RB",
+
+            phase: "midseason",
+
+            rookie: false,
+
+            eligible: true,
+
+            identityVerified: true,
+
+            currentSeasonPoolVerified: true,
+
+            market,
+
+            marketGrade: 90,
+
+            projectionGrade: 90,
+
+            performanceGrade: 90,
+
+            historicalGrade: 90,
+
+            projectionSources: 2,
+
+            availability: {
+
+              verified: true,
+
+              season: 2026,
+
+              remainingFantasyGames: 6,
+
+              expectedPlayableGames: 6,
+
+              expectedWorkloadRatio: 1,
+
+              alreadyReflectedInGrades: false,
+
+              status: "healthy",
+            },
+          };
+
+          const normal =
+            calculateBltiAbsoluteValue(base);
+
+          assert.equal(
+            normal.grade,
+            90
+          );
+
+          assert.equal(
+            normal.confidence,
+            "corroborated"
+          );
+
+          assert.equal(
+            formatBltiGrade(normal.grade!),
+            "90.0"
+          );
+
+          const injured =
+            calculateBltiAbsoluteValue({
+
+              ...base,
+
+              availability: {
+
+                ...base.availability,
+
+                status: "injured",
+
+                expectedPlayableGames: 3,
+              },
+            });
+
+          assert.equal(
+            injured.grade,
+            45
+          );
+
+          const seasonEnding =
+            calculateBltiAbsoluteValue({
+
+              ...base,
+
+              availability: {
+
+                ...base.availability,
+
+                status: "season-ending",
+
+                expectedPlayableGames: 0,
+              },
+            });
+
+          assert.equal(
+            seasonEnding.grade,
+            0
+          );
+
+          const alreadyAdjusted =
+            calculateBltiAbsoluteValue({
+
+              ...base,
+
+              availability: {
+
+                ...base.availability,
+
+                status: "injured",
+
+                expectedPlayableGames: 3,
+
+                alreadyReflectedInGrades: true,
+              },
+            });
+
+          assert.equal(
+            alreadyAdjusted.grade,
+            90
+          );
+
+          const rookie =
+            calculateBltiAbsoluteValue({
+
+              ...base,
+
+              rookie: true,
+
+              phase: "preseason",
+
+              historicalGrade: null,
+
+              performanceGrade: null,
+            });
+
+          assert.equal(
+            rookie.grade,
+            90
+          );
+
+          const poorVeteran =
+            calculateBltiAbsoluteValue({
+
+              ...base,
+
+              phase: "late-season",
+
+              marketGrade: 40,
+
+              projectionGrade: 40,
+
+              performanceGrade: 30,
+
+              historicalGrade: 100,
+            });
+
+          assert.equal(
+            poorVeteran.grade,
+            36
+          );
+
+          assert.ok(
+            !poorVeteran.componentsUsed
+              .includes("historical")
+          );
+
+          const ordinaryMaximum =
+            calculateBltiAbsoluteValue({
+
+              ...base,
+
+              marketGrade: 100,
+
+              projectionGrade: 100,
+
+              performanceGrade: 100,
+
+              historicalGrade: 100,
+            });
+
+          assert.equal(
+            ordinaryMaximum.grade,
+            99.9
+          );
+
+          const generational =
+            calculateBltiAbsoluteValue({
+
+              ...base,
+
+              marketGrade: 100,
+
+              projectionGrade: 100,
+
+              performanceGrade: 100,
+
+              historicalGrade: 100,
+
+              generationalEvidence: {
+
+                verified: true,
+
+                season: 2026,
+
+                currentSeasonGames: 10,
+
+                historicalBenchmarkPercentile: 99.9,
+
+                currentSeasonDominanceGrade: 100,
+
+                remainingSeasonProjectionGrade: 100,
+              },
+            });
+
+          assert.equal(
+            generational.grade,
+            100
+          );
+
+          const missingProjection =
+            calculateBltiAbsoluteValue({
+
+              ...base,
+
+              projectionGrade: null,
+            });
+
+          assert.equal(
+            missingProjection.grade,
+            null
+          );
+
+          const oldPool =
+            calculateBltiAbsoluteValue({
+
+              ...base,
+
+              currentSeasonPoolVerified: false,
+            });
+
+          assert.equal(
+            oldPool.grade,
+            null
+          );
+
+          assert.equal(
+            getBltiSeasonPhase(
+              15, 15, 17, false
+            ),
+            "playoffs"
+          );
+
+          assert.equal(
+            getBltiSeasonPhase(
+              18, 15, 17, false
+            ),
+            "completed"
+          );
+
+          assert.equal(
+            getBltiSeasonWeights("playoffs")
+              .historical,
+            0
+          );
+
+          function player(
+            id: string,
+            grade: number
+          ) {
+
+            return {
+
+              player: {
+
+                id,
+
+                name: id,
+
+                pos: "RB" as const,
+
+                team: "FIX",
+
+                value: grade,
+
+                projection: 10,
+              },
+
+              valuation: {
+
+                ...normal,
+
+                playerId: id,
+
+                grade,
+              },
+            };
+          }
+
+          const players = [
+
+            player("a", 92.7),
+
+            player("b", 68.4),
+
+            player("c", 43.8),
+          ];
+
+          const tradeInput = {
+
+            season: 2026,
+
+            players,
+
+            rosterA: ["a"],
+
+            rosterB: ["b", "c"],
+
+            trade: {
+
+              a: ["a"],
+
+              b: ["b", "c"],
+            },
+
+            replacement: {
+
+              verified: true,
+
+              season: 2026,
+
+              availablePlayerGrades: [7.2],
+            },
+          };
+
+          const evaluated =
+            evaluateBltiAbsoluteTrade(
+              tradeInput
+            );
+
+          assert.equal(
+            evaluated.status,
+            "calculated"
+          );
+
+          assert.equal(
+            evaluated.assessment?.adjustedA,
+            99.9
+          );
+
+          assert.equal(
+            evaluated.assessment?.adjustedB,
+            112.2
+          );
+
+          assert.equal(
+            evaluated.assessment?.gap,
+            12.3
+          );
+
+          assert.equal(
+            evaluated.assessment
+              ?.withinThreshold,
+            true
+          );
+
+          assert.equal(
+            evaluated.officialRuling,
+            null
+          );
+
+          const exactLimit =
+            evaluateBltiAbsoluteTrade({
+
+              ...tradeInput,
+
+              players: [
+
+                player("a", 90),
+
+                player("b", 65),
+              ],
+
+              rosterA: ["a"],
+
+              rosterB: ["b"],
+
+              trade: {
+
+                a: ["a"],
+
+                b: ["b"],
+              },
+            });
+
+          assert.equal(
+            exactLimit.assessment?.gap,
+            25
+          );
+
+          assert.equal(
+            exactLimit.assessment
+              ?.withinThreshold,
+            true
+          );
+
+          const overLimit =
+            evaluateBltiAbsoluteTrade({
+
+              ...tradeInput,
+
+              players: [
+
+                player("a", 90.1),
+
+                player("b", 65),
+              ],
+
+              rosterA: ["a"],
+
+              rosterB: ["b"],
+
+              trade: {
+
+                a: ["a"],
+
+                b: ["b"],
+              },
+            });
+
+          assert.equal(
+            overLimit.assessment?.gap,
+            25.1
+          );
+
+          assert.equal(
+            overLimit.assessment
+              ?.withinThreshold,
+            false
+          );
+
+          const noWaivers =
+            evaluateBltiAbsoluteTrade({
+
+              ...tradeInput,
+
+              replacement: {
+
+                ...tradeInput.replacement,
+
+                verified: false,
+              },
+            });
+
+          assert.equal(
+            noWaivers.status,
+            "unavailable"
+          );
+
+          console.log(
+            "All BLTI absolute engine tests passed."
+          );
+
+          TS
+
+          npx --yes tsx \
+            scripts/test-blti-absolute-ci.ts
+
+      - name: Verification summary
+        run: |
+          echo "## BLTI Absolute Engine" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Independent market consensus: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Absolute grading: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- One-decimal precision: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Rookie support: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical weighting limits: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Injury responsiveness: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Generational grading: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Replacement roster adjustments: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 25.0 trade threshold: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production activation: Disabled" >> "$GITHUB_STEP_SUMMARY"
