@@ -1,0 +1,439 @@
+
+name: BLTI Unified Six Position Trade Engine
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  verify-unified-engine:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    steps:
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify unified trade engine
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-unified-ci.ts <<'TS'
+
+          import assert from "node:assert/strict";
+
+          import {
+            optimizeBltiFullLineup,
+            BLTI_DEFAULT_LINEUP,
+          } from "../lib/blti-full-lineup";
+
+          import {
+            evaluateBltiUnifiedTrade,
+            type BltiUnifiedTradeInput,
+          } from "../lib/blti-unified-trade-engine";
+
+          import {
+            suggestBltiUnifiedTrades,
+          } from "../lib/blti-unified-trade-suggestions";
+
+          import type {
+            BltiUnifiedPlayer,
+          } from "../lib/blti-unified-pipeline";
+
+          const now =
+            Date.parse("2026-12-09T12:00:00Z");
+
+          function player(
+
+            id: string,
+
+            position: BltiUnifiedPlayer["position"],
+
+            grade: number,
+
+            projection: number
+
+          ): BltiUnifiedPlayer {
+
+            return {
+
+              id,
+
+              name: `Fixture ${id}`,
+
+              team: "FIX",
+
+              position,
+
+              season: 2026,
+
+              grade,
+
+              projectedPointsPerGame:
+                projection,
+
+              classification: "Fixture",
+
+              confidence: "corroborated",
+            };
+          }
+
+          const players = [
+
+            player("a-rb", "RB", 80, 22),
+
+            player("a-wr", "WR", 40, 13),
+
+            player("a-k", "K", 8, 10),
+
+            player("a-def", "DEF", 12, 11),
+
+            player("b-wr", "WR", 55, 18),
+
+            player("b-rb", "RB", 20, 8),
+
+            player("b-k", "K", 3, 7),
+
+            player("b-def", "DEF", 4, 6),
+
+            player("waiver-rb", "RB", 5, 4),
+
+            player("waiver-k", "K", 1, 6),
+          ];
+
+          const input:
+            BltiUnifiedTradeInput = {
+
+              season: 2026,
+
+              snapshotId: "fixture-snapshot",
+
+              calculatedAt:
+                new Date(now - 3600000)
+                  .toISOString(),
+
+              players,
+
+              rosterA: [
+                "a-rb",
+                "a-wr",
+                "a-k",
+                "a-def",
+              ],
+
+              rosterB: [
+                "b-wr",
+                "b-rb",
+                "b-k",
+                "b-def",
+              ],
+
+              allRosteredPlayerIds: [
+
+                "a-rb",
+                "a-wr",
+                "a-k",
+                "a-def",
+
+                "b-wr",
+                "b-rb",
+                "b-k",
+                "b-def",
+              ],
+
+              rosterOwnershipVerified: true,
+
+              lineupSettings:
+                BLTI_DEFAULT_LINEUP,
+
+              lineupSettingsVerified: true,
+
+              waiverPlayerIds: [
+                "waiver-rb",
+                "waiver-k",
+              ],
+
+              waiverPoolVerified: true,
+
+              trade: {
+
+                a: ["a-rb"],
+
+                b: ["b-wr"],
+              },
+
+              now,
+            };
+
+          const boundary =
+            evaluateBltiUnifiedTrade(input);
+
+          assert.equal(
+            boundary.status,
+            "calculated"
+          );
+
+          assert.equal(
+            boundary.assessment?.gap,
+            25
+          );
+
+          assert.equal(
+            boundary.assessment?.withinThreshold,
+            true
+          );
+
+          const kickerTrade =
+            evaluateBltiUnifiedTrade({
+
+              ...input,
+
+              trade: {
+
+                a: ["a-k"],
+
+                b: ["b-k"],
+              },
+            });
+
+          assert.equal(
+            kickerTrade.assessment?.gap,
+            5
+          );
+
+          const defenseTrade =
+            evaluateBltiUnifiedTrade({
+
+              ...input,
+
+              trade: {
+
+                a: ["a-def"],
+
+                b: ["b-def"],
+              },
+            });
+
+          assert.equal(
+            defenseTrade.assessment?.gap,
+            8
+          );
+
+          const invalidKicker =
+            evaluateBltiUnifiedTrade({
+
+              ...input,
+
+              players:
+                players.map(
+
+                  row =>
+
+                    row.id === "a-k"
+
+                      ? {
+                          ...row,
+                          grade: 80,
+                        }
+
+                      : row
+                ),
+            });
+
+          assert.equal(
+            invalidKicker.status,
+            "unavailable"
+          );
+
+          const unequal =
+            evaluateBltiUnifiedTrade({
+
+              ...input,
+
+              trade: {
+
+                a: ["a-rb"],
+
+                b: ["b-wr", "b-rb"],
+              },
+            });
+
+          assert.equal(
+            unequal.assessment?.rawA,
+            80
+          );
+
+          assert.equal(
+            unequal.assessment?.rawB,
+            75
+          );
+
+          assert.equal(
+            unequal.assessment?.adjustedA,
+            85
+          );
+
+          assert.equal(
+            unequal.assessment?.gap,
+            10
+          );
+
+          const invalidWaiver =
+            evaluateBltiUnifiedTrade({
+
+              ...input,
+
+              waiverPlayerIds: ["a-k"],
+
+              trade: {
+
+                a: ["a-rb"],
+
+                b: ["b-wr", "b-rb"],
+              },
+            });
+
+          assert.equal(
+            invalidWaiver.status,
+            "unavailable"
+          );
+
+          const lineup =
+            optimizeBltiFullLineup(
+
+              [
+
+                {
+                  id: "fixture-k",
+                  position: "K",
+                  projectedPointsPerGame: 100,
+                },
+
+                {
+                  id: "fixture-def",
+                  position: "DEF",
+                  projectedPointsPerGame: 100,
+                },
+
+                {
+                  id: "fixture-rb",
+                  position: "RB",
+                  projectedPointsPerGame: 10,
+                },
+              ],
+
+              {
+
+                QB: 0,
+
+                RB: 0,
+
+                WR: 0,
+
+                TE: 0,
+
+                K: 1,
+
+                DEF: 1,
+
+                FLEX: 1,
+              }
+            );
+
+          assert.equal(
+            lineup.starters.find(
+              row => row.slot === "FLEX"
+            )?.playerId,
+            "fixture-rb"
+          );
+
+          assert.equal(
+            lineup.points,
+            210
+          );
+
+          const suggestions =
+            suggestBltiUnifiedTrades(input);
+
+          assert.ok(
+            suggestions.length > 0
+          );
+
+          assert.ok(
+            suggestions.every(
+              row =>
+                row.withinThreshold &&
+                row.gap < 25
+            )
+          );
+
+          assert.equal(
+            evaluateBltiUnifiedTrade({
+
+              ...input,
+
+              rosterOwnershipVerified: false,
+
+            }).status,
+
+            "unavailable"
+          );
+
+          assert.equal(
+            evaluateBltiUnifiedTrade({
+
+              ...input,
+
+              now:
+                now + 72 * 3600000,
+
+            }).status,
+
+            "unavailable"
+          );
+
+          assert.equal(
+            boundary.officialRulingsEnabled,
+            false
+          );
+
+          console.log(
+            "Unified six-position trade engine passed."
+          );
+
+          TS
+
+          npx --yes tsx \
+            scripts/test-blti-unified-ci.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Unified BLTI Trade Engine" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Six-position lineup support: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 25-point trade threshold: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Special teams valuation limits: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Waiver ownership verification: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Trade improvement suggestions: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Stale valuation rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Official rulings: Disabled" >> "$GITHUB_STEP_SUMMARY"
