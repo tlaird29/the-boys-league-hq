@@ -1,0 +1,539 @@
+
+name: BLTI Kicker and Defense Valuation
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  verify-special-teams:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    steps:
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript verification
+        run: npx tsc --noEmit
+
+      - name: Verify special teams model
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-special-teams-ci.ts <<'TS'
+
+          import assert from "node:assert/strict";
+
+          import {
+            normalizeBltiPosition,
+            limitSpecialTeamsGrade,
+            classifySpecialTeamsGrade,
+          } from "../lib/blti-special-teams-policy";
+
+          import {
+            calculateBltiSpecialValue,
+            type BltiSpecialValuationInput,
+          } from "../lib/blti-special-teams-valuation";
+
+          import {
+            reconcileBltiFullPool,
+          } from "../lib/blti-full-player-pool";
+
+          import {
+            calculateBltiKickerPoints,
+            calculateBltiDefensePoints,
+            type BltiSpecialScoringSettings,
+            type BltiKickerStats,
+            type BltiDefenseStats,
+          } from "../lib/blti-special-teams-scoring";
+
+          const now =
+            Date.parse("2026-12-09T12:00:00Z");
+
+          const capturedAt =
+            new Date(now - 3600000)
+              .toISOString();
+
+          assert.equal(
+            normalizeBltiPosition("D/ST"),
+            "DEF"
+          );
+
+          assert.equal(
+            normalizeBltiPosition("DST"),
+            "DEF"
+          );
+
+          assert.equal(
+            normalizeBltiPosition("K"),
+            "K"
+          );
+
+          assert.equal(
+            limitSpecialTeamsGrade("K", 95),
+            15
+          );
+
+          assert.equal(
+            limitSpecialTeamsGrade("DEF", 95),
+            20
+          );
+
+          const scoring:
+            BltiSpecialScoringSettings = {
+
+              season: 2026,
+
+              leagueKey: "fixture-league",
+
+              verified: true,
+
+              complete: true,
+
+              kicker: {
+
+                extraPointsMade: 1,
+
+                fieldGoalsMade40to49: 4,
+
+                fieldGoalsMade50Plus: 5,
+
+                fieldGoalsMissed0to19: -2,
+              },
+
+              defense: {
+
+                sacks: 1,
+
+                interceptions: 2,
+
+                defensiveTouchdowns: 6,
+
+                specialTeamsTouchdowns: 6,
+
+                pointsAllowed0: 10,
+              },
+
+              unsupportedScoringCategories: [],
+            };
+
+          const kicker: BltiKickerStats = {
+
+            extraPointsMade: 3,
+
+            extraPointsMissed: 0,
+
+            fieldGoalsMade0to19: 0,
+
+            fieldGoalsMade20to29: 0,
+
+            fieldGoalsMade30to39: 0,
+
+            fieldGoalsMade40to49: 2,
+
+            fieldGoalsMade50Plus: 1,
+
+            fieldGoalsMissed0to19: 1,
+
+            fieldGoalsMissed20to29: 0,
+
+            fieldGoalsMissed30to39: 0,
+
+            fieldGoalsMissed40to49: 0,
+
+            fieldGoalsMissed50Plus: 0,
+          };
+
+          assert.equal(
+            calculateBltiKickerPoints(
+              kicker,
+              scoring
+            ),
+            14
+          );
+
+          const defense: BltiDefenseStats = {
+
+            sacks: 4,
+
+            interceptions: 2,
+
+            fumbleRecoveries: 0,
+
+            defensiveTouchdowns: 1,
+
+            specialTeamsTouchdowns: 1,
+
+            safeties: 0,
+
+            blockedKicks: 0,
+
+            pointsAllowed0: 1,
+
+            pointsAllowed1to6: 0,
+
+            pointsAllowed7to13: 0,
+
+            pointsAllowed14to20: 0,
+
+            pointsAllowed21to27: 0,
+
+            pointsAllowed28to34: 0,
+
+            pointsAllowed35Plus: 0,
+
+            yardsAllowed0to99: 0,
+
+            yardsAllowed100to199: 0,
+
+            yardsAllowed200to299: 1,
+
+            yardsAllowed300to399: 0,
+
+            yardsAllowed400to499: 0,
+
+            yardsAllowed500Plus: 0,
+          };
+
+          assert.equal(
+            calculateBltiDefensePoints(
+              defense,
+              scoring
+            ),
+            30
+          );
+
+          assert.throws(() =>
+            calculateBltiDefensePoints(
+              defense,
+              {
+                ...scoring,
+                complete: false,
+              }
+            )
+          );
+
+          const input:
+            BltiSpecialValuationInput = {
+
+              playerId: "fixture-kicker",
+
+              season: 2026,
+
+              position: "K",
+
+              identityVerified: true,
+
+              currentSeasonPoolVerified: true,
+
+              eligible: true,
+
+              evidenceVerified: true,
+
+              evidenceCapturedAt: capturedAt,
+
+              remainingGames: 4,
+
+              expectedPlayableGames: 4,
+
+              scheduleGrade: 90,
+
+              performanceGrade: 90,
+
+              availabilityGrade: 100,
+
+              waiverPointsPerGame: [
+                7, 8, 8.5, 9,
+              ],
+
+              waiverPoolVerified: true,
+
+              exceptionalPointsAboveReplacement: 5,
+
+              now,
+
+              projections: [
+
+                {
+                  source: "fixture-alpha",
+
+                  independenceGroup: "alpha",
+
+                  playerId: "fixture-kicker",
+
+                  season: 2026,
+
+                  position: "K",
+
+                  capturedAt,
+
+                  sourceAuthorized: true,
+
+                  identityVerified: true,
+
+                  scoringVerified: true,
+
+                  remainingGames: 4,
+
+                  projectedPoints: 48,
+                },
+
+                {
+                  source: "fixture-beta",
+
+                  independenceGroup: "beta",
+
+                  playerId: "fixture-kicker",
+
+                  season: 2026,
+
+                  position: "K",
+
+                  capturedAt,
+
+                  sourceAuthorized: true,
+
+                  identityVerified: true,
+
+                  scoringVerified: true,
+
+                  remainingGames: 4,
+
+                  projectedPoints: 48,
+                },
+              ],
+            };
+
+          const elite =
+            calculateBltiSpecialValue(input);
+
+          assert.equal(
+            elite.status,
+            "calculated"
+          );
+
+          assert.equal(
+            elite.confidence,
+            "corroborated"
+          );
+
+          assert.ok(
+            elite.grade! <= 15
+          );
+
+          const replaceable =
+            calculateBltiSpecialValue({
+
+              ...input,
+
+              waiverPointsPerGame: [
+                12, 12, 12,
+              ],
+            });
+
+          assert.ok(
+            replaceable.grade! <= 2.3
+          );
+
+          assert.ok(
+            replaceable.grade! < elite.grade!
+          );
+
+          const injured =
+            calculateBltiSpecialValue({
+
+              ...input,
+
+              expectedPlayableGames: 2,
+            });
+
+          assert.ok(
+            injured.grade! < elite.grade!
+          );
+
+          const unavailable =
+            calculateBltiSpecialValue({
+
+              ...input,
+
+              waiverPoolVerified: false,
+            });
+
+          assert.equal(
+            unavailable.grade,
+            null
+          );
+
+          const seasonEnding =
+            calculateBltiSpecialValue({
+
+              ...input,
+
+              expectedPlayableGames: 0,
+            });
+
+          assert.equal(
+            seasonEnding.grade,
+            0
+          );
+
+          const defenseValue =
+            calculateBltiSpecialValue({
+
+              ...input,
+
+              position: "DEF",
+
+              projections:
+                input.projections.map(
+                  row => ({
+                    ...row,
+                    position: "DEF" as const,
+                  })
+                ),
+            });
+
+          assert.ok(
+            defenseValue.grade! <= 20
+          );
+
+          assert.equal(
+            classifySpecialTeamsGrade(
+              "DEF",
+              12
+            ),
+            "Elite defense"
+          );
+
+          const pool =
+            reconcileBltiFullPool({
+
+              season: 2026,
+
+              leagueKey: "fixture-league",
+
+              retrievedAt: capturedAt,
+
+              expectedPlayerCount: 6,
+
+              paginationComplete: true,
+
+              sourceAuthorized: true,
+
+              leagueVerified: true,
+
+              players:
+                [
+                  "QB",
+                  "RB",
+                  "WR",
+                  "TE",
+                  "K",
+                  "DEF",
+                ].map(
+                  (position, index) => ({
+
+                    yahooPlayerKey:
+                      `fixture.p.${index}`,
+
+                    yahooPlayerId:
+                      `fixture-${index}`,
+
+                    season: 2026,
+
+                    name:
+                      `Fixture ${position}`,
+
+                    nflTeam: "FIX",
+
+                    eligiblePositions: [
+                      position,
+                    ],
+
+                    primaryPosition:
+                      position,
+
+                    rookie: false,
+
+                    eligible: true,
+
+                    identityVerified: true,
+                  })
+                ),
+            },
+
+            [
+              "QB",
+              "RB",
+              "WR",
+              "TE",
+              "K",
+              "DEF",
+            ],
+
+            now
+          );
+
+          assert.equal(
+            pool.status,
+            "ready"
+          );
+
+          assert.equal(
+            pool.players.length,
+            6
+          );
+
+          assert.equal(
+            pool.positionCounts.K,
+            1
+          );
+
+          assert.equal(
+            pool.positionCounts.DEF,
+            1
+          );
+
+          assert.equal(
+            pool.officialRulingsEnabled,
+            false
+          );
+
+          console.log(
+            "BLTI special teams verification passed."
+          );
+
+          TS
+
+          npx --yes tsx \
+            scripts/test-blti-special-teams-ci.ts
+
+      - name: Verification summary
+        run: |
+          echo "## BLTI Special Teams" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Kicker scoring: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Defense scoring: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Special teams touchdowns: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Replacement value: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Availability adjustments: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Six-position player pool: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production activation: Disabled" >> "$GITHUB_STEP_SUMMARY"
