@@ -1,0 +1,637 @@
+
+name: Newsletter Execution Storage
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-newsletter-execution-storage:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    services:
+
+      postgres:
+
+        image: postgres:16
+
+        env:
+
+          POSTGRES_USER: postgres
+
+          POSTGRES_PASSWORD: newsletter_ci
+
+          POSTGRES_DB: newsletter_ci
+
+        ports:
+          - 5432:5432
+
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+
+      PGPASSWORD: newsletter_ci
+
+      PGHOST: localhost
+
+      PGPORT: 5432
+
+      PGUSER: postgres
+
+      PGDATABASE: newsletter_ci
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Prepare isolated database
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+
+          create role anon nologin;
+
+          create role authenticated nologin;
+
+          create role service_role
+            nologin bypassrls;
+
+          SQL
+
+      - name: Apply newsletter migration
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612090010_newsletter_execution_records.sql
+
+      - name: Verify persistent execution records
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+
+          do $test$
+
+          declare
+
+            r text := repeat('a',64);
+
+            old_r text := repeat('b',64);
+
+            k text :=
+              'boys-newsletter-' ||
+              repeat('c',64);
+
+            accepted_time timestamptz :=
+              now();
+
+          begin
+
+            if has_table_privilege(
+              'anon',
+              'public.newsletter_execution_records',
+              'SELECT'
+            ) then
+
+              raise exception
+                'Anonymous access was granted';
+
+            end if;
+
+            if has_table_privilege(
+              'authenticated',
+              'public.newsletter_execution_records',
+              'UPDATE'
+            ) then
+
+              raise exception
+                'Authenticated access was granted';
+
+            end if;
+
+            if has_function_privilege(
+              'authenticated',
+              'public.claim_newsletter_delivery(integer,integer,text,text,text)',
+              'EXECUTE'
+            ) then
+
+              raise exception
+                'Unauthorized function access';
+
+            end if;
+
+            insert into
+              public.newsletter_execution_records (
+
+                season,
+
+                week,
+
+                draft_id,
+
+                revision,
+
+                source_reference,
+
+                source_verified,
+
+                scoring_final,
+
+                article_validated
+
+              )
+
+            values (
+
+              2026,
+
+              12,
+
+              'fictional-draft',
+
+              r,
+
+              'fictional-source',
+
+              true,
+
+              true,
+
+              true
+
+            );
+
+            if public.claim_newsletter_delivery(
+              2026,12,'fictional-draft',
+              old_r,k
+            ) then
+
+              raise exception
+                'Incorrect revision was claimed';
+
+            end if;
+
+            if not public.claim_newsletter_delivery(
+              2026,12,'fictional-draft',
+              r,k
+            ) then
+
+              raise exception
+                'Valid delivery claim failed';
+
+            end if;
+
+            if public.claim_newsletter_delivery(
+              2026,12,'fictional-draft',
+              r,k
+            ) then
+
+              raise exception
+                'Duplicate claim was accepted';
+
+            end if;
+
+            if public.record_newsletter_revision_approval(
+              2026,12,'fictional-draft',
+              r,'fictional-commissioner'
+            ) then
+
+              raise exception
+                'Approval before delivery was accepted';
+
+            end if;
+
+            if not public.record_newsletter_acceptance(
+              2026,12,'fictional-draft',
+              r,k,'fictional-message',
+              accepted_time
+            ) then
+
+              raise exception
+                'Provider acceptance was not recorded';
+
+            end if;
+
+            if not public.record_newsletter_acceptance(
+              2026,12,'fictional-draft',
+              r,k,'fictional-message',
+              accepted_time
+            ) then
+
+              raise exception
+                'Identical receipt retry failed';
+
+            end if;
+
+            if public.record_newsletter_revision_approval(
+              2026,12,'fictional-draft',
+              r,'fictional-commissioner'
+            ) then
+
+              raise exception
+                'Provider acceptance was treated as delivery';
+
+            end if;
+
+            if public.confirm_newsletter_delivery(
+              'incorrect-message',
+              now()
+            ) then
+
+              raise exception
+                'Incorrect provider receipt was accepted';
+
+            end if;
+
+            if not public.confirm_newsletter_delivery(
+              'fictional-message',
+              now()
+            ) then
+
+              raise exception
+                'Delivery confirmation failed';
+
+            end if;
+
+            if public.record_newsletter_revision_approval(
+              2026,12,'fictional-draft',
+              old_r,'fictional-commissioner'
+            ) then
+
+              raise exception
+                'Incorrect revision was approved';
+
+            end if;
+
+            if not public.record_newsletter_revision_approval(
+              2026,12,'fictional-draft',
+              r,'fictional-commissioner'
+            ) then
+
+              raise exception
+                'Valid revision approval failed';
+
+            end if;
+
+            if public.record_newsletter_revision_approval(
+              2026,12,'fictional-draft',
+              r,'different-commissioner'
+            ) then
+
+              raise exception
+                'Existing approval was overwritten';
+
+            end if;
+
+            if public.mark_newsletter_delivery_uncertain(
+              2026,12,'fictional-draft',
+              r,k
+            ) then
+
+              raise exception
+                'Confirmed delivery was overwritten';
+
+            end if;
+
+            if not exists (
+
+              select 1
+
+              from public.newsletter_execution_records
+
+              where season = 2026
+
+                and week = 12
+
+                and revision = r
+
+                and delivery_status = 'delivered'
+
+                and approved_at is not null
+
+                and approved_by =
+                  'fictional-commissioner'
+
+            ) then
+
+              raise exception
+                'Persistent execution state is incorrect';
+
+            end if;
+
+          end;
+
+          $test$;
+
+          SQL
+
+      - name: Verify stored execution evidence
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-newsletter-storage-ci.ts <<'TS'
+
+          import assert from "node:assert/strict";
+
+          import {
+            newsletterDeliveryKey,
+            type NewsletterDeliveryIdentity,
+          } from "../lib/newsletter-delivery-identity";
+
+          import {
+            buildStoredNewsletterEvidence,
+          } from "../lib/newsletter-stored-execution-evidence";
+
+          import {
+            evaluateNewsletterPublicationReadiness,
+          } from "../lib/newsletter-publication-readiness";
+
+          import type {
+            NewsletterExecutionRecord,
+          } from "../lib/newsletter-execution-store";
+
+          const identity:
+            NewsletterDeliveryIdentity = {
+
+              year:2026,
+
+              week:12,
+
+              draftId:"fictional-draft",
+
+              revision:"a".repeat(64),
+            };
+
+          const record:
+            NewsletterExecutionRecord = {
+
+              season:2026,
+
+              week:12,
+
+              draft_id:"fictional-draft",
+
+              revision:identity.revision,
+
+              source_reference:
+                "fictional-source",
+
+              source_verified:true,
+
+              scoring_final:true,
+
+              article_validated:true,
+
+              delivery_key:
+                newsletterDeliveryKey(identity),
+
+              delivery_status:"delivered",
+
+              delivery_claimed_at:
+                "2026-12-01T00:00:00Z",
+
+              provider_message_id:
+                "fictional-message",
+
+              provider_accepted_at:
+                "2026-12-01T00:01:00Z",
+
+              delivered_at:
+                "2026-12-01T00:02:00Z",
+
+              approved_at:
+                "2026-12-01T00:03:00Z",
+
+              approved_by:
+                "fictional-commissioner",
+            };
+
+          const input = {
+
+            currentDraft:identity,
+
+            record,
+
+            commissionerAuthenticated:true,
+
+            commissionerId:
+              "fictional-commissioner",
+
+            deliveryAuthorized:true,
+
+            publicationAuthorized:true,
+          };
+
+          function evaluate(
+            value: Parameters<
+              typeof buildStoredNewsletterEvidence
+            >[0]
+          ) {
+
+            return evaluateNewsletterPublicationReadiness(
+
+              buildStoredNewsletterEvidence(
+                value
+              )
+            );
+          }
+
+          assert.equal(
+            evaluate(input).publicationReady,
+            true
+          );
+
+          assert.equal(
+
+            evaluate({
+
+              ...input,
+
+              currentDraft:{
+
+                ...identity,
+
+                revision:"b".repeat(64),
+              },
+
+            }).publicationReady,
+
+            false
+          );
+
+          assert.equal(
+
+            evaluate({
+
+              ...input,
+
+              commissionerAuthenticated:false,
+
+            }).publicationReady,
+
+            false
+          );
+
+          assert.equal(
+
+            evaluate({
+
+              ...input,
+
+              commissionerId:
+                "different-commissioner",
+
+            }).publicationReady,
+
+            false
+          );
+
+          assert.equal(
+
+            evaluate({
+
+              ...input,
+
+              record:{
+
+                ...record,
+
+                delivery_status:"accepted",
+
+                delivered_at:null,
+
+              },
+
+            }).publicationReady,
+
+            false
+          );
+
+          assert.equal(
+
+            evaluate({
+
+              ...input,
+
+              record:{
+
+                ...record,
+
+                delivery_key:
+                  "incorrect-delivery-key",
+
+              },
+
+            }).publicationReady,
+
+            false
+          );
+
+          assert.equal(
+
+            evaluate({
+
+              ...input,
+
+              record:{
+
+                ...record,
+
+                approved_at:
+                  "2026-12-01T00:00:00Z",
+
+              },
+
+            }).publicationReady,
+
+            false
+          );
+
+          assert.equal(
+
+            evaluate({
+
+              ...input,
+
+              record:{
+
+                ...record,
+
+                source_verified:false,
+
+              },
+
+            }).publicationReady,
+
+            false
+          );
+
+          assert.equal(
+
+            evaluate({
+
+              ...input,
+
+              record:null,
+
+            }).publicationReady,
+
+            false
+          );
+
+          assert.equal(
+
+            evaluate({
+
+              ...input,
+
+              publicationAuthorized:false,
+
+            }).publicationReady,
+
+            false
+          );
+
+          console.log(
+            "Stored newsletter execution evidence tests passed."
+          );
+
+          TS
+
+          npx --yes tsx \
+            scripts/test-newsletter-storage-ci.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Newsletter Execution Storage" >> "$GITHUB_STEP_SUMMARY"
+          echo "- PostgreSQL migration: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Database access restrictions: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate delivery claims: Rejected" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Incorrect revisions: Rejected" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Provider receipt persistence: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Confirmed delivery requirement: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Revision-specific approval: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Stored execution evidence: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production database writes: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- External emails sent: 0" >> "$GITHUB_STEP_SUMMARY"
