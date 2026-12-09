@@ -76,8 +76,12 @@ export function isHistoricalRefreshDue(
     getHistoricalLocalDate(now);
 
   return (
-    local.hour >=
-      HISTORICAL_REFRESH_SCHEDULE.dailyRefreshHour
+
+    local.hour ===
+      HISTORICAL_REFRESH_SCHEDULE.dailyRefreshHour &&
+
+    local.minute >=
+      HISTORICAL_REFRESH_SCHEDULE.dailyRefreshMinute
   );
 }
 

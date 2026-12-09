@@ -1,0 +1,387 @@
+
+name: Historical Commissioner Approval
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-commissioner-approval:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    env:
+      HISTORICAL_DATABASE_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install application dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify TypeScript compatibility
+        run: |
+          npx tsc --noEmit
+
+      - name: Verify commissioner approval safeguards
+        run: |
+          cat > scripts/test-historical-commissioner-approval-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            approveHistoricalAwardEdition,
+            type CommissionerAwardApprovalDependencies,
+          } from "../lib/historical-commissioner-approval";
+
+          import {
+            isHistoricalRefreshDue,
+            getDailyHistoricalRefreshKey,
+          } from "../lib/historical-refresh-schedule";
+
+          import type {
+            HistoricalPermissions,
+          } from "../lib/historical-access-policy";
+
+          const permissions: HistoricalPermissions = {
+            personalRetrieval: true,
+            historicalRetention: true,
+            calculatedStatisticsRetention: true,
+            aiProcessing: false,
+            leaguePublication: true,
+            automaticImport: true,
+            newsletterDelivery: false,
+            documentaryProduction: false,
+            commercialUse: false,
+          };
+
+          const request = {
+            season: 2020,
+            revision: 1,
+            fingerprint: "a".repeat(64),
+          };
+
+          async function main() {
+
+            let sessionReads = 0;
+            let draftReads = 0;
+            let writes = 0;
+            let queued = 0;
+
+            const dependencies:
+              CommissionerAwardApprovalDependencies = {
+
+                getVerifiedSession: async () => {
+
+                  sessionReads += 1;
+
+                  return {
+                    userId: "fictional-commissioner",
+                  };
+                },
+
+                loadAwardEdition: async () => {
+
+                  draftReads += 1;
+
+                  return null;
+                },
+
+                writer: {
+
+                  record: async () => {
+
+                    writes += 1;
+
+                    return true;
+                  },
+                },
+
+                enqueueRefresh: async () => {
+
+                  queued += 1;
+                },
+              };
+
+            const blocked =
+              await approveHistoricalAwardEdition(
+                {
+                  ...permissions,
+                  leaguePublication: false,
+                },
+                "fictional-commissioner",
+                request,
+                dependencies
+              );
+
+            assert.equal(blocked.status, "blocked");
+
+            assert.equal(sessionReads, 0);
+            assert.equal(draftReads, 0);
+            assert.equal(writes, 0);
+
+            console.log(
+              "PASS: Unauthorized historical access"
+            );
+
+            const unauthorized =
+              await approveHistoricalAwardEdition(
+                permissions,
+                "different-commissioner",
+                request,
+                dependencies
+              );
+
+            assert.equal(
+              unauthorized.status,
+              "unauthorized"
+            );
+
+            assert.equal(draftReads, 0);
+            assert.equal(writes, 0);
+
+            console.log(
+              "PASS: Commissioner identity protection"
+            );
+
+            const signedOut =
+              await approveHistoricalAwardEdition(
+                permissions,
+                "fictional-commissioner",
+                request,
+                {
+                  ...dependencies,
+                  getVerifiedSession: async () => null,
+                }
+              );
+
+            assert.equal(
+              signedOut.status,
+              "unauthorized"
+            );
+
+            assert.equal(writes, 0);
+
+            console.log(
+              "PASS: Signed-out approval protection"
+            );
+
+            const invalid =
+              await approveHistoricalAwardEdition(
+                permissions,
+                "fictional-commissioner",
+                {
+                  ...request,
+                  fingerprint: "invalid",
+                },
+                dependencies
+              );
+
+            assert.equal(invalid.status, "invalid");
+
+            assert.equal(draftReads, 0);
+            assert.equal(writes, 0);
+
+            console.log(
+              "PASS: Invalid approval fingerprint"
+            );
+
+            const stale =
+              await approveHistoricalAwardEdition(
+                permissions,
+                "fictional-commissioner",
+                request,
+                dependencies
+              );
+
+            assert.equal(stale.status, "stale");
+
+            assert.equal(draftReads, 1);
+            assert.equal(writes, 0);
+            assert.equal(queued, 0);
+
+            console.log(
+              "PASS: Missing server-side award draft"
+            );
+
+            const winterEarly =
+              new Date("2026-12-09T10:00:00Z");
+
+            const winterDue =
+              new Date("2026-12-09T11:00:00Z");
+
+            const summerDue =
+              new Date("2026-07-08T10:00:00Z");
+
+            const summerLate =
+              new Date("2026-07-08T11:00:00Z");
+
+            assert.equal(
+              isHistoricalRefreshDue(winterEarly),
+              false
+            );
+
+            assert.equal(
+              isHistoricalRefreshDue(winterDue),
+              true
+            );
+
+            assert.equal(
+              isHistoricalRefreshDue(summerDue),
+              true
+            );
+
+            assert.equal(
+              isHistoricalRefreshDue(summerLate),
+              false
+            );
+
+            assert.equal(
+              getDailyHistoricalRefreshKey(winterEarly),
+              getDailyHistoricalRefreshKey(winterDue)
+            );
+
+            console.log(
+              "PASS: Mountain Time daylight-saving selection"
+            );
+
+            console.log(
+              "All commissioner approval guard tests passed."
+            );
+          }
+
+          main().catch(error => {
+
+            console.error(error);
+
+            process.exitCode = 1;
+          });
+          TS
+
+          npx --yes tsx \
+            scripts/test-historical-commissioner-approval-ci.ts
+
+      - name: Verify historical execution regression
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-refresh-execution.ts
+
+      - name: Verify historical refresh regression
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-refresh-coordinator.ts
+
+      - name: Verify runtime authorization structure
+        run: |
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+
+          const runtime = fs.readFileSync(
+            "lib/historical-refresh-runtime.ts",
+            "utf8"
+          );
+
+          const schedule = fs.readFileSync(
+            "lib/historical-refresh-schedule.ts",
+            "utf8"
+          );
+
+          const configuration = JSON.parse(
+            fs.readFileSync("vercel.json", "utf8")
+          );
+
+          assert.ok(
+            runtime.includes('import "server-only"')
+          );
+
+          assert.ok(
+            runtime.includes(
+              "historicalRecordPublicationAllowed"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "HISTORICAL_DATABASE_ENABLED"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "createHistoricalAutomationDatabase"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "executeHistoricalRefresh"
+            )
+          );
+
+          assert.ok(
+            schedule.includes(
+              "productionEnabled: false"
+            )
+          );
+
+          assert.ok(
+            configuration.crons.some(
+              cron =>
+                cron.path ===
+                  "/api/cron/historical-refresh" &&
+                cron.schedule === "0 10,11 * * *"
+            )
+          );
+
+          for (const path of [
+            "/api/cron/weekly-update",
+            "/api/cron/blti-refresh",
+            "/api/cron/season-finale"
+          ]) {
+
+            assert.ok(
+              configuration.crons.some(
+                cron => cron.path === path
+              )
+            );
+          }
+
+          console.log(
+            "PASS: Runtime authorization structure"
+          );
+
+          console.log(
+            "PASS: Existing cron jobs preserved"
+          );
+          NODE
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Commissioner Approval" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript compatibility: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical authorization protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commissioner identity protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Signed-out approval protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Invalid fingerprint protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Missing award draft protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Mountain Time scheduling: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical execution regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical refresh regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Existing cron jobs preserved: Confirmed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production execution: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch F.94-F.98: Passed" >> "$GITHUB_STEP_SUMMARY"
