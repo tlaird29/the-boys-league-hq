@@ -20,6 +20,17 @@ import {
   type NewsletterMemoryEdition,
 } from "./newsletter-editorial-memory";
 
+type NewsletterMemoryDatabaseRow = {
+  season: number;
+  week: number;
+  revision: number | string;
+  publication_reference: string;
+  storyline_keys: string[];
+  punchlines: string[];
+  opening: string;
+  published_at: string;
+};
+
 export type NewsletterMemoryReadResult = {
   status: "blocked" | "ready" | "failed";
   memory: NewsletterEditorialMemory | null;
@@ -106,9 +117,7 @@ export async function loadNewsletterEditorialMemory(
       const { data, error } = await client
         .from("newsletter_editorial_memory")
         .select(
-          "season,week,revision," +
-          "publication_reference,storyline_keys," +
-          "punchlines,opening,published_at"
+          "season,week,revision,publication_reference,storyline_keys,punchlines,opening,published_at"
         )
         .or(
           `season.lt.${season},` +
@@ -123,9 +132,14 @@ export async function loadNewsletterEditorialMemory(
         .range(
           offset,
           offset + pageSize - 1
-        );
+        )
+        .returns<NewsletterMemoryDatabaseRow[]>();
 
-      if (error || !data) {
+      if (
+        error ||
+        !data ||
+        !Array.isArray(data)
+      ) {
         throw new Error(
           "Newsletter memory retrieval failed."
         );
