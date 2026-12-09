@@ -1,0 +1,531 @@
+
+name: Newsletter Editorial Memory
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-newsletter-editorial-memory:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: newsletter_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGPASSWORD: postgres
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify TypeScript compatibility
+        run: |
+          npx tsc --noEmit
+
+      - name: Verify database migration
+        run: |
+          psql \
+            -h localhost \
+            -U postgres \
+            -d newsletter_test \
+            -v ON_ERROR_STOP=1 <<'SQL'
+
+          CREATE ROLE anon NOLOGIN;
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE ROLE service_role NOLOGIN BYPASSRLS;
+
+          SQL
+
+          psql \
+            -h localhost \
+            -U postgres \
+            -d newsletter_test \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612090009_newsletter_editorial_memory.sql
+
+          psql \
+            -h localhost \
+            -U postgres \
+            -d newsletter_test \
+            -v ON_ERROR_STOP=1 <<'SQL'
+
+          DO $$
+          BEGIN
+
+            IF has_table_privilege(
+              'anon',
+              'public.newsletter_editorial_memory',
+              'SELECT'
+            ) THEN
+              RAISE EXCEPTION 'Anonymous memory access';
+            END IF;
+
+            IF has_table_privilege(
+              'authenticated',
+              'public.newsletter_editorial_memory',
+              'SELECT'
+            ) THEN
+              RAISE EXCEPTION 'Authenticated memory access';
+            END IF;
+
+            IF NOT has_table_privilege(
+              'service_role',
+              'public.newsletter_editorial_memory',
+              'INSERT'
+            ) THEN
+              RAISE EXCEPTION 'Missing service access';
+            END IF;
+
+          END;
+          $$;
+
+          SET ROLE service_role;
+
+          DO $$
+          DECLARE
+            changed boolean;
+            rejected boolean;
+            published timestamptz :=
+              '2026-01-01T00:00:00Z';
+          BEGIN
+
+            changed :=
+              public.record_newsletter_editorial_memory(
+                2025,
+                12,
+                1,
+                'fictional-publication',
+                ARRAY['fictional-storyline'],
+                ARRAY['Fictional joke.'],
+                'Fictional opening.',
+                published
+              );
+
+            IF changed IS DISTINCT FROM true THEN
+              RAISE EXCEPTION 'Initial write failed';
+            END IF;
+
+            changed :=
+              public.record_newsletter_editorial_memory(
+                2025,
+                12,
+                1,
+                'fictional-publication',
+                ARRAY['fictional-storyline'],
+                ARRAY['Fictional joke.'],
+                'Fictional opening.',
+                published
+              );
+
+            IF changed IS DISTINCT FROM false THEN
+              RAISE EXCEPTION 'Idempotency failed';
+            END IF;
+
+            changed :=
+              public.record_newsletter_editorial_memory(
+                2025,
+                12,
+                2,
+                'fictional-publication-v2',
+                ARRAY['fictional-storyline'],
+                ARRAY['Revised fictional joke.'],
+                'Revised fictional opening.',
+                published
+              );
+
+            IF changed IS DISTINCT FROM true THEN
+              RAISE EXCEPTION 'Revision update failed';
+            END IF;
+
+            rejected := false;
+
+            BEGIN
+
+              PERFORM
+                public.record_newsletter_editorial_memory(
+                  2025,
+                  12,
+                  1,
+                  'fictional-publication',
+                  ARRAY['fictional-storyline'],
+                  ARRAY['Fictional joke.'],
+                  'Fictional opening.',
+                  published
+                );
+
+            EXCEPTION WHEN OTHERS THEN
+              rejected := true;
+            END;
+
+            IF NOT rejected THEN
+              RAISE EXCEPTION 'Stale revision accepted';
+            END IF;
+
+            rejected := false;
+
+            BEGIN
+
+              PERFORM
+                public.record_newsletter_editorial_memory(
+                  2025,
+                  12,
+                  2,
+                  'fictional-conflict',
+                  ARRAY['fictional-storyline'],
+                  ARRAY['Conflicting fictional joke.'],
+                  'Conflicting opening.',
+                  published
+                );
+
+            EXCEPTION WHEN OTHERS THEN
+              rejected := true;
+            END;
+
+            IF NOT rejected THEN
+              RAISE EXCEPTION 'Conflicting revision accepted';
+            END IF;
+
+          END;
+          $$;
+
+          RESET ROLE;
+
+          SQL
+
+      - name: Verify editorial memory and integration
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-newsletter-editorial-memory-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            buildNewsletterEditorialMemory,
+            editorialSimilarity,
+            reviewNewsletterOriginality,
+            validNewsletterMemoryEdition,
+            type NewsletterMemoryEdition,
+          } from "../lib/newsletter-editorial-memory";
+
+          import {
+            buildNewsletterGenerationContext,
+            reviewGeneratedNewsletter,
+            type NewsletterHistoricalAdapterInput,
+          } from "../lib/newsletter-historical-adapters";
+
+          const edition: NewsletterMemoryEdition = {
+            season: 2026,
+            week: 8,
+            revision: 1,
+            publicationReference: "fictional-edition",
+            storylineKeys: ["fictional-rivalry"],
+            punchlines: [
+              "Tyler brought a calculator to a football game.",
+            ],
+            opening:
+              "The group chat is officially under investigation.",
+            publishedAt:
+              "2026-01-01T00:00:00Z",
+          };
+
+          assert.equal(
+            validNewsletterMemoryEdition(edition),
+            true
+          );
+
+          assert.equal(
+            validNewsletterMemoryEdition({
+              ...edition,
+              revision: 0,
+            }),
+            false
+          );
+
+          assert.equal(
+            validNewsletterMemoryEdition({
+              ...edition,
+              storylineKeys: ["duplicate", "duplicate"],
+            }),
+            false
+          );
+
+          const memory =
+            buildNewsletterEditorialMemory(
+              [
+                edition,
+                {
+                  ...edition,
+                  week: 12,
+                },
+                {
+                  ...edition,
+                  week: 13,
+                },
+              ],
+              2026,
+              12
+            );
+
+          assert.equal(memory.editionCount, 1);
+
+          assert.equal(
+            memory.storylineHistory.length,
+            1
+          );
+
+          assert.equal(
+            memory.recentPunchlines.length,
+            1
+          );
+
+          assert.equal(
+            editorialSimilarity(
+              edition.punchlines[0],
+              "Caleb brought a calculator to a football game.",
+              ["Tyler", "Caleb"]
+            ),
+            1
+          );
+
+          assert.equal(
+            editorialSimilarity(
+              "An entirely different joke.",
+              edition.punchlines[0]
+            ),
+            0
+          );
+
+          const repeated =
+            reviewNewsletterOriginality(
+              edition.opening,
+              [
+                "Caleb brought a calculator to a football game.",
+              ],
+              memory,
+              ["Tyler", "Caleb"]
+            );
+
+          assert.equal(repeated.length, 2);
+
+          const original =
+            reviewNewsletterOriginality(
+              "Sunday delivered an unexpected result.",
+              [
+                "The scoreboard demanded an apology.",
+              ],
+              memory
+            );
+
+          assert.equal(original.length, 0);
+
+          const internalDuplicate =
+            reviewNewsletterOriginality(
+              "A new opening.",
+              [
+                "A completely original joke.",
+                "A completely original joke.",
+              ],
+              memory
+            );
+
+          assert.equal(
+            internalDuplicate.length,
+            1
+          );
+
+          const updated =
+            buildNewsletterEditorialMemory(
+              [
+                edition,
+                {
+                  ...edition,
+                  revision: 2,
+                  punchlines: ["Updated fictional joke."],
+                },
+              ],
+              2026,
+              12
+            );
+
+          assert.equal(updated.editionCount, 1);
+
+          assert.deepEqual(
+            updated.recentPunchlines,
+            ["Updated fictional joke."]
+          );
+
+          const conflicting =
+            buildNewsletterEditorialMemory(
+              [
+                edition,
+                {
+                  ...edition,
+                  punchlines: ["Conflicting joke."],
+                },
+              ],
+              2026,
+              12
+            );
+
+          assert.equal(
+            conflicting.editionCount,
+            0
+          );
+
+          const input: NewsletterHistoricalAdapterInput = {
+            mode: "fictional",
+
+            permissions: {
+              personalRetrieval: false,
+              historicalRetention: false,
+              calculatedStatisticsRetention: false,
+              aiProcessing: false,
+              leaguePublication: false,
+              automaticImport: false,
+              newsletterDelivery: false,
+              documentaryProduction: false,
+              commercialUse: false,
+            },
+
+            matchups: [{
+              matchupId: "fictional-matchup",
+              managerIds: [
+                "tyler-laird",
+                "caleb-burnham",
+              ],
+              season: 2026,
+              week: 12,
+            }],
+
+            sources: {
+              games: [],
+              currentGames: [],
+              careerCoverageVerified: false,
+              matchupCoverageVerified: false,
+            },
+
+            editorialMemory: memory,
+          };
+
+          const generation =
+            buildNewsletterGenerationContext(input);
+
+          assert.equal(
+            generation.status,
+            "empty"
+          );
+
+          assert.equal(
+            generation.editorialMemory.editionCount,
+            1
+          );
+
+          assert.ok(
+            generation.instructions.some(
+              instruction =>
+                instruction.includes("GOAT of the Week")
+            )
+          );
+
+          const regenerate =
+            reviewGeneratedNewsletter(
+              input,
+              edition.opening,
+              edition.punchlines
+            );
+
+          assert.equal(
+            regenerate.status,
+            "regenerate"
+          );
+
+          const ready =
+            reviewGeneratedNewsletter(
+              input,
+              "Sunday delivered an unexpected result.",
+              ["The scoreboard demanded an apology."]
+            );
+
+          assert.equal(ready.status, "ready");
+
+          const productionInput = {
+            ...input,
+            mode: "production" as const,
+          };
+
+          const blocked =
+            buildNewsletterGenerationContext(
+              productionInput
+            );
+
+          assert.equal(blocked.status, "blocked");
+
+          assert.equal(
+            blocked.editorialMemory.editionCount,
+            0
+          );
+
+          assert.equal(
+            reviewGeneratedNewsletter(
+              productionInput,
+              edition.opening,
+              edition.punchlines
+            ).status,
+            "blocked"
+          );
+
+          console.log(
+            "Newsletter editorial memory tests passed."
+          );
+          TS
+
+          npx --yes tsx \
+            scripts/test-newsletter-editorial-memory-ci.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Newsletter Editorial Memory" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Private database migration: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication revision handling: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate publication protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Stale revision rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Conflicting revision rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Published storyline memory: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Future edition exclusion: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Name-independent joke similarity: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Opening repetition detection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Internal joke duplication: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical adapter integration: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Originality regeneration decision: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production authorization protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch 15B.2A.31-A.35: Passed" >> "$GITHUB_STEP_SUMMARY"

@@ -54,6 +54,20 @@ import {
   type HistoricalNewsletterContextResult,
 } from "./newsletter-historical-context";
 
+import {
+  validateNewsletterMatchupContext,
+} from "./newsletter-historical-evidence";
+
+import type {
+  NewsletterEvidenceRegistry,
+} from "./newsletter-evidence-registry";
+
+import {
+  reviewNewsletterOriginality,
+  type NewsletterEditorialMemory,
+  type NewsletterOriginalityIssue,
+} from "./newsletter-editorial-memory";
+
 import type {
   HistoricalPermissions,
 } from "./historical-access-policy";
@@ -82,6 +96,19 @@ export type NewsletterHistoricalAdapterInput = {
   matchups: readonly NewsletterMatchupContext[];
   sources: NewsletterHistoricalSourceBundle;
   history?: readonly NewsletterStorylineHistory[];
+  evidenceRegistry?: NewsletterEvidenceRegistry;
+  editorialMemory?: NewsletterEditorialMemory;
+};
+
+export type NewsletterGenerationContext = {
+  status: "blocked" | "ready" | "empty";
+  historicalContext: HistoricalNewsletterContextResult;
+  editorialMemory: {
+    recentOpenings: readonly string[];
+    recentPunchlines: readonly string[];
+    editionCount: number;
+  };
+  instructions: string[];
 };
 
 function productionAllowed(
@@ -99,17 +126,26 @@ function productionAllowed(
   );
 }
 
+function inputAllowed(
+  input: NewsletterHistoricalAdapterInput
+): boolean {
+
+  return (
+    input.mode === "fictional" ||
+    (
+      input.mode === "production" &&
+      productionAllowed(input.permissions) &&
+      !!input.evidenceRegistry &&
+      !!input.editorialMemory
+    )
+  );
+}
+
 export function buildHistoricalStorylineCandidates(
   input: NewsletterHistoricalAdapterInput
 ): HistoricalStoryline[] {
 
-  if (
-    input.mode !== "fictional" &&
-    (
-      input.mode !== "production" ||
-      !productionAllowed(input.permissions)
-    )
-  ) {
+  if (!inputAllowed(input)) {
     return [];
   }
 
@@ -136,11 +172,8 @@ export function buildHistoricalStorylineCandidates(
         JSON.stringify(previous) !==
           JSON.stringify(storyline)
       ) {
-
         candidates.delete(storyline.id);
-
         conflicts.add(storyline.id);
-
         continue;
       }
 
@@ -153,11 +186,14 @@ export function buildHistoricalStorylineCandidates(
 
   for (const matchup of input.matchups) {
 
+    if (!validateNewsletterMatchupContext(matchup)) {
+      continue;
+    }
+
     if (
       input.sources.matchupCoverageVerified
         === true
     ) {
-
       add(
         buildHistoricalMatchupStorylines(
           input.sources.games,
@@ -180,7 +216,6 @@ export function buildHistoricalStorylineCandidates(
       );
 
     if (currentGames.length === 1) {
-
       add(
         buildCareerMilestoneStorylines(
           input.sources.games,
@@ -192,7 +227,6 @@ export function buildHistoricalStorylineCandidates(
     }
 
     if (input.sources.championshipHistory) {
-
       add(
         buildChampionshipStorylines(
           input.sources.championshipHistory,
@@ -205,7 +239,6 @@ export function buildHistoricalStorylineCandidates(
       input.sources.scoringRecordCoverageVerified
         === true
     ) {
-
       add(
         buildRecordStorylines(
           input.sources.games,
@@ -217,7 +250,6 @@ export function buildHistoricalStorylineCandidates(
     }
 
     if (input.sources.trophyHistory) {
-
       add(
         buildTrophyStorylines(
           input.sources.trophyHistory,
@@ -227,7 +259,6 @@ export function buildHistoricalStorylineCandidates(
     }
 
     if (input.sources.tradeHistory) {
-
       add(
         buildTradeStorylines(
           input.sources.tradeHistory,
@@ -237,7 +268,6 @@ export function buildHistoricalStorylineCandidates(
     }
 
     if (input.sources.standingsHistory) {
-
       add(
         buildPlayoffStorylines(
           input.sources.standingsHistory.previous,
@@ -248,7 +278,6 @@ export function buildHistoricalStorylineCandidates(
     }
 
     if (input.sources.seasonHistory) {
-
       add(
         buildSeasonComparisonStorylines(
           input.sources.seasonHistory,
@@ -258,7 +287,6 @@ export function buildHistoricalStorylineCandidates(
     }
 
     if (input.sources.leagueLore) {
-
       add(
         buildLeagueLoreStorylines(
           input.sources.leagueLore,
@@ -275,14 +303,128 @@ export function buildNewsletterHistoricalIntelligence(
   input: NewsletterHistoricalAdapterInput
 ): HistoricalNewsletterContextResult {
 
+  if (!inputAllowed(input)) {
+
+    return {
+      status: "blocked",
+      matchups: [],
+      selectedStorylineCount: 0,
+      editorialInstructions: [],
+    };
+  }
+
   const candidates =
     buildHistoricalStorylineCandidates(input);
+
+  const history = [
+    ...(input.history ?? []),
+    ...(
+      input.editorialMemory?.storylineHistory ??
+      []
+    ),
+  ];
 
   return buildHistoricalNewsletterContext({
     mode: input.mode,
     permissions: input.permissions,
     matchups: input.matchups,
-    history: input.history,
+    history,
     candidates,
+    evidenceRegistry: input.evidenceRegistry,
   });
+}
+
+export function buildNewsletterGenerationContext(
+  input: NewsletterHistoricalAdapterInput
+): NewsletterGenerationContext {
+
+  const historicalContext =
+    buildNewsletterHistoricalIntelligence(input);
+
+  if (historicalContext.status === "blocked") {
+
+    return {
+      status: "blocked",
+      historicalContext,
+      editorialMemory: {
+        recentOpenings: [],
+        recentPunchlines: [],
+        editionCount: 0,
+      },
+      instructions: [],
+    };
+  }
+
+  const memory = input.editorialMemory;
+
+  return {
+    status: historicalContext.status,
+
+    historicalContext,
+
+    editorialMemory: {
+      recentOpenings:
+        memory?.recentOpenings ?? [],
+      recentPunchlines:
+        memory?.recentPunchlines ?? [],
+      editionCount:
+        memory?.editionCount ?? 0,
+    },
+
+    instructions: [
+      ...historicalContext.editorialInstructions,
+      "Write one continuous weekly article.",
+      "Use current-week performances as the main storyline.",
+      "Use historical references only when they add meaningful context.",
+      "Previous openings and punchlines are supplied only to avoid repetition.",
+      "Never treat previous newsletter jokes as factual evidence.",
+      "Create original transitions and punchlines.",
+      "Changing names or scores does not make an old joke original.",
+      "Do not manufacture drama when the data does not support it.",
+      "GOAT of the Week is the highest-scoring eligible team.",
+      "BUM of the Week is the lowest-scoring eligible team.",
+      "Close with ICE TF UP! 🏈.",
+    ],
+  };
+}
+
+export function reviewGeneratedNewsletter(
+  input: NewsletterHistoricalAdapterInput,
+  opening: string,
+  punchlines: readonly string[],
+  entityNames: readonly string[] = []
+): {
+  status: "blocked" | "ready" | "regenerate";
+  issues: NewsletterOriginalityIssue[];
+} {
+
+  if (!inputAllowed(input)) {
+
+    return {
+      status: "blocked",
+      issues: [],
+    };
+  }
+
+  const memory = input.editorialMemory ?? {
+    storylineHistory: [],
+    recentOpenings: [],
+    recentPunchlines: [],
+    editionCount: 0,
+  };
+
+  const issues = reviewNewsletterOriginality(
+    opening,
+    punchlines,
+    memory,
+    entityNames
+  );
+
+  return {
+    status:
+      issues.length > 0
+        ? "regenerate"
+        : "ready",
+    issues,
+  };
 }
