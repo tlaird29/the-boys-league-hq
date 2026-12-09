@@ -7,8 +7,20 @@ import {
   isHistoricalStorylineCategory,
   NEWSLETTER_INTELLIGENCE_POLICY,
   type HistoricalStoryline,
+  type HistoricalStorylineCategory,
   type NewsletterMatchupContext,
 } from "./newsletter-historical-intelligence";
+
+import type {
+  NewsletterEvidenceRegistry,
+} from "./newsletter-evidence-registry";
+
+const PAIR_SPECIFIC_CATEGORIES =
+  new Set<HistoricalStorylineCategory>([
+    "rivalry",
+    "head-to-head",
+    "championship-rematch",
+  ]);
 
 function nonempty(
   value: unknown,
@@ -22,12 +34,38 @@ function nonempty(
   );
 }
 
-export function validateHistoricalStoryline(
-  storyline: HistoricalStoryline,
+export function validateNewsletterMatchupContext(
   context: NewsletterMatchupContext
 ): boolean {
 
-  if (!storyline || !storyline.evidence) {
+  return (
+    !!context &&
+    nonempty(context.matchupId, 200) &&
+    Number.isInteger(context.season) &&
+    context.season >=
+      NEWSLETTER_INTELLIGENCE_POLICY.minimumSeason &&
+    context.season <= 2100 &&
+    Number.isInteger(context.week) &&
+    context.week >= 1 &&
+    context.week <= 18 &&
+    Array.isArray(context.managerIds) &&
+    context.managerIds.length === 2 &&
+    new Set(context.managerIds).size === 2 &&
+    context.managerIds.every(isActiveManager)
+  );
+}
+
+export function validateHistoricalStoryline(
+  storyline: HistoricalStoryline,
+  context: NewsletterMatchupContext,
+  registry?: NewsletterEvidenceRegistry
+): boolean {
+
+  if (
+    !storyline ||
+    !storyline.evidence ||
+    !validateNewsletterMatchupContext(context)
+  ) {
     return false;
   }
 
@@ -47,6 +85,13 @@ export function validateHistoricalStoryline(
     storyline.season <
       NEWSLETTER_INTELLIGENCE_POLICY.minimumSeason ||
     storyline.season > context.season
+  ) {
+    return false;
+  }
+
+  if (
+    storyline.season === context.season &&
+    storyline.week === undefined
   ) {
     return false;
   }
@@ -79,10 +124,22 @@ export function validateHistoricalStoryline(
     return false;
   }
 
+  const matchingManagers =
+    storyline.managerIds.filter(managerId =>
+      context.managerIds.includes(managerId)
+    );
+
+  if (!matchingManagers.length) {
+    return false;
+  }
+
   if (
-    !storyline.managerIds.some(
-      managerId =>
-        context.managerIds.includes(managerId)
+    PAIR_SPECIFIC_CATEGORIES.has(
+      storyline.category
+    ) &&
+    (
+      storyline.managerIds.length !== 2 ||
+      matchingManagers.length !== 2
     )
   ) {
     return false;
@@ -98,18 +155,31 @@ export function validateHistoricalStoryline(
 
   const evidence = storyline.evidence;
 
-  return (
+  const validEvidence =
     evidence.verified === true &&
     nonempty(evidence.source, 100) &&
     nonempty(evidence.recordId, 200) &&
     Number.isSafeInteger(evidence.revision) &&
-    evidence.revision > 0
-  );
+    evidence.revision > 0;
+
+  if (!validEvidence) {
+    return false;
+  }
+
+  if (
+    registry &&
+    !registry.supports(storyline)
+  ) {
+    return false;
+  }
+
+  return true;
 }
 
 export function filterVerifiedHistoricalStorylines(
   candidates: readonly HistoricalStoryline[],
-  context: NewsletterMatchupContext
+  context: NewsletterMatchupContext,
+  registry?: NewsletterEvidenceRegistry
 ): HistoricalStoryline[] {
 
   const groups =
@@ -117,11 +187,15 @@ export function filterVerifiedHistoricalStorylines(
 
   for (const candidate of candidates) {
 
-    if (!candidate || !nonempty(candidate.id, 200)) {
+    if (
+      !candidate ||
+      !nonempty(candidate.id, 200)
+    ) {
       continue;
     }
 
-    const group = groups.get(candidate.id) ?? [];
+    const group =
+      groups.get(candidate.id) ?? [];
 
     group.push(candidate);
 
@@ -141,7 +215,8 @@ export function filterVerifiedHistoricalStorylines(
     if (
       validateHistoricalStoryline(
         candidate,
-        context
+        context,
+        registry
       )
     ) {
       accepted.push(candidate);

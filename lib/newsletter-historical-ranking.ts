@@ -11,6 +11,10 @@ import {
   filterVerifiedHistoricalStorylines,
 } from "./newsletter-historical-evidence";
 
+import type {
+  NewsletterEvidenceRegistry,
+} from "./newsletter-evidence-registry";
+
 const CATEGORY_WEIGHTS:
   Record<HistoricalStorylineCategory, number> = {
 
@@ -32,6 +36,23 @@ const CATEGORY_WEIGHTS:
     "league-lore": 6,
   };
 
+export type NewsletterRankingOptions = {
+  registry?: NewsletterEvidenceRegistry;
+  maximumCandidates?: number;
+};
+
+export function isNewlyBrokenRecord(
+  storyline: HistoricalStoryline,
+  context: NewsletterMatchupContext
+): boolean {
+
+  return (
+    storyline.category === "record-broken" &&
+    storyline.season === context.season &&
+    storyline.week === context.week
+  );
+}
+
 function recentlyUsed(
   storyline: HistoricalStoryline,
   context: NewsletterMatchupContext,
@@ -43,7 +64,10 @@ function recentlyUsed(
     if (
       entry.storylineKey !==
         storyline.storylineKey ||
-      entry.season !== context.season
+      entry.season !== context.season ||
+      !Number.isInteger(entry.week) ||
+      entry.week < 1 ||
+      entry.week > 18
     ) {
       return false;
     }
@@ -74,59 +98,95 @@ export function scoreHistoricalStoryline(
   const matchupBonus =
     matchingManagers >= 2 ? 25 : 10;
 
+  const currentWeek =
+    storyline.season === context.season &&
+    storyline.week === context.week;
+
   const recencyBonus =
-    storyline.season === context.season
-      ? 12
-      : Math.max(
-          0,
-          8 - (
-            context.season - storyline.season
-          ) * 2
-        );
+    currentWeek
+      ? 16
+      : storyline.season === context.season
+        ? Math.max(
+            0,
+            12 -
+              (
+                context.week -
+                (storyline.week ?? context.week)
+              ) * 2
+          )
+        : Math.max(
+            0,
+            8 -
+              (
+                context.season -
+                storyline.season
+              ) * 2
+          );
+
+  const recordBonus =
+    isNewlyBrokenRecord(storyline, context)
+      ? 10
+      : 0;
 
   return (
     storyline.importance +
     CATEGORY_WEIGHTS[storyline.category] +
     matchupBonus +
-    recencyBonus
+    recencyBonus +
+    recordBonus
   );
 }
 
 export function rankHistoricalStorylines(
   candidates: readonly HistoricalStoryline[],
   context: NewsletterMatchupContext,
-  history: readonly NewsletterStorylineHistory[] = []
+  history: readonly NewsletterStorylineHistory[] = [],
+  options: NewsletterRankingOptions = {}
 ): HistoricalStoryline[] {
+
+  const maximum =
+    options.maximumCandidates ??
+    NEWSLETTER_INTELLIGENCE_POLICY
+      .maximumStorylinesPerMatchup;
+
+  if (
+    !Number.isSafeInteger(maximum) ||
+    maximum < 1
+  ) {
+    return [];
+  }
 
   const verified =
     filterVerifiedHistoricalStorylines(
       candidates,
-      context
+      context,
+      options.registry
     );
 
   const ranked = verified
-    .filter(storyline => {
 
-      const newlyBrokenRecord =
-        storyline.category === "record-broken" &&
-        storyline.season === context.season &&
-        storyline.week === context.week;
+    .filter(storyline =>
 
-      return (
-        newlyBrokenRecord ||
-        !recentlyUsed(
-          storyline,
-          context,
-          history
-        )
-      );
-    })
+      isNewlyBrokenRecord(
+        storyline,
+        context
+      ) ||
+
+      !recentlyUsed(
+        storyline,
+        context,
+        history
+      )
+
+    )
+
     .filter(storyline =>
       scoreHistoricalStoryline(
         storyline,
         context
       ) >= 65
     )
+
     .sort((a, b) =>
       scoreHistoricalStoryline(b, context) -
       scoreHistoricalStoryline(a, context) ||
@@ -139,18 +199,22 @@ export function rankHistoricalStorylines(
 
   for (const storyline of ranked) {
 
-    if (usedKeys.has(storyline.storylineKey)) {
+    if (
+      usedKeys.has(
+        storyline.storylineKey
+      )
+    ) {
       continue;
     }
 
-    usedKeys.add(storyline.storylineKey);
+    usedKeys.add(
+      storyline.storylineKey
+    );
 
     selected.push(storyline);
 
     if (
-      selected.length >=
-        NEWSLETTER_INTELLIGENCE_POLICY
-          .maximumStorylinesPerMatchup
+      selected.length >= maximum
     ) {
       break;
     }
