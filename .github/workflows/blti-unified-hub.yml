@@ -1,0 +1,281 @@
+
+name: BLTI Unified Trade Hub Integration
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-unified-hub:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    steps:
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify snapshot and trade service
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-hub-ci.ts <<'TS'
+
+          import assert from "node:assert/strict";
+
+          import {
+            validateBltiUnifiedSnapshot,
+            type BltiUnifiedSnapshot,
+          } from "../lib/blti-unified-snapshot";
+
+          import {
+            evaluateBltiHubTrade,
+            validBltiHubTradeRequest,
+          } from "../lib/blti-unified-hub-service";
+
+          import {
+            BLTI_DEFAULT_LINEUP,
+          } from "../lib/blti-full-lineup";
+
+          const now =
+            Date.parse("2026-12-09T12:00:00Z");
+
+          const teams =
+            Array.from(
+              { length: 10 },
+              (_, index) => ({
+                id: `team-${index}`,
+                name: `Fixture Team ${index}`,
+                playerIds: [`player-${index}`],
+              })
+            );
+
+          const snapshot: BltiUnifiedSnapshot = {
+            snapshotId: "fixture-snapshot",
+            season: 2026,
+            leagueKey: "fixture-league",
+            throughWeek: 13,
+
+            calculatedAt:
+              new Date(now - 3600000)
+                .toISOString(),
+
+            sourceAuthorized: true,
+            publicationAuthorized: true,
+            historicalCalibrationVerified: false,
+            rosterOwnershipVerified: true,
+            lineupSettingsVerified: true,
+            waiverPoolVerified: true,
+
+            teams,
+
+            lineupSettings:
+              BLTI_DEFAULT_LINEUP,
+
+            waiverPlayerIds: [],
+
+            players:
+              teams.map(
+                (_, index) => ({
+                  id: `player-${index}`,
+                  name: `Fixture Player ${index}`,
+                  team: "FIX",
+                  position: "RB",
+                  season: 2026,
+
+                  grade:
+                    index === 0 ? 80 : 55,
+
+                  projectedPointsPerGame: 15,
+                  classification: "Fixture",
+                  confidence: "corroborated",
+                })
+              ),
+          };
+
+          assert.equal(
+            validateBltiUnifiedSnapshot(
+              snapshot,
+              2026,
+              now
+            ).valid,
+            true
+          );
+
+          const request = {
+            snapshotId: "fixture-snapshot",
+            teamA: "team-0",
+            teamB: "team-1",
+            a: ["player-0"],
+            b: ["player-1"],
+          };
+
+          assert.equal(
+            validBltiHubTradeRequest(request),
+            true
+          );
+
+          const result =
+            evaluateBltiHubTrade(
+              snapshot,
+              request,
+              2026,
+              now
+            );
+
+          assert.equal(
+            result.status,
+            "calculated"
+          );
+
+          assert.equal(
+            result.assessment?.gap,
+            25
+          );
+
+          assert.equal(
+            result.assessment?.withinThreshold,
+            true
+          );
+
+          assert.equal(
+            result.officialRulingsEnabled,
+            false
+          );
+
+          assert.equal(
+            evaluateBltiHubTrade(
+              snapshot,
+              {
+                ...request,
+                snapshotId: "old-snapshot",
+              },
+              2026,
+              now
+            ).status,
+            "unavailable"
+          );
+
+          assert.equal(
+            evaluateBltiHubTrade(
+              snapshot,
+              {
+                ...request,
+                a: ["player-5"],
+              },
+              2026,
+              now
+            ).status,
+            "unavailable"
+          );
+
+          assert.equal(
+            validateBltiUnifiedSnapshot(
+              {
+                ...snapshot,
+                sourceAuthorized: false,
+              },
+              2026,
+              now
+            ).valid,
+            false
+          );
+
+          assert.equal(
+            validateBltiUnifiedSnapshot(
+              {
+                ...snapshot,
+                publicationAuthorized: false,
+              },
+              2026,
+              now
+            ).valid,
+            false
+          );
+
+          assert.equal(
+            validateBltiUnifiedSnapshot(
+              snapshot,
+              2027,
+              now
+            ).valid,
+            false
+          );
+
+          assert.equal(
+            validateBltiUnifiedSnapshot(
+              snapshot,
+              2026,
+              now + 72 * 3600000
+            ).valid,
+            false
+          );
+
+          assert.equal(
+            validateBltiUnifiedSnapshot(
+              {
+                ...snapshot,
+                waiverPlayerIds: ["player-0"],
+              },
+              2026,
+              now
+            ).valid,
+            false
+          );
+
+          assert.equal(
+            validBltiHubTradeRequest({
+              ...request,
+              a: ["player-0", "player-0"],
+            }),
+            false
+          );
+
+          assert.equal(
+            validBltiHubTradeRequest({
+              ...request,
+              teamB: "team-0",
+            }),
+            false
+          );
+
+          console.log(
+            "Unified Trade Hub service verification passed."
+          );
+
+          TS
+
+          npx --yes tsx \
+            scripts/test-blti-hub-ci.ts
+
+      - name: Verify production build
+        run: npm run build
+
+      - name: Verification summary
+        run: |
+          echo "## Unified Trade Hub" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Snapshot validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Roster ownership: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Trade threshold: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Authorization checks: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Stale snapshot rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production build: Passed" >> "$GITHUB_STEP_SUMMARY"
