@@ -1,4 +1,7 @@
-import type { ReactNode } from "react";
+
+import type {
+  ReactNode,
+} from "react";
 
 import Link from "next/link";
 
@@ -46,7 +49,7 @@ export default function TradeHubLayout({
           >
             THE TRADE HUB
             {" · "}
-            DEMONSTRATION MODE
+            BLTI
           </strong>
 
           <div
@@ -61,21 +64,14 @@ export default function TradeHubLayout({
               href="/trade-hub"
               style={linkStyle}
             >
-              DEMO EVALUATOR
-            </Link>
-
-            <Link
-              href="/trade-hub/sandbox"
-              style={linkStyle}
-            >
-              BLTI TEST SANDBOX
+              TRADE EVALUATOR
             </Link>
 
             <a
               href="#blti-dashboard"
               style={linkStyle}
             >
-              VIEW BLTI DASHBOARD ↓
+              BLTI STATUS ↓
             </a>
           </div>
         </div>
@@ -94,9 +90,10 @@ export default function TradeHubLayout({
             PRE-PRODUCTION MODE:
           </strong>
           {" "}
-          Live BLTI valuations and official trade
-          rulings are unavailable. The BLTI sandbox
-          uses fictional players and simulated values.
+          Official trade rulings remain disabled.
+          The public evaluator requires verified
+          current-season valuations and league
+          roster information.
         </div>
       </nav>
 
@@ -133,18 +130,19 @@ export default function TradeHubLayout({
               textDecoration: "underline",
             }}
           >
-            ↑ RETURN TO DEMO TRADE EVALUATOR
+            ↑ RETURN TO TRADE EVALUATOR
           </Link>
 
           <Link
             href="/trade-hub/sandbox"
             style={{
-              color: "#253027",
-              fontWeight: 800,
+              color: "#706b60",
+              fontSize: 11,
               textDecoration: "underline",
             }}
           >
-            OPEN FICTIONAL BLTI SANDBOX
+            Development test sandbox
+            (fictional data)
           </Link>
         </div>
       </div>

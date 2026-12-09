@@ -1,1639 +1,799 @@
 
 "use client";
 
-import Link from "next/link";
-import TradeIntelligencePanel from "../components/trade-intelligence-panel";
-
 import {
-  useMemo,
+  useEffect,
   useState,
+  useRef,
 } from "react";
 
 import type {
-  CSSProperties,
-} from "react";
+  BltiUnifiedPlayer,
+} from "../../lib/blti-unified-pipeline";
 
-import {
-  createTradeEngine,
-  TRADE_RULES,
-  type Trade,
-  type Assessment,
+import type {
+  BltiUnifiedTeam,
+} from "../../lib/blti-unified-snapshot";
+
+import type {
+  BltiTradeSuggestion,
+} from "../../lib/blti-unified-trade-suggestions";
+
+import type {
+  Trade,
 } from "../../lib/trade-engine";
 
+import UnifiedTeamSelector
+  from "./unified-team-selector";
+
+import UnifiedTradeResults, {
+  type UnifiedTradeAssessment,
+} from "./unified-trade-results";
+
 import {
-  DEMO_PLAYERS,
-  DEMO_ROSTER_A,
-  DEMO_ROSTER_B,
-  DEMO_TRADE,
-  TRADE_DATA_STATUS,
-} from "../../lib/trade-demo-data";
+  paper,
+  columns,
+  action,
+  input,
+  heading,
+  muted,
+  formatBlti,
+} from "./unified-styles";
 
-type Side = "A" | "B";
-
-type Suggestion = {
-  trade: Trade;
-  assessment: Assessment;
-  changes: number;
-  quality: number;
-  reason: string;
+type Catalog = {
+  status: "ready";
+  snapshotId: string;
+  season: number;
+  throughWeek: number;
+  calculatedAt: string;
+  players: BltiUnifiedPlayer[];
+  teams: BltiUnifiedTeam[];
+  historicalCalibrationVerified: boolean;
 };
 
-type Saved = {
+type Result = {
+  assessment: UnifiedTradeAssessment;
+  suggestions: BltiTradeSuggestion[];
+};
+
+type SavedTrade = {
   date: string;
-  label: string;
-  assessment: Assessment;
+  teamA: string;
+  teamB: string;
+  playersA: string;
+  playersB: string;
+  gap: number;
+  withinThreshold: boolean;
 };
 
-const engine =
-  createTradeEngine(DEMO_PLAYERS);
-
-const index =
-  new Map(
-    DEMO_PLAYERS.map(
-      p => [p.id, p]
-    )
-  );
-
-const paper: CSSProperties = {
-  background: "#fffdf6",
-  border: "1px solid #c9bea9",
-  padding: 18,
-};
-
-const action: CSSProperties = {
-  background: "#243026",
-  color: "#fffdf6",
-  border: 0,
-  padding: "11px 15px",
-  fontWeight: 800,
-  cursor: "pointer",
-};
-
-const input: CSSProperties = {
-  background: "#fff",
-  border: "1px solid #aaa08e",
-  padding: 10,
-  width: "100%",
-  color: "#243026",
-};
-
-const columns: CSSProperties = {
-  display: "grid",
-  gridTemplateColumns:
-    "repeat(auto-fit,minmax(min(100%,270px),1fr))",
-  gap: 18,
-};
-
-const fmt = (n: number) =>
-  n.toFixed(2);
-
-const signed = (n: number) =>
-  `${n > 0 ? "+" : ""}${fmt(n)}`;
-
-const unique = (ids: string[]) =>
-  [...new Set(ids)];
-
-function names(ids: string[]) {
-  return ids.map(
-    id => index.get(id)?.name ?? id
-  ).join(", ") || "Nobody";
-}
-
-function tradeKey(trade: Trade) {
-  return (
-    [...trade.a].sort().join("|") +
-    "::" +
-    [...trade.b].sort().join("|")
-  );
-}
-
-function recommendationEngine(
-  rosterA: string[],
-  rosterB: string[],
-  original: Trade
-): Suggestion[] {
-  if (
-    !engine.validTrade(
-      rosterA,
-      rosterB,
-      original
-    )
-  ) {
-    return [];
-  }
-
-  const seen =
-    new Set<string>([
-      tradeKey(original),
-    ]);
-
-  const proposals: Trade[] = [];
-
-  function add(
-    a: string[],
-    b: string[]
-  ) {
-    const trade = {
-      a: unique(a),
-      b: unique(b),
-    };
-
-    if (
-      !engine.validTrade(
-        rosterA,
-        rosterB,
-        trade
-      )
-    ) {
-      return;
-    }
-
-    const key =
-      tradeKey(trade);
-
-    if (seen.has(key)) return;
-
-    seen.add(key);
-    proposals.push(trade);
-  }
-
-  for (
-    const side of ["A", "B"] as const
-  ) {
-    const current =
-      side === "A"
-        ? original.a
-        : original.b;
-
-    const roster =
-      side === "A"
-        ? rosterA
-        : rosterB;
-
-    function withSide(ids: string[]) {
-      if (side === "A") {
-        add(ids, original.b);
-      } else {
-        add(original.a, ids);
-      }
-    }
-
-    for (
-      const id of roster.filter(
-        id => !current.includes(id)
-      )
-    ) {
-      withSide([...current, id]);
-
-      for (const existing of current) {
-        withSide([
-          ...current.filter(
-            x => x !== existing
-          ),
-          id,
-        ]);
-      }
-    }
-
-    for (const existing of current) {
-      withSide(
-        current.filter(
-          id => id !== existing
-        )
-      );
-    }
-  }
-
-  for (
-    const a of rosterA.slice(0, 16)
-  ) {
-    for (
-      const b of rosterB.slice(0, 16)
-    ) {
-      add([a], [b]);
-    }
-  }
-
-  const scored =
-    proposals.map(trade => {
-      const assessment =
-        engine.evaluate(
-          rosterA,
-          rosterB,
-          trade
-        );
-
-      const originalIds = [
-        ...original.a,
-        ...original.b,
-      ];
-
-      const newIds = [
-        ...trade.a,
-        ...trade.b,
-      ];
-
-      const changes =
-        originalIds.filter(
-          id => !newIds.includes(id)
-        ).length +
-        newIds.filter(
-          id => !originalIds.includes(id)
-        ).length;
-
-      const lineupBenefit =
-        Math.max(
-          -10,
-          Math.min(
-            10,
-            assessment.lineupA
-          )
-        ) +
-        Math.max(
-          -10,
-          Math.min(
-            10,
-            assessment.lineupB
-          )
-        );
-
-      const quality =
-        (assessment.allowed ? 100 : -100) -
-        changes * 11 -
-        assessment.gap * 0.30 +
-        lineupBenefit * 0.8 -
-        assessment.riskFlags.length * 12;
-
-      const reason =
-        assessment.riskFlags.length > 0
-          ? "Meets the numerical rule, but " +
-            "requires additional roster review."
-          : assessment.lineupA > 0 &&
-            assessment.lineupB > 0
-            ? "Both teams improve their " +
-              "modeled starting lineups."
-            : "A possible negotiation alternative " +
-              "that meets the numerical rule.";
-
-      return {
-        trade,
-        assessment,
-        changes,
-        quality,
-        reason,
-      };
-    })
-    .filter(
-      s => s.assessment.allowed
-    )
-    .sort(
-      (a, b) =>
-        b.quality - a.quality ||
-        a.assessment.gap -
-          b.assessment.gap
-    );
-
-  const result: Suggestion[] = [];
-
-  for (const suggestion of scored) {
-    const a =
-      [...suggestion.trade.a]
-        .sort().join("|");
-
-    const b =
-      [...suggestion.trade.b]
-        .sort().join("|");
-
-    if (
-      result.some(
-        existing =>
-          [...existing.trade.a]
-            .sort().join("|") === a ||
-          [...existing.trade.b]
-            .sort().join("|") === b
-      )
-    ) {
-      continue;
-    }
-
-    result.push(suggestion);
-
-    if (result.length === 3) {
-      break;
-    }
-  }
-
-  return result;
-}
+const API = "/api/trade-hub/unified";
 
 export default function TradeHubPage() {
-  const [rosterA, setRosterA] =
-    useState<string[]>([
-      ...DEMO_ROSTER_A,
-    ]);
+  const [catalog, setCatalog] =
+    useState<Catalog | null>(null);
 
-  const [rosterB, setRosterB] =
-    useState<string[]>([
-      ...DEMO_ROSTER_B,
-    ]);
+  const [loading, setLoading] =
+    useState(true);
+
+  const [busy, setBusy] =
+    useState(false);
+
+  const [message, setMessage] =
+    useState("");
+
+  const [teamA, setTeamA] =
+    useState("");
+
+  const [teamB, setTeamB] =
+    useState("");
 
   const [trade, setTrade] =
     useState<Trade>({
-      a: [...DEMO_TRADE.a],
-      b: [...DEMO_TRADE.b],
+      a: [],
+      b: [],
     });
 
-  const [evaluated, setEvaluated] =
-    useState(false);
+  const [result, setResult] =
+    useState<Result | null>(null);
 
   const [history, setHistory] =
-    useState<Saved[]>([]);
+    useState<SavedTrade[]>([]);
 
-  const [showRoster, setShowRoster] =
+  const [search, setSearch] =
+    useState("");
+
+  const [position, setPosition] =
+    useState("ALL");
+
+  const [showCatalog, setShowCatalog] =
     useState(false);
 
-  const [
-    showRecommendations,
-    setShowRecommendations,
-  ] = useState(false);
+  const generation = useRef(0);
 
-  const valid =
-    engine.validTrade(
-      rosterA,
-      rosterB,
-      trade
-    );
+  async function loadCatalog() {
+    const current =
+      ++generation.current;
 
-  const result =
-    useMemo(
-      () =>
-        valid
-          ? engine.evaluate(
-              rosterA,
-              rosterB,
-              trade
-            )
-          : null,
-      [rosterA, rosterB, trade, valid]
-    );
-
-  const suggestions =
-    useMemo(
-      () =>
-        valid && showRecommendations
-          ? recommendationEngine(
-              rosterA,
-              rosterB,
-              trade
-            )
-          : [],
-      [
-        rosterA,
-        rosterB,
-        trade,
-        valid,
-        showRecommendations,
-      ]
-    );
-
-  function resetEvaluation() {
-    setEvaluated(false);
-    setShowRecommendations(false);
-  }
-
-  function changeTrade(
-    side: Side,
-    id: string,
-    add: boolean
-  ) {
-    if (!id) return;
-
-    const key =
-      side === "A" ? "a" : "b";
-
-    setTrade(current => {
-      const selected =
-        current[key];
-
-      if (
-        add &&
-        selected.length >=
-          TRADE_RULES.maximumPlayersPerSide
-      ) {
-        return current;
-      }
-
-      return {
-        ...current,
-
-        [key]: add
-          ? unique([...selected, id])
-          : selected.filter(
-              x => x !== id
-            ),
-      };
+    setLoading(true);
+    setBusy(false);
+    setMessage("");
+    setCatalog(null);
+    setResult(null);
+    setTeamA("");
+    setTeamB("");
+    setTrade({
+      a: [],
+      b: [],
     });
 
-    resetEvaluation();
+    try {
+      const response = await fetch(
+        API,
+        {
+          cache: "no-store",
+        }
+      );
+
+      const data = await response.json();
+
+      if (
+        current !== generation.current
+      ) {
+        return;
+      }
+
+      if (
+        !response.ok ||
+        data.status !== "ready" ||
+        !Array.isArray(data.players) ||
+        !Array.isArray(data.teams)
+      ) {
+        setMessage(
+          data.reason ||
+          "Verified live BLTI valuations are unavailable."
+        );
+        return;
+      }
+
+      setCatalog(data as Catalog);
+
+    } catch {
+      if (
+        current === generation.current
+      ) {
+        setMessage(
+          "Unable to load current BLTI valuations."
+        );
+      }
+    } finally {
+      if (
+        current === generation.current
+      ) {
+        setLoading(false);
+      }
+    }
   }
 
-  function changeRoster(
-    side: Side,
-    id: string,
-    add: boolean
+  useEffect(() => {
+    void loadCatalog();
+
+    return () => {
+      generation.current++;
+    };
+  }, []);
+
+  function changeTeam(
+    side: "a" | "b",
+    id: string
   ) {
-    if (!id) return;
+    if (side === "a") {
+      setTeamA(id);
+    } else {
+      setTeamB(id);
+    }
 
-    const setter =
-      side === "A"
-        ? setRosterA
-        : setRosterB;
+    setTrade(previous => ({
+      ...previous,
+      [side]: [],
+    }));
 
-    const other =
-      side === "A"
-        ? rosterB
-        : rosterA;
+    setResult(null);
+    setMessage("");
+  }
 
+  function changePlayers(
+    side: "a" | "b",
+    ids: string[]
+  ) {
+    setTrade(previous => ({
+      ...previous,
+      [side]: ids,
+    }));
+
+    setResult(null);
+    setMessage("");
+  }
+
+  function teamName(id: string) {
+    return catalog?.teams.find(
+      team => team.id === id
+    )?.name ?? id;
+  }
+
+  function playerNames(ids: string[]) {
+    return ids.map(
+      id =>
+        catalog?.players.find(
+          player => player.id === id
+        )?.name ?? id
+    ).join(", ");
+  }
+
+  async function evaluate(
+    selection = trade
+  ) {
     if (
-      add && other.includes(id)
+      !catalog ||
+      !teamA ||
+      !teamB ||
+      teamA === teamB ||
+      selection.a.length === 0 ||
+      selection.b.length === 0 ||
+      busy
     ) {
       return;
     }
 
-    setter(roster =>
-      add
-        ? unique([...roster, id])
-        : roster.filter(
-            x => x !== id
-          )
-    );
+    const current =
+      ++generation.current;
 
-    if (!add) {
-      setTrade(current => ({
-        a:
-          side === "A"
-            ? current.a.filter(
-                x => x !== id
-              )
-            : current.a,
+    setBusy(true);
+    setMessage("");
+    setResult(null);
 
-        b:
-          side === "B"
-            ? current.b.filter(
-                x => x !== id
-              )
-            : current.b,
-      }));
+    try {
+      const response = await fetch(
+        API,
+        {
+          method: "POST",
+
+          headers: {
+            "Content-Type":
+              "application/json",
+          },
+
+          body: JSON.stringify({
+            snapshotId:
+              catalog.snapshotId,
+
+            teamA,
+            teamB,
+
+            a: selection.a,
+            b: selection.b,
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (
+        current !== generation.current
+      ) {
+        return;
+      }
+
+      if (
+        !response.ok ||
+        data.status !== "calculated" ||
+        !data.assessment
+      ) {
+        setMessage(
+          data.reason ||
+          data.error ||
+          "Trade evaluation unavailable."
+        );
+
+        return;
+      }
+
+      setResult({
+        assessment: data.assessment,
+
+        suggestions:
+          Array.isArray(data.suggestions)
+            ? data.suggestions
+            : [],
+      });
+
+    } catch {
+      if (
+        current === generation.current
+      ) {
+        setMessage(
+          "Unable to evaluate this trade."
+        );
+      }
+    } finally {
+      if (
+        current === generation.current
+      ) {
+        setBusy(false);
+      }
     }
-
-    resetEvaluation();
   }
 
-  function renderTradeSide(
-    side: Side,
-    roster: string[],
-    selected: string[]
+  function applyAlternative(
+    alternative: Trade
   ) {
-    return (
-      <section style={paper}>
-        <h2
-          style={{
-            fontFamily: "Georgia,serif",
-            fontSize: 24,
-            marginBottom: 12,
-          }}
-        >
-          TEAM {side} SENDS
-        </h2>
-
-        {selected.map(id => (
-          <div
-            key={id}
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              gap: 8,
-              padding: "9px 0",
-              borderBottom: "1px solid #ded5c5",
-            }}
-          >
-            <span>
-              <strong>
-                {index.get(id)?.name}
-              </strong>
-
-              <div
-                style={{
-                  fontSize: 12,
-                  opacity: 0.7,
-                }}
-              >
-                {index.get(id)?.pos}
-                {" · "}
-                {fmt(
-                  index.get(id)?.value ?? 0
-                )}
-                {" value"}
-              </div>
-            </span>
-
-            <button
-              type="button"
-              aria-label={
-                `Remove ${index.get(id)?.name}`
-              }
-              onClick={() =>
-                changeTrade(
-                  side,
-                  id,
-                  false
-                )
-              }
-              style={{
-                cursor: "pointer",
-                background: "transparent",
-                border: "1px solid #c9bea9",
-                padding: "2px 10px",
-                color: "#253027",
-              }}
-            >
-              ×
-            </button>
-          </div>
-        ))}
-
-        <select
-          aria-label={
-            `Add player from Team ${side}`
-          }
-          value=""
-          disabled={
-            selected.length >=
-              TRADE_RULES.maximumPlayersPerSide
-          }
-          style={{
-            ...input,
-            marginTop: 14,
-          }}
-          onChange={e =>
-            changeTrade(
-              side,
-              e.target.value,
-              true
-            )
-          }
-        >
-          <option value="">
-            Add player from Team {side}...
-          </option>
-
-          {roster
-            .filter(
-              id => !selected.includes(id)
-            )
-            .map(id => (
-              <option
-                key={id}
-                value={id}
-              >
-                {index.get(id)?.name}
-                {" · "}
-                {index.get(id)?.pos}
-                {" · "}
-                {fmt(
-                  index.get(id)?.value ?? 0
-                )}
-              </option>
-            ))}
-        </select>
-
-        <p style={{ marginTop: 12 }}>
-          <strong>
-            Raw value: {fmt(
-              engine.sum(selected)
-            )}
-          </strong>
-        </p>
-      </section>
-    );
+    setTrade(alternative);
+    setResult(null);
+    void evaluate(alternative);
   }
 
-  function renderRoster(
-    side: Side,
-    roster: string[]
-  ) {
-    const other =
-      side === "A"
-        ? rosterB
-        : rosterA;
+  function saveAssessment() {
+    if (!result) return;
 
-    const lineup =
-      engine.lineup(roster);
+    setHistory(previous => [
+      {
+        date:
+          new Date().toLocaleString(),
 
-    return (
-      <section style={paper}>
-        <h3
-          style={{
-            fontFamily: "Georgia,serif",
-            fontSize: 21,
-          }}
-        >
-          Team {side} roster ({roster.length})
-        </h3>
+        teamA: teamName(teamA),
 
-        <p style={{ fontSize: 13 }}>
-          Modeled starters:
-          {" "}{fmt(lineup.points)} pts/week
-        </p>
+        teamB: teamName(teamB),
 
-        <p
-          style={{
-            fontSize: 12,
-            marginBottom: 12,
-            color:
-              lineup.missing.length
-                ? "#b02d2d"
-                : "#197a40",
-          }}
-        >
-          {lineup.missing.length
-            ? `Unfilled slots: ${lineup.missing.join(", ")}`
-            : "All modeled starter slots filled."}
-        </p>
+        playersA:
+          playerNames(trade.a),
 
-        <div
-          style={{
-            maxHeight: 220,
-            overflowY: "auto",
-          }}
-        >
-          {roster.map(id => (
-            <div
-              key={id}
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                padding: "5px 0",
-                gap: 8,
-              }}
-            >
-              <span>
-                {index.get(id)?.name}
-                {" "}
-                <small>
-                  ({index.get(id)?.pos})
-                </small>
-              </span>
+        playersB:
+          playerNames(trade.b),
 
-              <button
-                type="button"
-                onClick={() =>
-                  changeRoster(
-                    side,
-                    id,
-                    false
-                  )
-                }
-                style={{
-                  cursor: "pointer",
-                }}
-              >
-                Remove
-              </button>
-            </div>
-          ))}
-        </div>
+        gap: result.assessment.gap,
 
-        <select
-          aria-label={
-            `Add to Team ${side} roster`
-          }
-          value=""
-          style={{
-            ...input,
-            marginTop: 12,
-          }}
-          onChange={e =>
-            changeRoster(
-              side,
-              e.target.value,
-              true
-            )
-          }
-        >
-          <option value="">
-            Add sample player...
-          </option>
+        withinThreshold:
+          result.assessment.withinThreshold,
+      },
 
-          {DEMO_PLAYERS
-            .filter(
-              p =>
-                !roster.includes(p.id) &&
-                !other.includes(p.id)
-            )
-            .map(p => (
-              <option
-                key={p.id}
-                value={p.id}
-              >
-                {p.name} · {p.pos}
-              </option>
-            ))}
-        </select>
-      </section>
-    );
+      ...previous,
+    ].slice(0, 50));
   }
 
-  function loadSuggestion(
-    suggestion: Suggestion
-  ) {
-    setTrade({
-      a: [...suggestion.trade.a],
-      b: [...suggestion.trade.b],
-    });
-
-    setEvaluated(true);
-    setShowRecommendations(false);
-
-    window.scrollTo({
-      top: 0,
-      behavior: "smooth",
-    });
-  }
-
-  const statusColor =
-    result?.allowed
-      ? "#197a40"
-      : "#b02d2d";
-
-  const rosterImpact =
-    result
-      ? engine.applyTrade(
-          rosterA,
-          rosterB,
-          trade
-        )
-      : null;
+  const filteredPlayers =
+    (catalog?.players ?? [])
+      .filter(
+        player =>
+          (
+            position === "ALL" ||
+            player.position === position
+          ) &&
+          (
+            `${player.name} ${player.team}`
+              .toLowerCase()
+              .includes(
+                search.trim().toLowerCase()
+              )
+          )
+      )
+      .sort(
+        (a, b) =>
+          (b.grade ?? -1) -
+          (a.grade ?? -1) ||
+          a.name.localeCompare(b.name)
+      );
 
   return (
     <main
       style={{
         maxWidth: 1100,
         margin: "0 auto",
-        padding: "24px 18px 80px",
-        color: "#253027",
+        padding: "28px 18px",
+        fontFamily: "Georgia, serif",
+        color: "#243026",
       }}
     >
-      <header
+      <div
         style={{
           textAlign: "center",
-          borderBottom: "5px double #253027",
-          paddingBottom: 20,
+          borderBottom:
+            "3px double #243026",
+          marginBottom: 22,
+          paddingBottom: 18,
         }}
       >
-        <Link
-          href="/"
-          style={{
-            fontSize: 13,
-            textDecoration: "underline",
-          }}
-        >
-          ← BACK TO THE BOYS
-        </Link>
-
-        <p
+        <div
           style={{
             fontSize: 12,
             letterSpacing: 3,
-            marginTop: 18,
+            fontWeight: 800,
           }}
         >
-          THE BOYS LEAGUE HQ ·
-          COMMISSIONER&apos;S EDITION
-        </p>
+          THE BOYS LEAGUE HQ
+        </div>
 
         <h1
           style={{
-            fontFamily: "Georgia,serif",
-            fontSize: "clamp(38px,7vw,72px)",
+            fontSize:
+              "clamp(36px,7vw,64px)",
             margin: "10px 0",
           }}
         >
           THE TRADE HUB
         </h1>
 
-        <p
-          style={{
-            fontFamily: "Georgia,serif",
-            fontStyle: "italic",
-          }}
-        >
-          Fair trades. Better negotiations.
-          No charity cases.
-        </p>
-      </header>
-
-      <div
-        style={{
-          background: "#fff0c9",
-          border: "1px solid #b39550",
-          padding: 16,
-          margin: "22px 0",
-          lineHeight: 1.55,
-        }}
-      >
         <strong>
-          DEMO MODE — NOT FOR OFFICIAL
-          LEAGUE RULINGS
+          BOYS LEAGUE TRADE INDEX
         </strong>
 
-        <p>
-          {TRADE_DATA_STATUS.message}
-        </p>
-
-        <p>
-          Six-point passing TD calibration
-          and actual league roster settings
-          remain unverified.
+        <p style={muted}>
+          10-Team Redraft · Full PPR ·
+          6-Point Passing TDs ·
+          25.0-Point Trade Limit
         </p>
       </div>
 
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          gap: 10,
-          fontSize: 13,
-          fontWeight: 800,
-          marginBottom: 20,
-        }}
-      >
-        <span>
-          10 TEAM · REDRAFT · FULL PPR
-        </span>
-
-        <span>
-          TARGET: 6-POINT PASSING TD
-        </span>
-
-        <span>
-          LIMIT: 25.00 POINTS
-        </span>
-      </div>
-
-      <section
-        style={{
-          ...paper,
-          marginBottom: 20,
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            gap: 10,
-            flexWrap: "wrap",
-          }}
-        >
-          <div>
-            <h2
-              style={{
-                fontFamily: "Georgia,serif",
-                fontSize: 22,
-              }}
-            >
-              Team Rosters
-            </h2>
-
-            <p style={{ fontSize: 13 }}>
-              Edit the sample rosters to test
-              roster-aware trade evaluations.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            style={action}
-            onClick={() =>
-              setShowRoster(v => !v)
-            }
-          >
-            {showRoster
-              ? "HIDE ROSTERS"
-              : "EDIT ROSTERS"}
-          </button>
-        </div>
-
-        {showRoster && (
-          <div
-            style={{
-              ...columns,
-              marginTop: 14,
-            }}
-          >
-            {renderRoster("A", rosterA)}
-            {renderRoster("B", rosterB)}
-          </div>
-        )}
-      </section>
-
-      <div style={columns}>
-        {renderTradeSide(
-          "A",
-          rosterA,
-          trade.a
-        )}
-
-        {renderTradeSide(
-          "B",
-          rosterB,
-          trade.b
-        )}
-      </div>
-
-      {!valid && (
-        <p
-          style={{
-            color: "#b02d2d",
-            marginTop: 12,
-          }}
-        >
-          Choose one to three players
-          from each team&apos;s own roster.
-        </p>
+      {loading && (
+        <section style={paper}>
+          Loading verified league valuations...
+        </section>
       )}
 
-      <div
-        style={{
-          display: "flex",
-          gap: 10,
-          justifyContent: "center",
-          flexWrap: "wrap",
-          margin: "22px 0",
-        }}
-      >
-        <button
-          type="button"
-          disabled={!valid}
-          style={{
-            ...action,
-            opacity: valid ? 1 : 0.5,
-          }}
-          onClick={() => {
-            setEvaluated(true);
-            setShowRecommendations(false);
-          }}
-        >
-          EVALUATE TRADE
-        </button>
+      {!loading && !catalog && (
+        <section style={paper}>
+          <h2 style={heading}>
+            LIVE VALUATIONS UNAVAILABLE
+          </h2>
 
-        <button
-          type="button"
-          style={{
-            ...action,
-            background: "#e8e0d1",
-            color: "#253027",
-          }}
-          onClick={() => {
-            setTrade({
-              a: [],
-              b: [],
-            });
+          <p>
+            {message ||
+              "Verified player values are not yet available."}
+          </p>
 
-            resetEvaluation();
-          }}
-        >
-          CLEAR TRADE
-        </button>
-      </div>
+          <p style={muted}>
+            The Trade Hub will use verified
+            current-season player values,
+            league rosters and waiver availability.
+            No fictional values will be substituted.
+          </p>
 
-      {evaluated && result && (
+          <button
+            style={action}
+            onClick={() =>
+              void loadCatalog()
+            }
+          >
+            CHECK AVAILABILITY
+          </button>
+        </section>
+      )}
+
+      {catalog && (
         <>
-          <section
+          <section style={paper}>
+            <strong>
+              {catalog.season} SEASON
+              {" · "}
+              THROUGH WEEK {catalog.throughWeek}
+            </strong>
+
+            <p style={muted}>
+              Updated:{" "}
+              {new Date(
+                catalog.calculatedAt
+              ).toLocaleString()}
+            </p>
+
+            {!catalog.historicalCalibrationVerified && (
+              <p style={muted}>
+                Historical calibration is pending.
+                Assessments are experimental.
+              </p>
+            )}
+
+            <button
+              style={action}
+              disabled={busy}
+              onClick={() =>
+                void loadCatalog()
+              }
+            >
+              REFRESH VALUATIONS
+            </button>
+          </section>
+
+          <div style={columns}>
+            <UnifiedTeamSelector
+              label="TEAM A SENDS"
+              teams={catalog.teams}
+              players={catalog.players}
+              teamId={teamA}
+              excludedTeamId={teamB}
+              selected={trade.a}
+              disabled={busy}
+              onTeamChange={id =>
+                changeTeam("a", id)
+              }
+              onSelectionChange={ids =>
+                changePlayers("a", ids)
+              }
+            />
+
+            <UnifiedTeamSelector
+              label="TEAM B SENDS"
+              teams={catalog.teams}
+              players={catalog.players}
+              teamId={teamB}
+              excludedTeamId={teamA}
+              selected={trade.b}
+              disabled={busy}
+              onTeamChange={id =>
+                changeTeam("b", id)
+              }
+              onSelectionChange={ids =>
+                changePlayers("b", ids)
+              }
+            />
+          </div>
+
+          <div
             style={{
-              ...paper,
-              border:
-                `2px solid ${statusColor}`,
               textAlign: "center",
-              padding: 24,
+              marginBottom: 24,
             }}
           >
-            <p
-              style={{
-                fontWeight: 900,
-                color: statusColor,
-              }}
-            >
-              PROVISIONAL
-              {" "}
-              {result.allowed
-                ? "ALLOWED"
-                : "VETOED"}
-            </p>
-
-            <p
-              style={{
-                fontSize: 12,
-                letterSpacing: 2,
-                marginTop: 12,
-              }}
-            >
-              FINAL ADJUSTED SEPARATION
-            </p>
-
-            <div
-              style={{
-                fontSize:
-                  "clamp(52px,9vw,88px)",
-                fontWeight: 900,
-                color: statusColor,
-              }}
-            >
-              {fmt(result.gap)}
-            </div>
-
-            <p>
-              25.00-point league threshold
-            </p>
-
-            <div
-              style={{
-                ...columns,
-                textAlign: "left",
-                marginTop: 20,
-              }}
-            >
-              {[
-                {
-                  name: "TEAM A",
-                  raw: result.rawA,
-                  discount: result.packageA,
-                  adjusted: result.adjustedA,
-                  lineup: result.lineupA,
-                },
-                {
-                  name: "TEAM B",
-                  raw: result.rawB,
-                  discount: result.packageB,
-                  adjusted: result.adjustedB,
-                  lineup: result.lineupB,
-                },
-              ].map(side => (
-                <div
-                  key={side.name}
-                  style={{
-                    background: "#f4eee3",
-                    padding: 14,
-                    lineHeight: 1.8,
-                  }}
-                >
-                  <strong>{side.name}</strong>
-
-                  <p>
-                    Outgoing raw value:
-                    {" "}{fmt(side.raw)}
-                  </p>
-
-                  <p>
-                    Package discount:
-                    {" −"}{fmt(side.discount)}
-                  </p>
-
-                  <p>
-                    Adjusted value:
-                    {" "}{fmt(side.adjusted)}
-                  </p>
-
-                  <p>
-                    Modeled lineup change:
-                    {" "}
-                    <strong>
-                      {signed(side.lineup)}
-                      {" pts/week"}
-                    </strong>
-                  </p>
-                </div>
-              ))}
-            </div>
-
-            <div
-              style={{
-                background: "#f4eee3",
-                padding: 14,
-                marginTop: 16,
-                fontSize: 13,
-                lineHeight: 1.8,
-              }}
-            >
-              <p>
-                Raw separation:
-                {" "}
-                {fmt(
-                  Math.abs(
-                    result.rawA -
-                    result.rawB
-                  )
-                )}
-              </p>
-
-              <p>
-                Package-adjusted separation:
-                {" "}
-                {fmt(
-                  Math.abs(
-                    result.adjustedA -
-                    result.adjustedB
-                  )
-                )}
-              </p>
-
-              <p>
-                Signed lineup correction:
-                {" "}
-                {signed(
-                  result.lineupCorrection
-                )}
-              </p>
-
-              <p>
-                {result.signedGap > 0
-                  ? "Final model favors Team B."
-                  : result.signedGap < 0
-                    ? "Final model favors Team A."
-                    : "Final model is balanced."}
-              </p>
-            </div>
-
             <button
-              type="button"
               style={{
                 ...action,
-                marginTop: 15,
+                opacity:
+                  busy ||
+                  !teamA ||
+                  !teamB ||
+                  trade.a.length === 0 ||
+                  trade.b.length === 0
+                    ? 0.5
+                    : 1,
               }}
+              disabled={
+                busy ||
+                !teamA ||
+                !teamB ||
+                trade.a.length === 0 ||
+                trade.b.length === 0
+              }
               onClick={() =>
-                setHistory(current => [
-                  {
-                    date:
-                      new Date()
-                        .toLocaleString(),
-
-                    label:
-                      `${names(trade.a)} for ${names(trade.b)}`,
-
-                    assessment: {
-                      ...result,
-                    },
-                  },
-                  ...current,
-                ])
+                void evaluate()
               }
             >
-              SAVE SESSION EVALUATION
+              {busy
+                ? "EVALUATING TRADE..."
+                : "EVALUATE TRADE"}
             </button>
-          </section>
+          </div>
 
-          <section
-            style={{
-              ...paper,
-              marginTop: 18,
-            }}
-          >
-            <h2
-              style={{
-                fontFamily: "Georgia,serif",
-                fontSize: 27,
-              }}
-            >
-              TRADE EVALUATION
-            </h2>
-
-            {[
-              {
-                name: "Team A",
-                change: result.lineupA,
-                sends: trade.a.length,
-                receives: trade.b.length,
-                after:
-                  rosterImpact?.afterA ?? [],
-              },
-              {
-                name: "Team B",
-                change: result.lineupB,
-                sends: trade.b.length,
-                receives: trade.a.length,
-                after:
-                  rosterImpact?.afterB ?? [],
-              },
-            ].map(side => {
-              const after =
-                engine.lineup(side.after);
-
-              return (
-                <div
-                  key={side.name}
-                  style={{
-                    marginTop: 14,
-                    lineHeight: 1.7,
-                  }}
-                >
-                  <strong>
-                    {side.name}:
-                  </strong>
-
-                  {" "}
-                  {side.change > 0.2
-                    ? `Modeled starters improve by ${fmt(side.change)} points per week.`
-                    : side.change < -0.2
-                      ? `Modeled starters decline by ${fmt(Math.abs(side.change))} points per week.`
-                      : "Modeled starter production is approximately unchanged."}
-
-                  {" "}
-                  {side.receives > side.sends
-                    ? "Receives additional depth but may need to open roster spots."
-                    : side.receives < side.sends
-                      ? "Consolidates multiple players into fewer roster spots."
-                      : "Exchanges an equal number of players."}
-
-                  <p style={{ fontSize: 13 }}>
-                    {after.missing.length
-                      ? `Unfilled modeled starter slots: ${after.missing.join(", ")}.`
-                      : "All modeled starting slots remain filled."}
-                  </p>
-                </div>
-              );
-            })}
-
+          {message && (
             <p
-              style={{
-                fontSize: 13,
-                color: "#6c675e",
-                marginTop: 14,
-              }}
+              role="alert"
+              style={paper}
             >
-              Model: QB, 2 RB, 2 WR, TE
-              and FLEX. Actual roster
-              settings, injuries, bye weeks,
-              waiver replacements and team
-              intent are not verified.
+              {message}
             </p>
-       <TradeIntelligencePanel
-  players={DEMO_PLAYERS}
-  rosterA={rosterA}
-  rosterB={rosterB}
-  trade={trade}
-/>
-          </section>
+          )}
 
-          <section
-            style={{
-              ...paper,
-              marginTop: 18,
-            }}
-          >
-            <h2
-              style={{
-                fontFamily: "Georgia,serif",
-                fontSize: 27,
-              }}
-            >
-              COMMISSIONER RISK REVIEW
+          {result && (
+            <>
+              <UnifiedTradeResults
+                assessment={result.assessment}
+                suggestions={result.suggestions}
+                teamA={teamName(teamA)}
+                teamB={teamName(teamB)}
+                disabled={busy}
+                onApply={applyAlternative}
+              />
+
+              <button
+                style={{
+                  ...action,
+                  marginBottom: 18,
+                }}
+                onClick={saveAssessment}
+              >
+                SAVE ASSESSMENT FOR THIS SESSION
+              </button>
+            </>
+          )}
+
+          <section style={paper}>
+            <h2 style={heading}>
+              BLTI PLAYER VALUE DATABASE
             </h2>
-
-            {result.riskFlags.length === 0
-              ? (
-                <p
-                  style={{
-                    color: "#197a40",
-                    marginTop: 12,
-                  }}
-                >
-                  No configured model
-                  risk flags detected.
-                </p>
-              )
-              : (
-                <div
-                  style={{
-                    background: "#fff0c9",
-                    padding: 14,
-                    marginTop: 12,
-                    lineHeight: 1.7,
-                  }}
-                >
-                  {result.riskFlags.map(
-                    flag => (
-                      <p key={flag}>
-                        • {flag}
-                      </p>
-                    )
-                  )}
-                </div>
-              )}
-
-            <p
-              style={{
-                fontSize: 13,
-                marginTop: 12,
-                color: "#6c675e",
-              }}
-            >
-              Risk flags identify potential
-              roster problems. They do not
-              establish collusion, predatory
-              intent or an automatic veto
-              beyond the numerical rule.
-            </p>
-          </section>
-
-          <section
-            style={{
-              ...paper,
-              marginTop: 18,
-              borderTop: "4px double #253027",
-            }}
-          >
-            <h2
-              style={{
-                fontFamily: "Georgia,serif",
-                fontSize: 30,
-              }}
-            >
-              THE GOOD FAITH TRADE
-            </h2>
-
-            <p
-              style={{
-                fontFamily: "Georgia,serif",
-                fontStyle: "italic",
-                margin: "7px 0 14px",
-              }}
-            >
-              Make the deal work.
-              Don&apos;t kill the trade.
-            </p>
-
-            <p>
-              Alternative offers prioritize
-              minimal changes, the 25-point
-              rule, lineup fit and fewer
-              roster risk flags.
-            </p>
 
             <button
-              type="button"
-              style={{
-                ...action,
-                marginTop: 16,
-              }}
+              style={action}
               onClick={() =>
-                setShowRecommendations(true)
-              }
-            >
-              FIND GOOD FAITH OFFERS
-            </button>
-
-            {showRecommendations && (
-              suggestions.length === 0
-                ? (
-                  <p style={{ marginTop: 16 }}>
-                    No passing alternatives
-                    found among the tested
-                    packages.
-                  </p>
+                setShowCatalog(
+                  previous => !previous
                 )
-                : (
-                  <div
+              }
+            >
+              {showCatalog
+                ? "HIDE PLAYER DATABASE"
+                : "VIEW PLAYER DATABASE"}
+            </button>
+
+            {showCatalog && (
+              <>
+                <div
+                  style={{
+                    ...columns,
+                    margin: "16px 0",
+                  }}
+                >
+                  <input
+                    style={input}
+                    placeholder="Search players or NFL teams"
+                    value={search}
+                    onChange={event =>
+                      setSearch(
+                        event.target.value
+                      )
+                    }
+                  />
+
+                  <select
+                    style={input}
+                    value={position}
+                    onChange={event =>
+                      setPosition(
+                        event.target.value
+                      )
+                    }
+                  >
+                    {[
+                      "ALL", "QB", "RB",
+                      "WR", "TE", "K", "DEF",
+                    ].map(pos => (
+                      <option
+                        key={pos}
+                        value={pos}
+                      >
+                        {pos === "DEF"
+                          ? "D/ST"
+                          : pos}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <p style={muted}>
+                  {filteredPlayers.length}
+                  {" "}matching players
+                </p>
+
+                <div
+                  style={{
+                    overflowX: "auto",
+                  }}
+                >
+                  <table
                     style={{
-                      display: "grid",
-                      gap: 12,
-                      marginTop: 16,
+                      width: "100%",
+                      borderCollapse: "collapse",
+                      fontSize: 13,
                     }}
                   >
-                    {suggestions.map(
-                      (suggestion, i) => (
-                        <article
-                          key={
-                            tradeKey(
-                              suggestion.trade
-                            )
-                          }
-                          style={{
-                            border:
-                              "1px solid #c9bea9",
-                            padding: 14,
-                            background: "#faf5e9",
-                            lineHeight: 1.7,
-                          }}
-                        >
-                          <div
+                    <thead>
+                      <tr>
+                        <th>PLAYER</th>
+                        <th>POS</th>
+                        <th>TEAM</th>
+                        <th>BLTI</th>
+                        <th>CONFIDENCE</th>
+                      </tr>
+                    </thead>
+
+                    <tbody>
+                      {filteredPlayers.map(
+                        player => (
+                          <tr
+                            key={player.id}
                             style={{
-                              display: "flex",
-                              justifyContent:
-                                "space-between",
-                              gap: 8,
-                              flexWrap: "wrap",
+                              borderBottom:
+                                "1px solid #ded6c7",
                             }}
                           >
-                            <strong>
-                              {i === 0
-                                ? "BEST GOOD FAITH OFFER"
-                                : `ALTERNATIVE OFFER ${i + 1}`}
-                            </strong>
+                            <td style={{ padding: 8 }}>
+                              {player.name}
+                            </td>
 
-                            <strong
-                              style={{
-                                color: "#197a40",
-                              }}
-                            >
-                              {fmt(
-                                suggestion
-                                  .assessment.gap
-                              )}
-                              {" · ALLOWED"}
-                            </strong>
-                          </div>
+                            <td>
+                              {player.position === "DEF"
+                                ? "D/ST"
+                                : player.position}
+                            </td>
 
-                          <p>
-                            <strong>
-                              Team A sends:
-                            </strong>
+                            <td>{player.team}</td>
 
-                            {" "}
-                            {names(
-                              suggestion.trade.a
-                            )}
-                          </p>
+                            <td>
+                              <strong>
+                                {formatBlti(
+                                  player.grade
+                                )}
+                              </strong>
+                            </td>
 
-                          <p>
-                            <strong>
-                              Team B sends:
-                            </strong>
-
-                            {" "}
-                            {names(
-                              suggestion.trade.b
-                            )}
-                          </p>
-
-                          <p
-                            style={{
-                              fontSize: 13,
-                              marginTop: 8,
-                            }}
-                          >
-                            {suggestion.reason}
-                          </p>
-
-                          <p
-                            style={{
-                              fontSize: 13,
-                            }}
-                          >
-                            Weekly lineup impact:
-                            Team A
-                            {" "}
-                            {signed(
-                              suggestion
-                                .assessment.lineupA
-                            )}
-                            {", Team B "}
-                            {signed(
-                              suggestion
-                                .assessment.lineupB
-                            )}
-                          </p>
-
-                          {suggestion.assessment
-                            .riskFlags.map(flag => (
-                              <p
-                                key={flag}
-                                style={{
-                                  color: "#986522",
-                                  fontSize: 12,
-                                }}
-                              >
-                                • {flag}
-                              </p>
-                            ))}
-
-                          <button
-                            type="button"
-                            style={{
-                              ...action,
-                              marginTop: 12,
-                            }}
-                            onClick={() =>
-                              loadSuggestion(
-                                suggestion
-                              )
-                            }
-                          >
-                            TRY THIS TRADE
-                          </button>
-                        </article>
-                      )
-                    )}
-                  </div>
-                )
+                            <td>
+                              {player.confidence}
+                            </td>
+                          </tr>
+                        )
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </section>
         </>
       )}
 
-      <section
-        style={{
-          marginTop: 35,
-          borderTop: "5px double #253027",
-          paddingTop: 16,
-        }}
-      >
-        <h2
-          style={{
-            fontFamily: "Georgia,serif",
-            fontSize: 29,
-          }}
-        >
-          SESSION TRADE HISTORY
+      <section style={paper}>
+        <h2 style={heading}>
+          SAVED TRADE ASSESSMENTS
         </h2>
 
-        <p
-          style={{
-            fontSize: 13,
-            color: "#6c675e",
-          }}
-        >
-          Temporary demonstration evaluations.
-          They disappear on refresh and
-          are not official approved trades.
+        <p style={muted}>
+          Session history only. These are not
+          approved or completed league trades.
         </p>
 
-        {history.length === 0
-          ? (
-            <p
-              style={{
-                ...paper,
-                marginTop: 12,
-              }}
-            >
-              No saved evaluations yet.
-            </p>
-          )
-          : history.map((item, i) => (
-            <div
-              key={`${item.date}-${i}`}
-              style={{
-                ...paper,
-                marginTop: 10,
-              }}
-            >
-              <strong>{item.label}</strong>
+        {history.length === 0 && (
+          <p>No saved assessments.</p>
+        )}
 
-              <p
-                style={{
-                  color:
-                    item.assessment.allowed
-                      ? "#197a40"
-                      : "#b02d2d",
-                }}
-              >
-                {fmt(item.assessment.gap)}
-                {" · PROVISIONAL "}
-                {item.assessment.allowed
-                  ? "ALLOWED"
-                  : "VETOED"}
+        {history.map(
+          (entry, index) => (
+            <div
+              key={index}
+              style={{
+                borderTop:
+                  "1px solid #c9bea9",
+                padding: "12px 0",
+              }}
+            >
+              <div style={muted}>
+                {entry.date}
+              </div>
+
+              <p>
+                <strong>{entry.teamA}</strong>
+                {" sends "}
+                {entry.playersA}
               </p>
 
-              <small>{item.date}</small>
+              <p>
+                <strong>{entry.teamB}</strong>
+                {" sends "}
+                {entry.playersB}
+              </p>
+
+              <strong
+                style={{
+                  color:
+                    entry.withinThreshold
+                      ? "#21613b"
+                      : "#a52b2b",
+                }}
+              >
+                {formatBlti(entry.gap)}
+                {" · "}
+                {entry.withinThreshold
+                  ? "Within limit"
+                  : "Outside limit"}
+              </strong>
             </div>
-          ))}
+          )
+        )}
       </section>
-
-      <footer
-        style={{
-          marginTop: 30,
-          padding: 18,
-          borderTop: "1px solid #c9bea9",
-          fontSize: 12,
-          lineHeight: 1.7,
-        }}
-      >
-        <strong>
-          TRADE ENGINE {TRADE_RULES.version}
-        </strong>
-
-        <p>
-          Surplus package discount: 20%.
-          Maximum lineup correction:
-          8 points. Official rulings
-          remain disabled.
-        </p>
-
-        <Link href="/">
-          Return to League HQ
-        </Link>
-      </footer>
     </main>
   );
 }
