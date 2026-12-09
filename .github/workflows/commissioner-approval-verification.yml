@@ -1,0 +1,390 @@
+
+name: Commissioner Approval Verification
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-approvals:
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: approval_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGPASSWORD: postgres
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify commissioner scheduling
+        run: |
+          cat > .commissioner-approval-test.ts <<'TS'
+
+          import assert from "node:assert/strict";
+
+          import {
+            APPROVAL_RESPONSIBILITIES,
+            evaluateApprovalNotification,
+            getApprovalTaskKey,
+            getApprovalReviewUrl,
+            type CommissionerApprovalTask,
+          } from "./lib/commissioner-approval-schedule";
+
+          const task: CommissionerApprovalTask = {
+            category: "newsletter",
+            season: 2026,
+            week: 13,
+            revision: "a".repeat(64),
+            readyAt: "2026-12-09T16:00:00Z",
+            status: "pending",
+            verified: true,
+            initialNotificationAt: null,
+            reminderNotificationAt: null,
+          };
+
+          const evaluate = (
+            candidate: CommissionerApprovalTask,
+            timestamp: string
+          ) =>
+            evaluateApprovalNotification(
+              candidate,
+              new Date(timestamp)
+            );
+
+          assert.equal(
+            Object.keys(
+              APPROVAL_RESPONSIBILITIES
+            ).length,
+            3
+          );
+
+          assert.equal(
+            evaluate(
+              task,
+              "2026-12-09T17:00:00Z"
+            ).kind,
+            "initial"
+          );
+
+          const notified = {
+            ...task,
+            initialNotificationAt:
+              "2026-12-09T17:00:00Z",
+          };
+
+          assert.equal(
+            evaluate(
+              notified,
+              "2026-12-10T14:59:00Z"
+            ).due,
+            false
+          );
+
+          assert.equal(
+            evaluate(
+              notified,
+              "2026-12-10T15:00:00Z"
+            ).kind,
+            "reminder"
+          );
+
+          assert.equal(
+            evaluate(
+              {
+                ...notified,
+                reminderNotificationAt:
+                  "2026-12-10T15:00:00Z",
+              },
+              "2026-12-11T15:00:00Z"
+            ).due,
+            false
+          );
+
+          for (const status of [
+            "approved",
+            "published",
+            "superseded",
+          ] as const) {
+            assert.equal(
+              evaluate(
+                { ...task, status },
+                "2026-12-10T16:00:00Z"
+              ).due,
+              false
+            );
+          }
+
+          assert.equal(
+            evaluate(
+              { ...task, verified: false },
+              "2026-12-10T16:00:00Z"
+            ).due,
+            false
+          );
+
+          assert.equal(
+            evaluate(
+              task,
+              "2026-12-09T15:59:00Z"
+            ).due,
+            false
+          );
+
+          const summer = {
+            ...task,
+            readyAt:
+              "2026-09-09T15:00:00Z",
+            initialNotificationAt:
+              "2026-09-09T16:00:00Z",
+          };
+
+          assert.equal(
+            evaluate(
+              summer,
+              "2026-09-10T13:59:00Z"
+            ).due,
+            false
+          );
+
+          assert.equal(
+            evaluate(
+              summer,
+              "2026-09-10T14:00:00Z"
+            ).kind,
+            "reminder"
+          );
+
+          for (const category of [
+            "annual-awards",
+            "season-video",
+          ] as const) {
+
+            const annual = {
+              ...notified,
+              category,
+              week: null,
+            };
+
+            assert.equal(
+              evaluate(
+                annual,
+                "2026-12-11T16:59:00Z"
+              ).due,
+              false
+            );
+
+            assert.equal(
+              evaluate(
+                annual,
+                "2026-12-11T17:00:00Z"
+              ).kind,
+              "reminder"
+            );
+          }
+
+          assert.notEqual(
+            getApprovalTaskKey(task),
+            getApprovalTaskKey({
+              ...task,
+              revision: "b".repeat(64),
+            })
+          );
+
+          assert.ok(
+            getApprovalReviewUrl(task)
+              .includes(
+                "/commissioner/newsletters"
+              )
+          );
+
+          assert.ok(
+            getApprovalReviewUrl(task)
+              .includes("week=13")
+          );
+
+          console.log(
+            "PASS: Commissioner responsibility schedule"
+          );
+
+          console.log(
+            "PASS: Mountain Time and daylight saving"
+          );
+
+          console.log(
+            "PASS: Approved-task notification suppression"
+          );
+
+          console.log(
+            "PASS: Revision-specific notification identity"
+          );
+
+          TS
+
+          npx --yes tsx@4.19.3 \
+            .commissioner-approval-test.ts
+
+      - name: Prepare isolated database
+        run: |
+          psql -h localhost -U postgres \
+            -d approval_test \
+            -v ON_ERROR_STOP=1 <<'SQL'
+
+          create role anon;
+          create role authenticated;
+          create role service_role bypassrls;
+
+          SQL
+
+      - name: Apply approval queue migration
+        run: |
+          psql -h localhost -U postgres \
+            -d approval_test \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612090015_commissioner_approval_queue.sql
+
+      - name: Verify notification persistence
+        run: |
+          psql -h localhost -U postgres \
+            -d approval_test \
+            -v ON_ERROR_STOP=1 <<'SQL'
+
+          insert into public.commissioner_approval_tasks (
+            task_key,
+            category,
+            season,
+            week,
+            revision,
+            verified,
+            status,
+            ready_at
+          )
+          values (
+            repeat('a', 64),
+            'newsletter',
+            2026,
+            13,
+            repeat('b', 64),
+            true,
+            'pending',
+            now() - interval '1 hour'
+          );
+
+          do $$
+          declare
+            task_id text := repeat('a', 64);
+          begin
+
+            if public.claim_commissioner_notification(
+              task_id,
+              'reminder'
+            ) then
+              raise exception 'Reminder preceded initial email';
+            end if;
+
+            if not public.claim_commissioner_notification(
+              task_id,
+              'initial'
+            ) then
+              raise exception 'Initial claim failed';
+            end if;
+
+            if public.claim_commissioner_notification(
+              task_id,
+              'initial'
+            ) then
+              raise exception 'Duplicate initial claim';
+            end if;
+
+            if not public.finish_commissioner_notification(
+              task_id,
+              'initial',
+              'fixture-message-1'
+            ) then
+              raise exception 'Delivery recording failed';
+            end if;
+
+            if not public.claim_commissioner_notification(
+              task_id,
+              'reminder'
+            ) then
+              raise exception 'Reminder claim failed';
+            end if;
+
+            if not public.finish_commissioner_notification(
+              task_id,
+              'reminder',
+              null
+            ) then
+              raise exception 'Uncertain delivery recording failed';
+            end if;
+
+            if public.claim_commissioner_notification(
+              task_id,
+              'reminder'
+            ) then
+              raise exception 'Uncertain delivery was reclaimed';
+            end if;
+
+            if has_table_privilege(
+              'anon',
+              'public.commissioner_approval_tasks',
+              'SELECT'
+            ) then
+              raise exception 'Public approval queue exposed';
+            end if;
+
+            if has_function_privilege(
+              'authenticated',
+              'public.claim_commissioner_notification(text,text)',
+              'EXECUTE'
+            ) then
+              raise exception 'Unauthorized notification claim';
+            end if;
+
+            raise notice
+              'PASS: Notification persistence and privacy';
+
+          end
+          $$;
+
+          SQL
+
+      - name: Verify production build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-anon-key
+        run: npm run build
