@@ -1,0 +1,375 @@
+
+name: Season Video Rendering and Review
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/render-season-recap.mjs"
+      - "lib/season-video-*.ts"
+      - "supabase/migrations/202612090014_season_video_reviews.sql"
+      - ".github/workflows/season-video-rendering.yml"
+
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-video:
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: video_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGPASSWORD: postgres
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Install rendering tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Prepare synthetic rendering assets
+        run: |
+          mkdir -p .video-test
+
+          for color in navy green maroon black gray
+          do
+            ffmpeg -hide_banner -loglevel error \
+              -y \
+              -f lavfi \
+              -i "color=c=${color}:s=1280x720" \
+              -frames:v 1 \
+              -threads 1 \
+              ".video-test/${color}.png"
+          done
+
+          ffmpeg -hide_banner -loglevel error \
+            -y \
+            -f lavfi \
+            -i "sine=frequency=440:sample_rate=44100" \
+            -t 115 \
+            -c:a pcm_s16le \
+            .video-test/narration.wav
+
+          node <<'JS'
+          const fs = require("node:fs");
+
+          fs.writeFileSync(
+            ".video-test/manifest.json",
+            JSON.stringify({
+              season: 2026,
+              revision: 1,
+              sourceFingerprint: "a".repeat(64),
+              narration: "narration.wav",
+              scenes: [
+                "navy",
+                "green",
+                "maroon",
+                "black",
+                "gray",
+              ].map(color => ({
+                image: `${color}.png`,
+                durationSeconds: 24,
+              })),
+            })
+          );
+          JS
+
+      - name: Render actual MP4
+        run: |
+          node scripts/render-season-recap.mjs \
+            .video-test/manifest.json \
+            .video-test/recap.mp4 \
+            > .video-test/inspection.json
+
+      - name: Verify rendered video
+        run: |
+          node <<'JS'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+
+          const result = JSON.parse(
+            fs.readFileSync(
+              ".video-test/inspection.json",
+              "utf8"
+            )
+          );
+
+          assert.equal(result.status, "rendered");
+          assert.equal(result.width, 1920);
+          assert.equal(result.height, 1080);
+
+          assert.ok(
+            Math.abs(
+              result.durationSeconds - 120
+            ) <= 0.5
+          );
+
+          assert.equal(result.audioPresent, true);
+          assert.equal(result.videoPresent, true);
+          assert.equal(result.published, false);
+
+          assert.equal(
+            result.factualReviewPassed,
+            false
+          );
+
+          assert.match(
+            result.videoFingerprint,
+            /^[a-f0-9]{64}$/
+          );
+
+          assert.ok(
+            fs.statSync(
+              ".video-test/recap.mp4"
+            ).size > 0
+          );
+
+          console.log(
+            "PASS: Actual two-minute 1080p MP4 rendered"
+          );
+          JS
+
+      - name: Verify revision-specific approval
+        run: |
+          cat > .video-review-test.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            evaluateSeasonVideoReview,
+            type SeasonVideoIdentity,
+            type SeasonVideoInspection,
+          } from "./lib/season-video-final-review";
+
+          const identity: SeasonVideoIdentity = {
+            season: 2026,
+            revision: 1,
+            sourceFingerprint: "a".repeat(64),
+            videoFingerprint: "b".repeat(64),
+          };
+
+          const inspection: SeasonVideoInspection = {
+            identity,
+            durationSeconds: 120,
+            width: 1920,
+            height: 1080,
+            fps: 30,
+            audioPresent: true,
+            videoPresent: true,
+            factualReviewPassed: true,
+            inspectionPassed: true,
+            inspectedAt: "2027-01-07T12:00:00Z",
+          };
+
+          const input = {
+            identity,
+            inspection,
+            approval: {
+              identity,
+              commissionerId: "fixture-commissioner",
+              approvedAt: "2027-01-07T13:00:00Z",
+            },
+            authenticatedCommissionerId:
+              "fixture-commissioner",
+            publicationAuthorized: true,
+            privateStorageVerified: true,
+            now: Date.parse(
+              "2027-01-07T14:00:00Z"
+            ),
+          };
+
+          assert.equal(
+            evaluateSeasonVideoReview(input)
+              .publicationReady,
+            true
+          );
+
+          assert.equal(
+            evaluateSeasonVideoReview({
+              ...input,
+              approval: null,
+            }).publicationReady,
+            false
+          );
+
+          assert.equal(
+            evaluateSeasonVideoReview({
+              ...input,
+              identity: {
+                ...identity,
+                revision: 2,
+              },
+            }).publicationReady,
+            false
+          );
+
+          assert.equal(
+            evaluateSeasonVideoReview({
+              ...input,
+              inspection: {
+                ...inspection,
+                audioPresent: false,
+              },
+            }).publicationReady,
+            false
+          );
+
+          assert.equal(
+            evaluateSeasonVideoReview({
+              ...input,
+              inspection: {
+                ...inspection,
+                factualReviewPassed: false,
+              },
+            }).publicationReady,
+            false
+          );
+
+          assert.equal(
+            evaluateSeasonVideoReview({
+              ...input,
+              publicationAuthorized: false,
+            }).publicationReady,
+            false
+          );
+
+          assert.equal(
+            evaluateSeasonVideoReview({
+              ...input,
+              authenticatedCommissionerId:
+                "wrong-manager",
+            }).publicationReady,
+            false
+          );
+
+          console.log(
+            "PASS: Final video approval safeguards"
+          );
+          TS
+
+          npx --yes tsx@4.19.3 \
+            .video-review-test.ts
+
+      - name: Verify database migration
+        run: |
+          psql -h localhost -U postgres \
+            -d video_test \
+            -v ON_ERROR_STOP=1 <<'SQL'
+
+          create role anon;
+          create role authenticated;
+          create role service_role bypassrls;
+
+          SQL
+
+          psql -h localhost -U postgres \
+            -d video_test \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612090014_season_video_reviews.sql
+
+          psql -h localhost -U postgres \
+            -d video_test \
+            -v ON_ERROR_STOP=1 <<'SQL'
+
+          insert into public.season_video_reviews (
+            season,
+            revision,
+            source_fingerprint,
+            video_fingerprint,
+            storage_path,
+            duration_seconds,
+            inspection_passed,
+            factual_review_passed,
+            inspected_at
+          )
+          values (
+            2026,
+            1,
+            repeat('a', 64),
+            repeat('b', 64),
+            'fixture/recap.mp4',
+            120,
+            true,
+            true,
+            now() - interval '1 hour'
+          );
+
+          do $$
+          begin
+            if public.approve_season_video_revision(
+              2026,
+              1,
+              repeat('a', 64),
+              repeat('c', 64),
+              'fixture-commissioner'
+            ) then
+              raise exception 'Wrong video approved';
+            end if;
+
+            if not public.approve_season_video_revision(
+              2026,
+              1,
+              repeat('a', 64),
+              repeat('b', 64),
+              'fixture-commissioner'
+            ) then
+              raise exception 'Valid approval failed';
+            end if;
+
+            if public.approve_season_video_revision(
+              2026,
+              1,
+              repeat('a', 64),
+              repeat('b', 64),
+              'another-manager'
+            ) then
+              raise exception 'Approval overwritten';
+            end if;
+
+            if has_table_privilege(
+              'anon',
+              'public.season_video_reviews',
+              'SELECT'
+            ) then
+              raise exception 'Private review exposed';
+            end if;
+
+            raise notice
+              'PASS: Revision approval persistence';
+          end
+          $$;
+
+          SQL
