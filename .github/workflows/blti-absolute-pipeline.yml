@@ -1,0 +1,429 @@
+
+name: BLTI Absolute Valuation Pipeline
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-pipeline:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    steps:
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript verification
+        run: npx tsc --noEmit
+
+      - name: Test valuation pipeline
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-pipeline-ci.ts <<'TS'
+
+          import assert from "node:assert/strict";
+
+          import {
+            gradeBltiMarketRank,
+          } from "../lib/blti-market-grade";
+
+          import {
+            calculateBltiProjectedPoints,
+            type BltiProjectionRecord,
+          } from "../lib/blti-projection-consensus";
+
+          import {
+            reconcileBltiSeasonPool,
+          } from "../lib/blti-season-player-pool";
+
+          import {
+            buildBltiAbsolutePipeline,
+            gradeBltiProjectedProduction,
+            type BltiPipelineInput,
+          } from "../lib/blti-absolute-pipeline";
+
+          const now =
+            Date.parse("2026-08-20T12:00:00Z");
+
+          const capturedAt =
+            new Date(now - 3600000)
+              .toISOString();
+
+          assert.equal(
+            gradeBltiMarketRank(1),
+            95
+          );
+
+          assert.equal(
+            gradeBltiMarketRank(300),
+            0
+          );
+
+          for (let rank = 2; rank <= 300; rank++) {
+
+            assert.ok(
+              gradeBltiMarketRank(rank) <=
+              gradeBltiMarketRank(rank - 1)
+            );
+          }
+
+          const scoring = {
+            passingYard: 0.04,
+            passingTouchdown: 6,
+            interception: -2,
+            rushingYard: 0.1,
+            rushingTouchdown: 6,
+            reception: 1,
+            receivingYard: 0.1,
+            receivingTouchdown: 6,
+            fumbleLost: -2,
+          };
+
+          const stats = {
+            passingYards: 0,
+            passingTouchdowns: 0,
+            interceptions: 0,
+            rushingYards: 1500,
+            rushingTouchdowns: 12,
+            receptions: 60,
+            receivingYards: 500,
+            receivingTouchdowns: 3,
+            fumblesLost: 0,
+          };
+
+          assert.equal(
+            calculateBltiProjectedPoints(
+              stats,
+              scoring
+            ),
+            350
+          );
+
+          assert.equal(
+            calculateBltiProjectedPoints(
+              {
+                ...stats,
+                passingTouchdowns: 10,
+              },
+              scoring
+            ),
+            410
+          );
+
+          const projection:
+            BltiProjectionRecord = {
+              playerId: "rookie-1",
+              season: 2026,
+              position: "RB",
+              source: "projection-alpha",
+              independenceGroup: "alpha",
+              capturedAt,
+              identityVerified: true,
+              sourceAuthorized: true,
+              horizon: "remaining-season",
+              throughWeek: 0,
+              finalWeek: 17,
+              expectedGames: 16,
+              stats,
+            };
+
+          const input: BltiPipelineInput = {
+            now,
+            throughWeek: 0,
+            playoffStartWeek: 15,
+            finalWeek: 17,
+            preseason: true,
+            scoring,
+
+            pool: {
+              season: 2026,
+              leagueKey: "fixture-league",
+              retrievedAt: capturedAt,
+              expectedPlayerCount: 1,
+              paginationComplete: true,
+              sourceAuthorized: true,
+              leagueVerified: true,
+
+              players: [
+                {
+                  yahooPlayerKey:
+                    "fixture.p.1",
+                  yahooPlayerId:
+                    "rookie-1",
+                  season: 2026,
+                  name: "Fixture Rookie",
+                  nflTeam: "FIX",
+                  eligiblePositions: ["RB"],
+                  primaryPosition: "RB",
+                  rookie: true,
+                  eligible: true,
+                  identityVerified: true,
+                },
+              ],
+            },
+
+            benchmarks: [
+              {
+                position: "QB",
+                replacementPointsPerGame: 17,
+                generationalPointsPerGame: 32,
+              },
+              {
+                position: "RB",
+                replacementPointsPerGame: 8,
+                generationalPointsPerGame: 30,
+              },
+              {
+                position: "WR",
+                replacementPointsPerGame: 9,
+                generationalPointsPerGame: 29,
+              },
+              {
+                position: "TE",
+                replacementPointsPerGame: 7,
+                generationalPointsPerGame: 23,
+              },
+            ],
+
+            rankings: [
+              {
+                source: "market-alpha",
+                independenceGroup: "alpha",
+                playerId: "rookie-1",
+                season: 2026,
+                rank: 5,
+                playerPoolSize: 200,
+                capturedAt,
+                identityVerified: true,
+                sourceAuthorized: true,
+                scoringCompatible: true,
+                format: "redraft",
+                leagueSize: 10,
+                receptionPoints: 1,
+                passingTouchdownPoints: 6,
+              },
+              {
+                source: "market-beta",
+                independenceGroup: "beta",
+                playerId: "rookie-1",
+                season: 2026,
+                rank: 7,
+                playerPoolSize: 200,
+                capturedAt,
+                identityVerified: true,
+                sourceAuthorized: true,
+                scoringCompatible: true,
+                format: "redraft",
+                leagueSize: 10,
+                receptionPoints: 1,
+                passingTouchdownPoints: 6,
+              },
+            ],
+
+            projections: [
+              projection,
+              {
+                ...projection,
+                source: "projection-beta",
+                independenceGroup: "beta",
+              },
+            ],
+
+            evidence: [
+              {
+                playerId: "rookie-1",
+                season: 2026,
+                performanceGrade: null,
+                historicalGrade: null,
+                availability: {
+                  verified: true,
+                  season: 2026,
+                  remainingFantasyGames: 16,
+                  expectedPlayableGames: 16,
+                  expectedWorkloadRatio: 1,
+                  alreadyReflectedInGrades: true,
+                  status: "healthy",
+                },
+              },
+            ],
+          };
+
+          const result =
+            buildBltiAbsolutePipeline(input);
+
+          assert.equal(
+            result.status,
+            "calculated"
+          );
+
+          assert.equal(
+            result.calculatedPlayers,
+            1
+          );
+
+          assert.equal(
+            result.corroboratedPlayers,
+            1
+          );
+
+          assert.equal(
+            result.valuations[0]
+              .market.medianRank,
+            6
+          );
+
+          const grade =
+            result.valuations[0]
+              .valuation.grade!;
+
+          assert.ok(grade > 60);
+          assert.ok(grade < 100);
+
+          assert.equal(
+            result.officialRulingsEnabled,
+            false
+          );
+
+          const incomplete =
+            reconcileBltiSeasonPool(
+              {
+                ...input.pool,
+                paginationComplete: false,
+              },
+              now
+            );
+
+          assert.equal(
+            incomplete.status,
+            "blocked"
+          );
+
+          const crossSeason =
+            reconcileBltiSeasonPool(
+              {
+                ...input.pool,
+                season: 2027,
+              },
+              now
+            );
+
+          assert.equal(
+            crossSeason.status,
+            "blocked"
+          );
+
+          const noProjections =
+            buildBltiAbsolutePipeline({
+              ...input,
+              projections: [],
+            });
+
+          assert.equal(
+            noProjections.calculatedPlayers,
+            0
+          );
+
+          const noAvailability =
+            buildBltiAbsolutePipeline({
+              ...input,
+              evidence: [],
+            });
+
+          assert.equal(
+            noAvailability.calculatedPlayers,
+            0
+          );
+
+          const injured =
+            buildBltiAbsolutePipeline({
+              ...input,
+              evidence: [
+                {
+                  ...input.evidence[0],
+                  availability: {
+                    ...input.evidence[0]
+                      .availability,
+                    status: "injured",
+                    expectedPlayableGames: 8,
+                    alreadyReflectedInGrades: false,
+                  },
+                },
+              ],
+            });
+
+          assert.ok(
+            injured.valuations[0]
+              .valuation.grade! < grade
+          );
+
+          const noMarket =
+            buildBltiAbsolutePipeline({
+              ...input,
+              rankings: [],
+            });
+
+          assert.equal(
+            noMarket.corroboratedPlayers,
+            0
+          );
+
+          assert.equal(
+            noMarket.valuations[0]
+              .valuation.confidence,
+            "provisional"
+          );
+
+          assert.equal(
+            gradeBltiProjectedProduction(
+              8,
+              input.benchmarks[1]
+            ),
+            8
+          );
+
+          assert.equal(
+            gradeBltiProjectedProduction(
+              30,
+              input.benchmarks[1]
+            ),
+            100
+          );
+
+          console.log(
+            "BLTI pipeline verification passed."
+          );
+
+          TS
+
+          npx --yes tsx \
+            scripts/test-blti-pipeline-ci.ts
+
+      - name: Verification summary
+        run: |
+          echo "## BLTI Absolute Pipeline" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Absolute market curve: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Six-point QB projections: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Annual player pool reconciliation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Rookie valuation pipeline: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Injury responsiveness: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Missing evidence protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production activation: Disabled" >> "$GITHUB_STEP_SUMMARY"
