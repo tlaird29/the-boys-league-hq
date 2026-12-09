@@ -1,0 +1,589 @@
+
+name: Newsletter Execution Coordinators
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-newsletter-execution:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify newsletter coordinators
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-newsletter-execution-ci.ts <<'TS'
+
+          import assert from "node:assert/strict";
+
+          import {
+            ARTICLE_SECTION_IDS,
+          } from "../lib/newsletter-article-generation";
+
+          import {
+            coordinateNewsletterDelivery,
+            type NewsletterDeliveryDependencies,
+          } from "../lib/newsletter-delivery-coordinator";
+
+          import {
+            coordinateNewsletterPublication,
+            type NewsletterPublicationDependencies,
+          } from "../lib/newsletter-publication-coordinator";
+
+          import type {
+            NewsletterDeliveryIdentity,
+          } from "../lib/newsletter-delivery-identity";
+
+          import type {
+            NewsletterPublicationEvidence,
+          } from "../lib/newsletter-publication-readiness";
+
+          const identity:
+            NewsletterDeliveryIdentity = {
+
+              year: 2026,
+
+              week: 12,
+
+              draftId: "fictional-draft",
+
+              revision: "a".repeat(64),
+            };
+
+          const revised = {
+
+            ...identity,
+
+            revision: "b".repeat(64),
+          };
+
+          const sections =
+            ARTICLE_SECTION_IDS.map(
+              (id, index) => ({
+
+                id,
+
+                title:
+                  index === 0
+                    ? "Fictional Weekly Edition"
+                    : "",
+
+                body:
+                  index === 7
+                    ? "This fictional edition has reached its conclusion. ICE TF UP! 🏈"
+                    : "This fictional passage contains sample commentary for coordinator verification.",
+              })
+            );
+
+          const evidence:
+            NewsletterPublicationEvidence = {
+
+              currentDraft: identity,
+
+              verifiedDraft: identity,
+
+              deliveredDraft: identity,
+
+              approvedDraft: identity,
+
+              sourceVerified: true,
+
+              articleValidated: true,
+
+              scoringFinal: true,
+
+              commissionerAuthenticated: true,
+
+              approvalRecorded: true,
+
+              deliveryAuthorized: true,
+
+              publicationAuthorized: true,
+            };
+
+          const candidate = {
+
+            identity,
+
+            sections,
+
+            evidence,
+          };
+
+          let loads = 0;
+
+          let sends = 0;
+
+          let claims = 0;
+
+          let receipts = 0;
+
+          let uncertain = 0;
+
+          let publications = 0;
+
+          const delivery:
+            NewsletterDeliveryDependencies = {
+
+              authorized: true,
+
+              executionEnabled: true,
+
+              loadCandidate:
+                async () => {
+
+                  loads++;
+
+                  return candidate;
+                },
+
+              claim:
+                async () => {
+
+                  claims++;
+
+                  return true;
+                },
+
+              verifyCurrent:
+                async () => true,
+
+              send:
+                async () => {
+
+                  sends++;
+
+                  return {
+
+                    messageId:
+                      "fictional-provider-receipt",
+
+                    acceptedAt:
+                      "2026-12-01T00:00:00Z",
+                  };
+                },
+
+              recordAcceptance:
+                async () => {
+
+                  receipts++;
+
+                  return true;
+                },
+
+              recordUncertain:
+                async () => {
+
+                  uncertain++;
+                },
+            };
+
+          const publication:
+            NewsletterPublicationDependencies = {
+
+              authorized: true,
+
+              executionEnabled: true,
+
+              loadCandidate:
+                async () => candidate,
+
+              publishAtomically:
+                async () => {
+
+                  publications++;
+
+                  return "published";
+                },
+            };
+
+          async function main() {
+
+            const blocked =
+              await coordinateNewsletterDelivery({
+
+                ...delivery,
+
+                authorized: false,
+              });
+
+            assert.equal(
+              blocked.status,
+              "blocked"
+            );
+
+            assert.equal(loads, 0);
+
+            assert.equal(sends, 0);
+
+            const disabled =
+              await coordinateNewsletterDelivery({
+
+                ...delivery,
+
+                executionEnabled: false,
+              });
+
+            assert.equal(
+              disabled.status,
+              "blocked"
+            );
+
+            assert.equal(loads, 0);
+
+            const noCandidate =
+              await coordinateNewsletterDelivery({
+
+                ...delivery,
+
+                loadCandidate:
+                  async () => null,
+              });
+
+            assert.equal(
+              noCandidate.status,
+              "no-candidate"
+            );
+
+            const invalid =
+              await coordinateNewsletterDelivery({
+
+                ...delivery,
+
+                loadCandidate:
+                  async () => ({
+
+                    ...candidate,
+
+                    evidence: {
+
+                      ...evidence,
+
+                      sourceVerified: false,
+                    },
+                  }),
+              });
+
+            assert.equal(
+              invalid.status,
+              "ineligible"
+            );
+
+            assert.equal(sends, 0);
+
+            assert.equal(claims, 0);
+
+            const duplicate =
+              await coordinateNewsletterDelivery({
+
+                ...delivery,
+
+                claim:
+                  async () => false,
+              });
+
+            assert.equal(
+              duplicate.status,
+              "already-claimed"
+            );
+
+            assert.equal(sends, 0);
+
+            const stale =
+              await coordinateNewsletterDelivery({
+
+                ...delivery,
+
+                verifyCurrent:
+                  async () => false,
+              });
+
+            assert.equal(
+              stale.status,
+              "stale"
+            );
+
+            assert.equal(sends, 0);
+
+            assert.equal(uncertain, 1);
+
+            const accepted =
+              await coordinateNewsletterDelivery(
+                delivery
+              );
+
+            assert.equal(
+              accepted.status,
+              "accepted"
+            );
+
+            assert.equal(
+              accepted.emailsAccepted,
+              1
+            );
+
+            assert.equal(
+              accepted.receiptRecorded,
+              true
+            );
+
+            assert.equal(
+              accepted.deliveryConfirmed,
+              false
+            );
+
+            assert.equal(sends, 1);
+
+            assert.equal(receipts, 1);
+
+            const failedProvider =
+              await coordinateNewsletterDelivery({
+
+                ...delivery,
+
+                send:
+                  async () => {
+
+                    throw new Error(
+                      "Simulated timeout"
+                    );
+                  },
+              });
+
+            assert.equal(
+              failedProvider.status,
+              "uncertain"
+            );
+
+            assert.equal(
+              failedProvider.providerRequests,
+              1
+            );
+
+            assert.equal(
+              failedProvider.emailsAccepted,
+              0
+            );
+
+            const lostReceipt =
+              await coordinateNewsletterDelivery({
+
+                ...delivery,
+
+                recordAcceptance:
+                  async () => false,
+              });
+
+            assert.equal(
+              lostReceipt.status,
+              "uncertain"
+            );
+
+            assert.equal(
+              lostReceipt.emailsAccepted,
+              1
+            );
+
+            assert.equal(
+              lostReceipt.receiptRecorded,
+              false
+            );
+
+            const blockedPublication =
+              await coordinateNewsletterPublication(
+
+                identity,
+
+                {
+
+                  ...publication,
+
+                  authorized: false,
+                }
+              );
+
+            assert.equal(
+              blockedPublication.status,
+              "blocked"
+            );
+
+            assert.equal(publications, 0);
+
+            const stalePublication =
+              await coordinateNewsletterPublication(
+
+                revised,
+
+                publication
+              );
+
+            assert.equal(
+              stalePublication.status,
+              "conflict"
+            );
+
+            assert.equal(publications, 0);
+
+            const missingApproval =
+              await coordinateNewsletterPublication(
+
+                identity,
+
+                {
+
+                  ...publication,
+
+                  loadCandidate:
+                    async () => ({
+
+                      ...candidate,
+
+                      evidence: {
+
+                        ...evidence,
+
+                        approvedDraft: null,
+
+                        approvalRecorded: false,
+                      },
+                    }),
+                }
+              );
+
+            assert.equal(
+              missingApproval.status,
+              "ineligible"
+            );
+
+            assert.equal(publications, 0);
+
+            const conflict =
+              await coordinateNewsletterPublication(
+
+                identity,
+
+                {
+
+                  ...publication,
+
+                  publishAtomically:
+                    async () => "conflict",
+                }
+              );
+
+            assert.equal(
+              conflict.published,
+              false
+            );
+
+            const published =
+              await coordinateNewsletterPublication(
+
+                identity,
+
+                publication
+              );
+
+            assert.equal(
+              published.status,
+              "published"
+            );
+
+            assert.equal(
+              published.published,
+              true
+            );
+
+            assert.equal(publications, 1);
+
+            const uncertainPublication =
+              await coordinateNewsletterPublication(
+
+                identity,
+
+                {
+
+                  ...publication,
+
+                  publishAtomically:
+                    async () => {
+
+                      throw new Error(
+                        "Simulated database timeout"
+                      );
+                    },
+                }
+              );
+
+            assert.equal(
+              uncertainPublication.status,
+              "uncertain"
+            );
+
+            assert.equal(
+              uncertainPublication.published,
+              false
+            );
+
+            assert.equal(
+              uncertainPublication
+                .preservePreviousPublishedEdition,
+              true
+            );
+
+            console.log(
+              "Newsletter execution coordinator tests passed."
+            );
+          }
+
+          main().catch(error => {
+
+            console.error(error);
+
+            process.exitCode = 1;
+          });
+
+          TS
+
+          npx --yes tsx \
+            scripts/test-newsletter-execution-ci.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Newsletter Execution Coordinators" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Authorization enforcement: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate claim handling: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Stale revision rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Provider acceptance handling: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Uncertain delivery protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Missing approval rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication conflict handling: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Previous edition preservation policy: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Actual external emails sent: 0" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Actual newsletters published: 0" >> "$GITHUB_STEP_SUMMARY"

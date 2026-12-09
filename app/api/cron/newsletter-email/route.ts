@@ -8,6 +8,14 @@ import {
   getNewsletterAuthorization,
 } from "../../../../lib/newsletter-authorization";
 
+import {
+  coordinateNewsletterDelivery,
+} from "../../../../lib/newsletter-delivery-coordinator";
+
+import {
+  createNewsletterResendProvider,
+} from "../../../../lib/newsletter-resend-provider";
+
 export const runtime = "nodejs";
 
 export const dynamic = "force-dynamic";
@@ -18,7 +26,9 @@ function result(
   data: Record<string, unknown>,
   status = 200
 ) {
+
   return NextResponse.json(data, {
+
     status,
 
     headers: {
@@ -30,6 +40,7 @@ function result(
 export async function GET(
   req: NextRequest
 ) {
+
   const secret =
     process.env.CRON_SECRET;
 
@@ -38,11 +49,9 @@ export async function GET(
     req.headers.get("authorization") !==
       `Bearer ${secret}`
   ) {
+
     return result(
-      {
-        error:
-          "Unauthorized",
-      },
+      {error:"Unauthorized"},
       401
     );
   }
@@ -50,20 +59,26 @@ export async function GET(
   const authorization =
     getNewsletterAuthorization();
 
+  const apiKey =
+    process.env.RESEND_API_KEY || "";
+
+  const sender =
+    process.env.NEWSLETTER_FROM_EMAIL || "";
+
+  const commissionerEmail =
+    process.env.COMMISSIONER_EMAIL || "";
+
   const configuration = {
+
     resendConfigured:
-      Boolean(
-        process.env.RESEND_API_KEY
-      ),
+      Boolean(apiKey.trim()),
 
     senderConfigured:
-      Boolean(
-        process.env.NEWSLETTER_FROM_EMAIL
-      ),
+      Boolean(sender.trim()),
 
     commissionerConfigured:
       Boolean(
-        process.env.COMMISSIONER_EMAIL
+        commissionerEmail.trim()
       ),
 
     deliveryFlagEnabled:
@@ -72,11 +87,17 @@ export async function GET(
       "enabled",
   };
 
+  // Production adapters must be connected
+  // and verified before this can change.
+
+  const verifiedDatabaseAdapter = false;
+
   const blockers: string[] = [];
 
   if (
     !authorization.deliveryAuthorized
   ) {
+
     blockers.push(
       "Newsletter delivery is not authorized."
     );
@@ -85,15 +106,16 @@ export async function GET(
   if (
     !authorization.verifiedDraftIntegration
   ) {
+
     blockers.push(
-      "Verified draft provenance " +
-      "has not been integrated."
+      "Verified draft provenance has not been integrated."
     );
   }
 
   if (
     !configuration.resendConfigured
   ) {
+
     blockers.push(
       "Resend configuration is missing."
     );
@@ -102,6 +124,7 @@ export async function GET(
   if (
     !configuration.senderConfigured
   ) {
+
     blockers.push(
       "Sender configuration is missing."
     );
@@ -110,6 +133,7 @@ export async function GET(
   if (
     !configuration.commissionerConfigured
   ) {
+
     blockers.push(
       "Commissioner email is missing."
     );
@@ -118,20 +142,72 @@ export async function GET(
   if (
     !configuration.deliveryFlagEnabled
   ) {
+
     blockers.push(
       "Verified delivery flag is disabled."
     );
   }
 
-  // Live delivery is deliberately
-  // unavailable in this development batch.
-  //
-  // Future implementation must verify
-  // the exact draft version, authorized
-  // data source and delivery eligibility
-  // before calling Resend.
+  if (!verifiedDatabaseAdapter) {
+
+    blockers.push(
+      "Verified delivery claims and receipt persistence are not connected."
+    );
+  }
+
+  const executionEnabled =
+    authorization.deliveryEnabled &&
+    configuration.deliveryFlagEnabled &&
+    verifiedDatabaseAdapter &&
+    blockers.length === 0;
+
+  const delivery =
+    await coordinateNewsletterDelivery({
+
+      authorized:
+        authorization.deliveryAuthorized,
+
+      executionEnabled,
+
+      loadCandidate:
+        async () => null,
+
+      claim:
+        async () => false,
+
+      verifyCurrent:
+        async () => false,
+
+      send:
+        async email => {
+
+          const provider =
+            createNewsletterResendProvider({
+
+              apiKey,
+
+              sender,
+
+              commissionerEmail,
+            });
+
+          return provider(email);
+        },
+
+      recordAcceptance:
+        async () => false,
+
+      recordUncertain:
+        async () => {
+
+          throw new Error(
+            "Verified delivery storage is unavailable."
+          );
+        },
+    });
 
   return result({
+
     ok: true,
 
     mode:
@@ -147,7 +223,29 @@ export async function GET(
 
     configuration,
 
+    integration: {
+
+      revisionSpecificEmail:
+        true,
+
+      providerAdapter:
+        true,
+
+      deliveryCoordinator:
+        true,
+
+      verifiedDatabaseAdapter,
+
+      receiptPersistence:
+        false,
+
+      confirmedDeliveryTracking:
+        false,
+    },
+
     blockers,
+
+    delivery,
 
     recipient:
       "Commissioner only",
@@ -159,12 +257,12 @@ export async function GET(
 
     aiRequests: 0,
 
-    emailsSent: 0,
+    emailsSent:
+      delivery.emailsAccepted,
 
     databaseWrites: 0,
 
     message:
-      "Automated newsletter delivery " +
-      "remains disabled.",
+      "Automated newsletter delivery remains disabled pending verified integration.",
   });
 }
