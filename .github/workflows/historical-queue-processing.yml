@@ -1,0 +1,606 @@
+
+name: Historical Queue Processing
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-historical-queue-processing:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fictional_test_password
+          POSTGRES_DB: queue_recovery_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d queue_recovery_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: fictional_test_password
+      PGDATABASE: queue_recovery_test
+      HISTORICAL_DATABASE_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify TypeScript compatibility
+        run: |
+          npx tsc --noEmit
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Prepare isolated database
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE anon NOLOGIN;
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE ROLE service_role NOLOGIN;
+          CREATE ROLE boys_historical_reader NOLOGIN;
+          CREATE ROLE boys_historical_publisher NOLOGIN;
+
+          GRANT USAGE ON SCHEMA public
+            TO boys_historical_publisher;
+
+          CREATE FUNCTION
+            public.publish_verified_manager_trophy_archive(
+              bigint, text, jsonb, boolean, boolean
+            )
+          RETURNS bigint
+          LANGUAGE sql
+          AS $$
+            SELECT $1 + 1;
+          $$;
+
+          REVOKE ALL ON FUNCTION
+            public.publish_verified_manager_trophy_archive(
+              bigint, text, jsonb, boolean, boolean
+            )
+          FROM PUBLIC, anon, authenticated, service_role;
+          SQL
+
+      - name: Apply historical queue migrations
+        run: |
+          for migration in \
+            202612090001_historical_automation.sql \
+            202612090002_historical_approval_writer.sql \
+            202612090003_historical_publication_lease.sql \
+            202612090004_historical_refresh_queue.sql \
+            202612090005_historical_queue_recovery.sql
+          do
+            psql -v ON_ERROR_STOP=1 \
+              -f "supabase/migrations/$migration"
+          done
+
+      - name: Verify queue recovery
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          SET ROLE boys_historical_approval_writer;
+
+          SELECT public.record_historical_award_approval(
+            2020, 1,
+            repeat('a', 64),
+            'fictional-commissioner'
+          );
+
+          RESET ROLE;
+
+          SET ROLE boys_historical_publisher;
+
+          DO $$
+          DECLARE
+
+            job_key text :=
+              concat(
+                'historical-award-approval:2020:1:',
+                repeat('a', 64)
+              );
+
+            token_one uuid :=
+              '00000000-0000-0000-0000-000000000001';
+
+            token_two uuid :=
+              '00000000-0000-0000-0000-000000000002';
+
+          BEGIN
+
+            IF NOT public.claim_historical_refresh(
+              job_key, token_one
+            ) THEN
+              RAISE EXCEPTION
+                'Valid approval claim failed';
+            END IF;
+
+            IF NOT public.finish_historical_refresh(
+              job_key,
+              token_one,
+              'awaiting-approval',
+              NULL
+            ) THEN
+              RAISE EXCEPTION
+                'Awaiting approval status failed';
+            END IF;
+
+            IF public.claim_historical_refresh(
+              job_key, token_two
+            ) THEN
+              RAISE EXCEPTION
+                'Recovery cooldown bypassed';
+            END IF;
+
+            IF public.claim_historical_refresh(
+              concat(
+                'historical-award-approval:2021:1:',
+                repeat('b', 64)
+              ),
+              token_two
+            ) THEN
+              RAISE EXCEPTION
+                'Nonexistent approval was claimed';
+            END IF;
+
+          END;
+          $$;
+
+          RESET ROLE;
+
+          UPDATE public.historical_refresh_executions
+
+          SET finished_at =
+            clock_timestamp() - interval '2 hours'
+
+          WHERE execution_key =
+            concat(
+              'historical-award-approval:2020:1:',
+              repeat('a', 64)
+            );
+
+          SET ROLE boys_historical_publisher;
+
+          DO $$
+          DECLARE
+
+            job_key text :=
+              concat(
+                'historical-award-approval:2020:1:',
+                repeat('a', 64)
+              );
+
+            token_two uuid :=
+              '00000000-0000-0000-0000-000000000002';
+
+          BEGIN
+
+            IF NOT public.claim_historical_refresh(
+              job_key, token_two
+            ) THEN
+              RAISE EXCEPTION
+                'Eligible request could not recover';
+            END IF;
+
+            IF NOT public.finish_historical_refresh(
+              job_key,
+              token_two,
+              'unchanged',
+              1
+            ) THEN
+              RAISE EXCEPTION
+                'Recovered execution could not finish';
+            END IF;
+
+            IF NOT public.complete_historical_refresh_request(
+              2020, 1, repeat('a', 64)
+            ) THEN
+              RAISE EXCEPTION
+                'Recovered queue request did not complete';
+            END IF;
+
+            IF public.claim_historical_refresh(
+              job_key, token_two
+            ) THEN
+              RAISE EXCEPTION
+                'Completed request was reclaimed';
+            END IF;
+
+          END;
+          $$;
+
+          RESET ROLE;
+          SQL
+
+      - name: Verify queue processing and reconciliation
+        run: |
+          cat > scripts/test-historical-queue-processing-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            createHistoricalRefreshQueue,
+            HISTORICAL_QUEUE_QUERIES,
+          } from "../lib/historical-refresh-queue";
+
+          import {
+            processHistoricalRefreshQueue,
+          } from "../lib/historical-refresh-queue-processor";
+
+          import type {
+            HistoricalPermissions,
+          } from "../lib/historical-access-policy";
+
+          const permissions: HistoricalPermissions = {
+            personalRetrieval: true,
+            historicalRetention: true,
+            calculatedStatisticsRetention: true,
+            aiProcessing: false,
+            leaguePublication: true,
+            automaticImport: true,
+            newsletterDelivery: false,
+            documentaryProduction: false,
+            commercialUse: false,
+          };
+
+          const pending = [
+            {
+              season: 2020,
+              revision: 1,
+              fingerprint: "a".repeat(64),
+            },
+            {
+              season: 2021,
+              revision: 1,
+              fingerprint: "b".repeat(64),
+            },
+            {
+              season: 2022,
+              revision: 1,
+              fingerprint: "c".repeat(64),
+            },
+          ];
+
+          async function main() {
+
+            let calls = 0;
+
+            let executions = 0;
+
+            const completed =
+              new Set<number>([2020]);
+
+            const queue =
+              createHistoricalRefreshQueue(
+                permissions,
+                async (statement, parameters) => {
+
+                  calls += 1;
+
+                  if (
+                    statement ===
+                    HISTORICAL_QUEUE_QUERIES.pending
+                  ) {
+
+                    return {
+                      rows: [{ pending }],
+                    };
+                  }
+
+                  if (
+                    statement ===
+                    HISTORICAL_QUEUE_QUERIES.complete
+                  ) {
+
+                    return {
+                      rows: [{
+                        completed:
+                          completed.has(
+                            Number(parameters[0])
+                          ),
+                      }],
+                    };
+                  }
+
+                  throw new Error("Unexpected query");
+                }
+              );
+
+            const dependencies = {
+
+              queue,
+
+              execute: async () => {
+
+                executions += 1;
+
+                completed.add(2021);
+
+                return {
+
+                  status: "published" as const,
+
+                  executionKey: "fictional-job",
+
+                  revision: 2,
+
+                  issues: [],
+                };
+              },
+            };
+
+            const blocked =
+              await processHistoricalRefreshQueue(
+                {
+                  ...permissions,
+                  leaguePublication: false,
+                },
+                dependencies
+              );
+
+            assert.equal(blocked.status, "blocked");
+            assert.equal(calls, 0);
+            assert.equal(executions, 0);
+
+            const result =
+              await processHistoricalRefreshQueue(
+                permissions,
+                dependencies
+              );
+
+            assert.equal(result.pending, 3);
+            assert.equal(result.attempted, 2);
+            assert.equal(result.completed, 2);
+            assert.equal(result.deferred, 1);
+            assert.equal(result.failures, 0);
+            assert.equal(result.status, "partial");
+            assert.equal(executions, 1);
+
+            console.log(
+              "PASS: Queue reconciliation and processing limit"
+            );
+
+            const deferred =
+              await processHistoricalRefreshQueue(
+                permissions,
+                {
+                  queue: {
+
+                    loadPending: async () => [
+                      pending[2],
+                    ],
+
+                    complete: async () => false,
+                  },
+
+                  execute: async () => ({
+
+                    status: "awaiting-approval",
+
+                    executionKey: "fictional-pending",
+
+                    revision: null,
+
+                    issues: [],
+                  }),
+                }
+              );
+
+            assert.equal(deferred.completed, 0);
+            assert.equal(deferred.deferred, 1);
+
+            console.log(
+              "PASS: Incomplete requests remain pending"
+            );
+
+            const failed =
+              await processHistoricalRefreshQueue(
+                permissions,
+                {
+                  queue: {
+
+                    loadPending: async () => [
+                      pending[2],
+                    ],
+
+                    complete: async () => false,
+                  },
+
+                  execute: async () => {
+
+                    throw new Error("Fictional failure");
+                  },
+                }
+              );
+
+            assert.equal(failed.failures, 1);
+            assert.equal(failed.deferred, 1);
+
+            console.log(
+              "PASS: Failed requests remain recoverable"
+            );
+
+            const malformed =
+              createHistoricalRefreshQueue(
+                permissions,
+                async () => ({
+                  rows: [{
+                    pending: [{ season: 2020 }],
+                  }],
+                })
+              );
+
+            await assert.rejects(
+              () => malformed.loadPending()
+            );
+
+            const duplicate =
+              createHistoricalRefreshQueue(
+                permissions,
+                async () => ({
+                  rows: [{
+                    pending: [
+                      pending[0],
+                      pending[0],
+                    ],
+                  }],
+                })
+              );
+
+            await assert.rejects(
+              () => duplicate.loadPending()
+            );
+
+            console.log(
+              "PASS: Malformed and duplicate queue protection"
+            );
+
+            console.log(
+              "All historical queue processing tests passed."
+            );
+          }
+
+          main().catch(error => {
+
+            console.error(error);
+
+            process.exitCode = 1;
+          });
+          TS
+
+          npx --yes tsx \
+            scripts/test-historical-queue-processing-ci.ts
+
+      - name: Verify publisher runtime safeguards
+        run: |
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+
+          const runtime = fs.readFileSync(
+            "lib/historical-publisher-database-runtime.ts",
+            "utf8"
+          );
+
+          assert.ok(
+            runtime.includes('import "server-only"')
+          );
+
+          assert.ok(
+            runtime.includes(
+              "HISTORICAL_PUBLISHER_DATABASE_URL"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "historicalRecordPublicationAllowed"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "rejectUnauthorized: true"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "LEASED_TROPHY_PUBLICATION_QUERY"
+            )
+          );
+
+          assert.ok(
+            !runtime.includes(
+              "HISTORICAL_AUTOMATION_QUERIES.recordApproval"
+            )
+          );
+
+          console.log(
+            "PASS: Restricted publisher runtime structure"
+          );
+          NODE
+
+      - name: Verify execution regression
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-refresh-execution.ts
+
+      - name: Verify coordinator regression
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-refresh-coordinator.ts
+
+      - name: Verify Vercel Hobby compatibility
+        run: |
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const config = require("./vercel.json");
+
+          for (const cron of config.crons) {
+
+            const fields =
+              cron.schedule.trim().split(/\s+/);
+
+            assert.equal(fields.length, 5);
+
+            assert.match(
+              fields[0],
+              /^(?:[0-9]|[1-5][0-9])$/
+            );
+
+            assert.match(
+              fields[1],
+              /^(?:[0-9]|1[0-9]|2[0-3])$/
+            );
+          }
+
+          console.log(
+            "PASS: Vercel Hobby compatibility"
+          );
+          NODE
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Queue Processing" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript compatibility: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Approval claim verification: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Recovery cooldown: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Queue recovery: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Completed request protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication reconciliation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Queue processing limit: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Pending request preservation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Malformed queue protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publisher runtime structure: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical execution regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Vercel Hobby compatibility: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch F.104-F.108: Passed" >> "$GITHUB_STEP_SUMMARY"
