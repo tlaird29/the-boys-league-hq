@@ -1,0 +1,684 @@
+
+name: Historical Source Ingestion
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-historical-source-ingestion:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fictional_test_password
+          POSTGRES_DB: historical_ingestion_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d historical_ingestion_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: fictional_test_password
+      PGDATABASE: historical_ingestion_test
+      HISTORICAL_DATABASE_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify TypeScript compatibility
+        run: |
+          npx tsc --noEmit
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Prepare isolated database
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE anon NOLOGIN;
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE ROLE service_role NOLOGIN;
+          CREATE ROLE boys_historical_reader NOLOGIN;
+          CREATE ROLE boys_historical_publisher NOLOGIN;
+          CREATE ROLE boys_historical_approval_writer NOLOGIN;
+          SQL
+
+      - name: Apply historical ingestion migrations
+        run: |
+          for migration in \
+            202612080001_manager_trophy_archive.sql \
+            202612090007_historical_refresh_sources.sql \
+            202612090008_historical_source_ingestion.sql
+          do
+            psql -v ON_ERROR_STOP=1 \
+              -f "supabase/migrations/$migration"
+          done
+
+      - name: Verify restricted ingestion permissions
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+
+            IF has_function_privilege(
+
+              'authenticated',
+
+              'public.stage_verified_historical_source(bigint,integer,text,jsonb)',
+
+              'EXECUTE'
+
+            ) THEN
+
+              RAISE EXCEPTION
+                'Member has historical ingestion access';
+
+            END IF;
+
+            IF has_function_privilege(
+
+              'boys_historical_publisher',
+
+              'public.stage_verified_historical_source(bigint,integer,text,jsonb)',
+
+              'EXECUTE'
+
+            ) THEN
+
+              RAISE EXCEPTION
+                'Publisher has historical ingestion access';
+
+            END IF;
+
+            IF has_table_privilege(
+
+              'boys_historical_ingestor',
+
+              'public.historical_refresh_sources',
+
+              'INSERT'
+
+            ) THEN
+
+              RAISE EXCEPTION
+                'Ingestor can bypass staging validation';
+
+            END IF;
+
+            IF has_function_privilege(
+
+              'boys_historical_ingestor',
+
+              'public.read_published_trophy_revision(text)',
+
+              'EXECUTE'
+
+            ) THEN
+
+              RAISE EXCEPTION
+                'Ingestor has publisher read access';
+
+            END IF;
+
+          END;
+          $$;
+          SQL
+
+      - name: Verify source revision transactions
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          SET ROLE boys_historical_ingestor;
+
+          DO $$
+          DECLARE
+
+            edition jsonb :=
+              '{
+                "revision": 1,
+                "edition": {
+                  "season": 2020,
+                  "seasonComplete": true,
+                  "historicalCoverageVerified": true,
+                  "publicationAuthorized": true
+                }
+              }'::jsonb;
+
+            archive jsonb;
+
+            updated_archive jsonb;
+
+            rejected boolean;
+
+          BEGIN
+
+            archive :=
+              jsonb_build_object(
+
+                'weekly',
+                  jsonb_build_array(edition),
+
+                'annual',
+                  jsonb_build_array(edition),
+
+                'superlatives',
+                  jsonb_build_array(edition)
+              );
+
+            IF public.stage_verified_historical_source(
+
+              0,
+
+              2020,
+
+              'fictional-authorization',
+
+              archive
+
+            ) <> 1 THEN
+
+              RAISE EXCEPTION
+                'Initial source revision failed';
+
+            END IF;
+
+            IF public.stage_verified_historical_source(
+
+              1,
+
+              2020,
+
+              'fictional-authorization',
+
+              archive
+
+            ) <> 1 THEN
+
+              RAISE EXCEPTION
+                'Duplicate source was not idempotent';
+
+            END IF;
+
+            rejected := false;
+
+            BEGIN
+
+              PERFORM public.stage_verified_historical_source(
+
+                0,
+
+                2020,
+
+                'fictional-authorization',
+
+                archive
+              );
+
+            EXCEPTION WHEN OTHERS THEN
+
+              rejected := true;
+
+            END;
+
+            IF NOT rejected THEN
+
+              RAISE EXCEPTION
+                'Stale source revision accepted';
+
+            END IF;
+
+            rejected := false;
+
+            BEGIN
+
+              PERFORM public.stage_verified_historical_source(
+
+                1,
+
+                2021,
+
+                'fictional-authorization',
+
+                archive
+              );
+
+            EXCEPTION WHEN OTHERS THEN
+
+              rejected := true;
+
+            END;
+
+            IF NOT rejected THEN
+
+              RAISE EXCEPTION
+                'Incomplete season coverage accepted';
+
+            END IF;
+
+            rejected := false;
+
+            BEGIN
+
+              PERFORM public.stage_verified_historical_source(
+
+                1,
+
+                2020,
+
+                'incorrect-authorization',
+
+                archive
+              );
+
+            EXCEPTION WHEN OTHERS THEN
+
+              rejected := true;
+
+            END;
+
+            IF NOT rejected THEN
+
+              RAISE EXCEPTION
+                'Incorrect authorization accepted';
+
+            END IF;
+
+            updated_archive :=
+              jsonb_set(
+
+                archive,
+
+                '{annual,0,revision}',
+
+                '2'::jsonb
+              );
+
+            IF public.stage_verified_historical_source(
+
+              1,
+
+              2020,
+
+              'fictional-authorization',
+
+              updated_archive
+
+            ) <> 2 THEN
+
+              RAISE EXCEPTION
+                'Updated source revision failed';
+
+            END IF;
+
+            rejected := false;
+
+            BEGIN
+
+              PERFORM public.stage_verified_historical_source(
+
+                2,
+
+                2020,
+
+                'fictional-authorization',
+
+                archive
+              );
+
+            EXCEPTION WHEN OTHERS THEN
+
+              rejected := true;
+
+            END;
+
+            IF NOT rejected THEN
+
+              RAISE EXCEPTION
+                'Historical edition regression accepted';
+
+            END IF;
+
+          END;
+          $$;
+
+          RESET ROLE;
+
+          DO $$
+          BEGIN
+
+            IF (
+
+              SELECT count(*)
+
+              FROM public.historical_refresh_sources
+
+              WHERE status = 'verified'
+
+                AND source_revision = 2
+
+            ) <> 1 THEN
+
+              RAISE EXCEPTION
+                'Verified source revision was not preserved';
+
+            END IF;
+
+            IF (
+
+              SELECT count(*)
+
+              FROM public.historical_refresh_sources
+
+              WHERE status = 'superseded'
+
+                AND source_revision = 1
+
+            ) <> 1 THEN
+
+              RAISE EXCEPTION
+                'Previous source revision was not preserved';
+
+            END IF;
+
+          END;
+          $$;
+          SQL
+
+      - name: Verify application ingestion safeguards
+        run: |
+          cat > scripts/test-historical-source-ingestion-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            ingestHistoricalSource,
+          } from "../lib/historical-source-ingestion";
+
+          import type {
+            HistoricalPermissions,
+          } from "../lib/historical-access-policy";
+
+          const permissions: HistoricalPermissions = {
+
+            personalRetrieval: true,
+
+            historicalRetention: true,
+
+            calculatedStatisticsRetention: true,
+
+            aiProcessing: false,
+
+            leaguePublication: true,
+
+            automaticImport: true,
+
+            newsletterDelivery: false,
+
+            documentaryProduction: false,
+
+            commercialUse: false,
+          };
+
+          async function main() {
+
+            let writes = 0;
+
+            const execute = async () => {
+
+              writes += 1;
+
+              return {
+
+                rows: [{
+                  revision: "1",
+                }],
+              };
+            };
+
+            const input = {
+
+              permissions,
+
+              authorizationReference:
+                "fictional-authorization",
+
+              expectedRevision: 0,
+
+              lastCompletedSeason: 2020,
+
+              archive: {
+
+                weekly: [],
+
+                annual: [],
+
+                superlatives: [],
+              },
+            };
+
+            const blocked =
+              await ingestHistoricalSource(
+
+                {
+
+                  ...input,
+
+                  permissions: {
+
+                    ...permissions,
+
+                    automaticImport: false,
+                  },
+                },
+
+                execute
+              );
+
+            assert.equal(
+              blocked.status,
+              "blocked"
+            );
+
+            const incomplete =
+              await ingestHistoricalSource(
+
+                input,
+
+                execute
+              );
+
+            assert.equal(
+              incomplete.status,
+              "needs-review"
+            );
+
+            const invalid =
+              await ingestHistoricalSource(
+
+                {
+
+                  ...input,
+
+                  expectedRevision: -1,
+                },
+
+                execute
+              );
+
+            assert.equal(
+              invalid.status,
+              "needs-review"
+            );
+
+            const malformed =
+              await ingestHistoricalSource(
+
+                {
+
+                  ...input,
+
+                  archive: {
+                    invalid: true,
+                  },
+                },
+
+                execute
+              );
+
+            assert.equal(
+              malformed.status,
+              "needs-review"
+            );
+
+            const missingReference =
+              await ingestHistoricalSource(
+
+                {
+
+                  ...input,
+
+                  authorizationReference: "",
+                },
+
+                execute
+              );
+
+            assert.equal(
+              missingReference.status,
+              "needs-review"
+            );
+
+            assert.equal(writes, 0);
+
+            console.log(
+              "All historical ingestion safeguards passed."
+            );
+          }
+
+          main().catch(error => {
+
+            console.error(error);
+
+            process.exitCode = 1;
+          });
+          TS
+
+          npx --yes tsx \
+            scripts/test-historical-source-ingestion-ci.ts
+
+      - name: Verify production runtime isolation
+        run: |
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+
+          const runtime = fs.readFileSync(
+            "lib/historical-ingestion-database-runtime.ts",
+            "utf8"
+          );
+
+          const service = fs.readFileSync(
+            "lib/historical-source-ingestion-service.ts",
+            "utf8"
+          );
+
+          const schedule = fs.readFileSync(
+            "lib/historical-refresh-schedule.ts",
+            "utf8"
+          );
+
+          assert.ok(
+            runtime.includes('import "server-only"')
+          );
+
+          assert.ok(
+            runtime.includes(
+              "HISTORICAL_INGESTION_DATABASE_URL"
+            )
+          );
+
+          assert.ok(
+            runtime.includes("pg_has_role")
+          );
+
+          assert.ok(
+            runtime.includes(
+              "rejectUnauthorized: true"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "HISTORICAL_INGESTION_QUERY"
+            )
+          );
+
+          assert.ok(
+            service.includes(
+              "Historical production ingestion is disabled."
+            )
+          );
+
+          assert.ok(
+            schedule.includes(
+              "productionEnabled: false"
+            )
+          );
+
+          console.log(
+            "PASS: Historical ingestion runtime isolation"
+          );
+          NODE
+
+      - name: Verify historical refresh regression
+        run: |
+          npx --yes tsx \
+            scripts/test-manager-trophy-refresh.ts
+
+      - name: Verify historical coordinator regression
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-refresh-coordinator.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Source Ingestion" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript compatibility: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Restricted ingestion permissions: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Initial source revision: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate source prevention: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Stale revision protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical coverage protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Edition regression protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Authorization safeguards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production runtime isolation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch F.119-F.123: Passed" >> "$GITHUB_STEP_SUMMARY"
