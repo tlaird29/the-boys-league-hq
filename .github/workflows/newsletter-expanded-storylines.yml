@@ -1,0 +1,455 @@
+
+name: Newsletter Expanded Historical Storylines
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-expanded-historical-storylines:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify TypeScript compatibility
+        run: |
+          npx tsc --noEmit
+
+      - name: Test expanded historical storylines
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-newsletter-expanded-storylines-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import type {
+            HistoricalPermissions,
+          } from "../lib/historical-access-policy";
+
+          import type {
+            NewsletterMatchupContext,
+          } from "../lib/newsletter-historical-intelligence";
+
+          import type {
+            HistoricalNewsletterGame,
+          } from "../lib/newsletter-historical-matchups";
+
+          import {
+            buildRecordStorylines,
+          } from "../lib/newsletter-record-storylines";
+
+          import {
+            buildTrophyStorylines,
+            type NewsletterWeeklyTrophy,
+          } from "../lib/newsletter-trophy-storylines";
+
+          import {
+            buildTradeStorylines,
+            type NewsletterTradeImpact,
+          } from "../lib/newsletter-trade-storylines";
+
+          import {
+            buildHistoricalStorylineCandidates,
+            buildNewsletterHistoricalIntelligence,
+          } from "../lib/newsletter-historical-adapters";
+
+          const permissions: HistoricalPermissions = {
+            personalRetrieval: false,
+            historicalRetention: false,
+            calculatedStatisticsRetention: false,
+            aiProcessing: false,
+            leaguePublication: false,
+            automaticImport: false,
+            newsletterDelivery: false,
+            documentaryProduction: false,
+            commercialUse: false,
+          };
+
+          const context: NewsletterMatchupContext = {
+            matchupId: "fictional-matchup",
+            managerIds: [
+              "tyler-laird",
+              "caleb-burnham",
+            ],
+            season: 2026,
+            week: 12,
+          };
+
+          const historicalGame:
+            HistoricalNewsletterGame = {
+              id: "fictional-historical-game",
+              season: 2025,
+              week: 1,
+              managerA: "tyler-laird",
+              managerB: "caleb-burnham",
+              scoreA: 180,
+              scoreB: 120,
+              phase: "regular-season",
+              final: true,
+              verified: true,
+              revision: 1,
+            };
+
+          const currentGame:
+            HistoricalNewsletterGame = {
+              ...historicalGame,
+              id: "fictional-current-game",
+              season: 2026,
+              week: 12,
+              scoreA: 190,
+            };
+
+          const records =
+            buildRecordStorylines(
+              [historicalGame],
+              [currentGame],
+              context,
+              true
+            );
+
+          assert.equal(records.length, 1);
+
+          assert.equal(
+            records[0].category,
+            "record-broken"
+          );
+
+          const near =
+            buildRecordStorylines(
+              [historicalGame],
+              [{
+                ...currentGame,
+                scoreA: 175,
+              }],
+              context,
+              true
+            );
+
+          assert.equal(
+            near[0].category,
+            "record-approaching"
+          );
+
+          const tied =
+            buildRecordStorylines(
+              [historicalGame],
+              [{
+                ...currentGame,
+                scoreA: 180,
+              }],
+              context,
+              true
+            );
+
+          assert.ok(
+            tied[0].fact.includes("tied")
+          );
+
+          assert.equal(
+            buildRecordStorylines(
+              [historicalGame],
+              [currentGame],
+              context,
+              false
+            ).length,
+            0
+          );
+
+          assert.equal(
+            buildRecordStorylines(
+              [historicalGame],
+              [{
+                ...currentGame,
+                phase: "consolation",
+              }],
+              context,
+              true
+            ).length,
+            0
+          );
+
+          const higherOtherGame:
+            HistoricalNewsletterGame = {
+              ...currentGame,
+              id: "fictional-other-game",
+              managerA: "cade-burnham",
+              managerB: "lane-lehman",
+              scoreA: 200,
+              scoreB: 100,
+            };
+
+          assert.equal(
+            buildRecordStorylines(
+              [historicalGame],
+              [currentGame, higherOtherGame],
+              context,
+              true
+            ).length,
+            0
+          );
+
+          const trophies:
+            NewsletterWeeklyTrophy[] =
+              Array.from(
+                { length: 5 },
+                (_, index) => ({
+                  id: `fictional-trophy-${index}`,
+                  season: 2026,
+                  week: index + 8,
+                  managerId: "tyler-laird",
+                  trophyType: "goat",
+                  phase: "regular-season",
+                  score: 180,
+                  verified: true,
+                  revision: 1,
+                })
+              );
+
+          const trophyStorylines =
+            buildTrophyStorylines(
+              {
+                coverageVerified: true,
+                trophies,
+              },
+              context
+            );
+
+          assert.equal(
+            trophyStorylines.length,
+            2
+          );
+
+          assert.ok(
+            trophyStorylines.some(
+              storyline =>
+                storyline.fact.includes("number 5")
+            )
+          );
+
+          assert.ok(
+            trophyStorylines.some(
+              storyline =>
+                storyline.fact.includes(
+                  "5 consecutive"
+                )
+            )
+          );
+
+          assert.equal(
+            buildTrophyStorylines(
+              {
+                coverageVerified: true,
+                trophies: [
+                  ...trophies,
+                  trophies[0],
+                ],
+              },
+              context
+            ).length,
+            0
+          );
+
+          assert.equal(
+            buildTrophyStorylines(
+              {
+                coverageVerified: false,
+                trophies,
+              },
+              context
+            ).length,
+            0
+          );
+
+          const trade: NewsletterTradeImpact = {
+            id: "fictional-trade",
+            season: 2026,
+            completedWeek: 8,
+            evaluatedThroughWeek: 12,
+            managerA: "tyler-laird",
+            managerB: "caleb-burnham",
+            playersReceivedByA: ["Fictional Player A"],
+            playersReceivedByB: ["Fictional Player B"],
+            pointsReceivedByA: 100,
+            pointsReceivedByB: 50,
+            completed: true,
+            verified: true,
+            scoringCoverageVerified: true,
+            revision: 1,
+          };
+
+          assert.equal(
+            buildTradeStorylines(
+              [trade],
+              context
+            ).length,
+            1
+          );
+
+          assert.equal(
+            buildTradeStorylines(
+              [{
+                ...trade,
+                scoringCoverageVerified: false,
+              }],
+              context
+            ).length,
+            0
+          );
+
+          assert.equal(
+            buildTradeStorylines(
+              [{
+                ...trade,
+                completedWeek: 11,
+              }],
+              context
+            ).length,
+            0
+          );
+
+          assert.equal(
+            buildTradeStorylines(
+              [{
+                ...trade,
+                evaluatedThroughWeek: 13,
+              }],
+              context
+            ).length,
+            0
+          );
+
+          const input = {
+            permissions,
+            matchups: [context],
+            sources: {
+              games: [historicalGame],
+              currentGames: [currentGame],
+              careerCoverageVerified: false,
+              matchupCoverageVerified: false,
+              scoringRecordCoverageVerified: true,
+              trophyHistory: {
+                coverageVerified: true,
+                trophies,
+              },
+              tradeHistory: [trade],
+            },
+          };
+
+          const candidates =
+            buildHistoricalStorylineCandidates({
+              ...input,
+              mode: "fictional",
+            });
+
+          assert.ok(
+            candidates.some(
+              item =>
+                item.category === "record-broken"
+            )
+          );
+
+          assert.ok(
+            candidates.some(
+              item =>
+                item.category === "trophy-history"
+            )
+          );
+
+          assert.ok(
+            candidates.some(
+              item =>
+                item.category === "trade-impact"
+            )
+          );
+
+          const selected =
+            buildNewsletterHistoricalIntelligence({
+              ...input,
+              mode: "fictional",
+            });
+
+          assert.equal(
+            selected.status,
+            "ready"
+          );
+
+          assert.ok(
+            selected.selectedStorylineCount <= 2
+          );
+
+          const blocked =
+            buildNewsletterHistoricalIntelligence({
+              ...input,
+              mode: "production",
+            });
+
+          assert.equal(
+            blocked.status,
+            "blocked"
+          );
+
+          const empty =
+            buildNewsletterHistoricalIntelligence({
+              ...input,
+              mode: "fictional",
+              sources: {
+                games: [],
+                currentGames: [],
+                careerCoverageVerified: false,
+                matchupCoverageVerified: false,
+              },
+            });
+
+          assert.equal(
+            empty.status,
+            "empty"
+          );
+
+          assert.equal(
+            empty.selectedStorylineCount,
+            0
+          );
+
+          console.log(
+            "Expanded historical storyline tests passed."
+          );
+          TS
+
+          npx --yes tsx \
+            scripts/test-newsletter-expanded-storylines-ci.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Expanded Historical Storylines" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript compatibility: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Record-breaking performances: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Near-record performances: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Tied scoring records: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Weekly scoring comparison: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Trophy milestones: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Consecutive trophies: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical trade impact: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Missing coverage protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Optional historical references: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production authorization protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch 15B.2A.11-A.15: Passed" >> "$GITHUB_STEP_SUMMARY"
