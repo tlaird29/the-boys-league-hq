@@ -1,3 +1,4 @@
+
 name: BLTI Trade Interface Test
 
 on:
@@ -83,23 +84,40 @@ jobs:
             const pagePath =
               "app/trade-hub/page.tsx";
 
-            assert.equal(
-              existsSync(panelPath),
-              true
-            );
+            const selectorPath =
+              "app/trade-hub/unified-team-selector.tsx";
 
-            assert.equal(
-              existsSync(layoutPath),
-              true
-            );
+            const resultsPath =
+              "app/trade-hub/unified-trade-results.tsx";
 
-            assert.equal(
-              existsSync(pagePath),
-              true
-            );
+            const stylesPath =
+              "app/trade-hub/unified-styles.ts";
+
+            const apiPath =
+              "app/api/trade-hub/unified/route.ts";
+
+            const loaderPath =
+              "lib/blti-unified-hub-loader.ts";
+
+            for (const path of [
+              panelPath,
+              layoutPath,
+              pagePath,
+              selectorPath,
+              resultsPath,
+              stylesPath,
+              apiPath,
+              loaderPath,
+            ]) {
+              assert.equal(
+                existsSync(path),
+                true,
+                `Missing interface file: ${path}`
+              );
+            }
 
             console.log(
-              "PASS: Trade Hub interface files exist"
+              "PASS: Unified Trade Hub interface files exist"
             );
 
             const panel =
@@ -110,6 +128,21 @@ jobs:
 
             const page =
               readFileSync(pagePath, "utf8");
+
+            const selector =
+              readFileSync(selectorPath, "utf8");
+
+            const results =
+              readFileSync(resultsPath, "utf8");
+
+            const styles =
+              readFileSync(stylesPath, "utf8");
+
+            const api =
+              readFileSync(apiPath, "utf8");
+
+            const loader =
+              readFileSync(loaderPath, "utf8");
 
             assert.ok(
               panel.includes(
@@ -139,6 +172,18 @@ jobs:
               )
             );
 
+            assert.ok(
+              page.includes(
+                "generation.current"
+              )
+            );
+
+            assert.ok(
+              page.includes(
+                "current !== generation.current"
+              )
+            );
+
             console.log(
               "PASS: Request timeout and stale response safeguards present"
             );
@@ -155,36 +200,304 @@ jobs:
               )
             );
 
+            assert.ok(
+              layout.includes(
+                "/trade-hub/sandbox"
+              )
+            );
+
+            assert.ok(
+              layout.includes(
+                "PRE-PRODUCTION MODE"
+              )
+            );
+
             console.log(
-              "PASS: Dashboard and existing page retained"
+              "PASS: Dashboard and separate sandbox retained"
             );
 
             assert.ok(
               page.includes(
-                "TradeIntelligencePanel"
+                "/api/trade-hub/unified"
               )
             );
 
             assert.ok(
               page.includes(
+                "<UnifiedTeamSelector"
+              )
+            );
+
+            assert.ok(
+              page.includes(
+                "<UnifiedTradeResults"
+              )
+            );
+
+            assert.ok(
+              page.includes(
+                'method: "POST"'
+              )
+            );
+
+            assert.ok(
+              page.includes(
+                "catalog.snapshotId"
+              )
+            );
+
+            assert.ok(
+              page.includes(
+                'cache: "no-store"'
+              )
+            );
+
+            assert.ok(
+              !page.includes(
                 "DEMO_PLAYERS"
               )
             );
 
             assert.ok(
+              !page.includes(
+                "DEMO_ROSTER_A"
+              )
+            );
+
+            assert.ok(
+              !page.includes(
+                "DEMO_ROSTER_B"
+              )
+            );
+
+            assert.ok(
+              !page.includes(
+                "DEMO_TRADE"
+              )
+            );
+
+            assert.ok(
+              !page.includes(
+                "trade-demo-data"
+              )
+            );
+
+            assert.ok(
+              !page.includes(
+                "createTradeEngine("
+              )
+            );
+
+            console.log(
+              "PASS: Public evaluator uses server API without demo fallback"
+            );
+
+            assert.ok(
+              selector.includes(
+                "team?.playerIds.includes"
+              )
+            );
+
+            assert.ok(
+              selector.includes(
+                "selected.length < 3"
+              )
+            );
+
+            assert.ok(
+              selector.includes(
+                "excludedTeamId"
+              )
+            );
+
+            assert.ok(
+              selector.includes(
+                "player.grade === null"
+              )
+            );
+
+            assert.ok(
+              selector.includes(
+                "D/ST"
+              )
+            );
+
+            console.log(
+              "PASS: Verified roster selection and package limits retained"
+            );
+
+            assert.ok(
+              results.includes(
+                "BLTI TRADE SEPARATION"
+              )
+            );
+
+            assert.ok(
+              results.includes(
+                "WITHIN 25-POINT LIMIT"
+              )
+            );
+
+            assert.ok(
+              results.includes(
+                "EXCEEDS 25-POINT LIMIT"
+              )
+            );
+
+            assert.ok(
+              results.includes(
+                "Good Faith Recommendation"
+              )
+            );
+
+            assert.ok(
+              results.includes(
+                "WHAT WOULD MAKE THIS TRADE WORK?"
+              )
+            );
+
+            assert.ok(
+              results.includes(
+                "replacementAdjustmentA"
+              )
+            );
+
+            assert.ok(
+              results.includes(
+                "replacementAdjustmentB"
+              )
+            );
+
+            assert.ok(
+              results.includes(
+                "assessment.lineupA"
+              )
+            );
+
+            assert.ok(
+              results.includes(
+                "assessment.lineupB"
+              )
+            );
+
+            assert.ok(
+              results.includes(
+                "assessment.warnings"
+              )
+            );
+
+            assert.ok(
+              results.includes(
+                "Not an official commissioner ruling."
+              )
+            );
+
+            console.log(
+              "PASS: Trade separation, waiver adjustments and recommendations retained"
+            );
+
+            assert.ok(
               page.includes(
-                "THE GOOD FAITH TRADE"
+                "BLTI PLAYER VALUE DATABASE"
               )
             );
 
             assert.ok(
               page.includes(
-                "SESSION TRADE HISTORY"
+                "SAVED TRADE ASSESSMENTS"
+              )
+            );
+
+            assert.ok(
+              page.includes(
+                "Session history only."
+              )
+            );
+
+            assert.ok(
+              page.includes(
+                "LIVE VALUATIONS UNAVAILABLE"
+              )
+            );
+
+            assert.ok(
+              page.includes(
+                "No fictional values will be substituted."
+              )
+            );
+
+            assert.ok(
+              styles.includes(
+                "#fffdf6"
+              )
+            );
+
+            assert.ok(
+              styles.includes(
+                "#243026"
+              )
+            );
+
+            assert.ok(
+              styles.includes(
+                "#c9bea9"
               )
             );
 
             console.log(
-              "PASS: Existing trade features retained"
+              "PASS: Player database, session history and newspaper styling retained"
+            );
+
+            assert.ok(
+              api.includes(
+                "loadBltiHubSnapshot"
+              )
+            );
+
+            assert.ok(
+              api.includes(
+                "validateBltiUnifiedSnapshot"
+              )
+            );
+
+            assert.ok(
+              api.includes(
+                "validBltiHubTradeRequest"
+              )
+            );
+
+            assert.ok(
+              api.includes(
+                "evaluateBltiHubTrade"
+              )
+            );
+
+            assert.ok(
+              api.includes(
+                "private, no-store"
+              )
+            );
+
+            assert.ok(
+              loader.includes(
+                "publicValuationsEnabled: false"
+              )
+            );
+
+            assert.ok(
+              loader.includes(
+                "fictionalFallbackEnabled: false"
+              )
+            );
+
+            assert.ok(
+              loader.includes(
+                "officialRulingsEnabled: false"
+              )
+            );
+
+            console.log(
+              "PASS: Unified API and production access gates preserved"
             );
 
             assert.ok(
@@ -206,7 +519,7 @@ jobs:
             );
 
             console.log(
-              "PASS: Unavailable valuation and demo labels present"
+              "PASS: Existing unavailable valuation safeguards preserved"
             );
 
             const response = await GET();
@@ -274,7 +587,7 @@ jobs:
             );
 
             console.log(
-              "PASS: League trade settings preserved"
+              "PASS: Existing league status settings preserved"
             );
 
             assert.equal(
@@ -326,7 +639,7 @@ jobs:
             );
 
             console.log(
-              "SUCCESS: BLTI interface validation passed."
+              "SUCCESS: Unified BLTI interface validation passed."
             );
           }
 
