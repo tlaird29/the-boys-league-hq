@@ -1,0 +1,76 @@
+
+name: Historical Refresh Coordinator
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-historical-refresh:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 10
+
+    env:
+      HISTORICAL_DATABASE_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Verify historical refresh coordinator
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-refresh-coordinator.ts
+
+      - name: Verify historical publication safeguards
+        run: |
+          npx --yes tsx \
+            scripts/test-manager-trophy-publication.ts
+
+      - name: Verify historical archive refresh
+        run: |
+          npx --yes tsx \
+            scripts/test-manager-trophy-refresh.ts
+
+      - name: Verify private database transport
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-private-database.ts
+
+      - name: Verify manager profile integration
+        run: |
+          npx --yes tsx \
+            scripts/test-manager-trophy-profile-integration.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Refresh Coordinator" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unauthorized refresh protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Authorization reference validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical season range validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Missing dependency protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Incomplete archive protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical category coverage: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Multiple season coverage: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Stable award fingerprints: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Missing award approval protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Database outage protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication safeguard regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Archive refresh regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Private transport regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Manager profile regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production historical access: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch F.79-F.83: Passed" >> "$GITHUB_STEP_SUMMARY"
