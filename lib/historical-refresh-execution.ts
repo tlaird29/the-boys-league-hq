@@ -20,6 +20,10 @@ import {
   isHistoricalRefreshDue,
 } from "./historical-refresh-schedule";
 
+import {
+  createLeasedPublicationExecutor,
+} from "./historical-leased-publication";
+
 export type HistoricalExecutionStore = {
 
   claim: (
@@ -98,6 +102,13 @@ export async function executeHistoricalRefresh(
 
   let key: string | null = null;
 
+  let token: string | null = null;
+
+  let claimed = false;
+
+  let publicationRevision:
+    number | null = null;
+
   try {
 
     if (
@@ -124,10 +135,10 @@ export async function executeHistoricalRefresh(
             trigger.fingerprint
           );
 
-    const token =
+    token =
       randomUUID();
 
-    const claimed =
+    claimed =
       await store.claim(key, token);
 
     if (!claimed) {
@@ -140,11 +151,30 @@ export async function executeHistoricalRefresh(
       };
     }
 
+    const leasedExecutor =
+      createLeasedPublicationExecutor(
+
+        {
+          executionKey: key,
+          executionToken: token,
+        },
+
+        dependencies.execute
+      );
+
     const result =
       await runHistoricalRefresh(
+
         input,
-        dependencies
+
+        {
+          ...dependencies,
+          execute: leasedExecutor,
+        }
       );
+
+    publicationRevision =
+      result.revision;
 
     const finished =
       await store.finish(
@@ -176,12 +206,38 @@ export async function executeHistoricalRefresh(
 
   } catch {
 
+    if (claimed && key && token) {
+
+      try {
+
+        await store.finish(
+          key,
+          token,
+          "failed",
+          publicationRevision &&
+            publicationRevision > 0
+              ? publicationRevision
+              : null
+        );
+
+      } catch {
+
+        // The execution lease permits
+        // recovery after expiration.
+      }
+    }
+
     return {
+
       status: "failed",
+
       executionKey: key,
-      revision: null,
+
+      revision: publicationRevision,
+
       issues: [
         "Historical execution failed.",
+        "Publication status may require reconciliation.",
       ],
     };
   }
