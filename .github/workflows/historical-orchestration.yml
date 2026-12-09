@@ -1,0 +1,606 @@
+
+name: Historical Orchestration and Approval Audit
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-historical-orchestration:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fictional_test_password
+          POSTGRES_DB: historical_orchestration_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d historical_orchestration_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: fictional_test_password
+      PGDATABASE: historical_orchestration_test
+      HISTORICAL_DATABASE_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify TypeScript compatibility
+        run: |
+          npx tsc --noEmit
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Prepare isolated database
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE anon NOLOGIN;
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE ROLE service_role NOLOGIN;
+          CREATE ROLE boys_historical_reader NOLOGIN;
+          CREATE ROLE boys_historical_publisher NOLOGIN;
+
+          GRANT USAGE ON SCHEMA public
+            TO boys_historical_publisher;
+
+          CREATE TABLE public.fictional_publications (
+            revision bigint PRIMARY KEY
+          );
+
+          CREATE FUNCTION
+            public.publish_verified_manager_trophy_archive(
+              bigint, text, jsonb, boolean, boolean
+            )
+          RETURNS bigint
+          LANGUAGE plpgsql
+          SECURITY DEFINER
+          SET search_path = pg_catalog, public
+          AS $$
+          BEGIN
+
+            INSERT INTO public.fictional_publications
+            VALUES ($1 + 1);
+
+            RETURN $1 + 1;
+
+          END;
+          $$;
+
+          REVOKE ALL ON FUNCTION
+            public.publish_verified_manager_trophy_archive(
+              bigint, text, jsonb, boolean, boolean
+            )
+          FROM PUBLIC, anon, authenticated, service_role;
+          SQL
+
+      - name: Apply historical automation migrations
+        run: |
+          for migration in \
+            202612090001_historical_automation.sql \
+            202612090002_historical_approval_writer.sql \
+            202612090003_historical_publication_lease.sql \
+            202612090004_historical_refresh_queue.sql \
+            202612090005_historical_queue_recovery.sql \
+            202612090006_historical_atomic_approval.sql
+          do
+            psql -v ON_ERROR_STOP=1 \
+              -f "supabase/migrations/$migration"
+          done
+
+      - name: Verify atomic approval protection
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          SET ROLE boys_historical_publisher;
+
+          SELECT public.claim_historical_refresh(
+            'fictional-scheduled-job',
+            '00000000-0000-0000-0000-000000000001'
+          );
+
+          DO $$
+          DECLARE
+
+            rejected boolean := false;
+
+          BEGIN
+
+            BEGIN
+
+              PERFORM
+                public.publish_leased_manager_trophy_archive(
+
+                  'fictional-scheduled-job',
+
+                  '00000000-0000-0000-0000-000000000001',
+
+                  0,
+
+                  'fictional-authorization',
+
+                  '{"annual":[{"revision":1,"edition":{"season":2020}}],"weekly":[],"superlatives":[]}'::jsonb,
+
+                  true,
+
+                  true
+                );
+
+            EXCEPTION WHEN OTHERS THEN
+
+              rejected := true;
+
+            END;
+
+            IF NOT rejected THEN
+
+              RAISE EXCEPTION
+                'Unapproved edition was published';
+
+            END IF;
+
+          END;
+          $$;
+
+          RESET ROLE;
+
+          SET ROLE boys_historical_approval_writer;
+
+          SELECT public.record_historical_award_approval(
+            2020,
+            1,
+            repeat('a', 64),
+            'fictional-commissioner'
+          );
+
+          RESET ROLE;
+
+          SET ROLE boys_historical_publisher;
+
+          DO $$
+          BEGIN
+
+            IF public.publish_leased_manager_trophy_archive(
+
+              'fictional-scheduled-job',
+
+              '00000000-0000-0000-0000-000000000001',
+
+              0,
+
+              'fictional-authorization',
+
+              '{"annual":[{"revision":1,"edition":{"season":2020}}],"weekly":[],"superlatives":[]}'::jsonb,
+
+              true,
+
+              true
+
+            ) <> 1 THEN
+
+              RAISE EXCEPTION
+                'Approved edition failed publication';
+
+            END IF;
+
+          END;
+          $$;
+
+          RESET ROLE;
+
+          SET ROLE boys_historical_approval_writer;
+
+          SELECT public.revoke_historical_award_approval(
+            2020,
+            1,
+            'fictional-commissioner'
+          );
+
+          RESET ROLE;
+
+          SET ROLE boys_historical_publisher;
+
+          DO $$
+          DECLARE
+
+            rejected boolean := false;
+
+          BEGIN
+
+            BEGIN
+
+              PERFORM
+                public.publish_leased_manager_trophy_archive(
+
+                  'fictional-scheduled-job',
+
+                  '00000000-0000-0000-0000-000000000001',
+
+                  1,
+
+                  'fictional-authorization',
+
+                  '{"annual":[{"revision":1,"edition":{"season":2020}}],"weekly":[],"superlatives":[]}'::jsonb,
+
+                  true,
+
+                  true
+                );
+
+            EXCEPTION WHEN OTHERS THEN
+
+              rejected := true;
+
+            END;
+
+            IF NOT rejected THEN
+
+              RAISE EXCEPTION
+                'Revoked edition was published';
+
+            END IF;
+
+          END;
+          $$;
+
+          RESET ROLE;
+
+          DO $$
+          BEGIN
+
+            IF (
+              SELECT count(*)
+              FROM public.fictional_publications
+            ) <> 1 THEN
+
+              RAISE EXCEPTION
+                'Unexpected publication count';
+
+            END IF;
+
+          END;
+          $$;
+          SQL
+
+      - name: Verify scheduled orchestration
+        run: |
+          cat > scripts/test-historical-orchestration-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            orchestrateHistoricalRefresh,
+          } from "../lib/historical-refresh-orchestrator";
+
+          import type {
+            HistoricalPermissions,
+          } from "../lib/historical-access-policy";
+
+          import type {
+            HistoricalExecutionTrigger,
+          } from "../lib/historical-refresh-execution";
+
+          const permissions: HistoricalPermissions = {
+
+            personalRetrieval: true,
+
+            historicalRetention: true,
+
+            calculatedStatisticsRetention: true,
+
+            aiProcessing: false,
+
+            leaguePublication: true,
+
+            automaticImport: true,
+
+            newsletterDelivery: false,
+
+            documentaryProduction: false,
+
+            commercialUse: false,
+          };
+
+          async function main() {
+
+            const triggers: string[] = [];
+
+            let reads = 0;
+
+            let completed = false;
+
+            const dependencies = {
+
+              queue: {
+
+                loadPending: async () => {
+
+                  reads += 1;
+
+                  return [{
+
+                    season: 2020,
+
+                    revision: 1,
+
+                    fingerprint: "a".repeat(64),
+                  }];
+                },
+
+                complete: async () => completed,
+              },
+
+              execute: async (
+                trigger: HistoricalExecutionTrigger
+              ) => {
+
+                triggers.push(trigger.type);
+
+                if (trigger.type === "award-approved") {
+
+                  completed = true;
+                }
+
+                return {
+
+                  status: "published" as const,
+
+                  executionKey: "fictional-job",
+
+                  revision: 1,
+
+                  issues: [],
+                };
+              },
+            };
+
+            const now =
+              new Date("2026-12-09T11:00:00Z");
+
+            const blocked =
+              await orchestrateHistoricalRefresh(
+
+                {
+                  ...permissions,
+                  leaguePublication: false,
+                },
+
+                dependencies,
+
+                now
+              );
+
+            assert.equal(blocked.status, "blocked");
+            assert.equal(reads, 0);
+            assert.equal(triggers.length, 0);
+
+            const early =
+              await orchestrateHistoricalRefresh(
+
+                permissions,
+
+                dependencies,
+
+                new Date("2026-12-09T08:00:00Z")
+              );
+
+            assert.equal(early.status, "not-due");
+            assert.equal(reads, 0);
+            assert.equal(triggers.length, 0);
+
+            const result =
+              await orchestrateHistoricalRefresh(
+
+                permissions,
+
+                dependencies,
+
+                now
+              );
+
+            assert.equal(result.status, "completed");
+
+            assert.deepEqual(triggers, [
+
+              "scheduled",
+
+              "award-approved",
+            ]);
+
+            assert.equal(
+              result.queue?.completed,
+              1
+            );
+
+            const failure =
+              await orchestrateHistoricalRefresh(
+
+                permissions,
+
+                {
+
+                  queue: {
+
+                    loadPending: async () => [],
+
+                    complete: async () => false,
+                  },
+
+                  execute: async () => {
+
+                    throw new Error("Fictional failure");
+                  },
+                },
+
+                now
+              );
+
+            assert.equal(failure.status, "partial");
+
+            assert.equal(
+              failure.scheduled?.status,
+              "failed"
+            );
+
+            assert.equal(
+              failure.queue?.status,
+              "completed"
+            );
+
+            console.log(
+              "All historical orchestration tests passed."
+            );
+          }
+
+          main().catch(error => {
+
+            console.error(error);
+
+            process.exitCode = 1;
+          });
+          TS
+
+          npx --yes tsx \
+            scripts/test-historical-orchestration-ci.ts
+
+      - name: Verify runtime safeguards
+        run: |
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+
+          const runtime = fs.readFileSync(
+            "lib/historical-scheduled-runtime.ts",
+            "utf8"
+          );
+
+          const configuration = fs.readFileSync(
+            "lib/historical-scheduled-configuration.ts",
+            "utf8"
+          );
+
+          const schedule = fs.readFileSync(
+            "lib/historical-refresh-schedule.ts",
+            "utf8"
+          );
+
+          assert.ok(
+            runtime.includes('import "server-only"')
+          );
+
+          assert.ok(
+            runtime.includes(
+              "getHistoricalPublisherDatabaseRuntime"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "orchestrateHistoricalRefresh"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "historicalRecordPublicationAllowed"
+            )
+          );
+
+          assert.ok(
+            configuration.includes(
+              "Verified historical data providers unavailable."
+            )
+          );
+
+          assert.ok(
+            schedule.includes(
+              "productionEnabled: false"
+            )
+          );
+
+          console.log(
+            "PASS: Historical runtime authorization safeguards"
+          );
+          NODE
+
+      - name: Verify historical execution regression
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-refresh-execution.ts
+
+      - name: Verify historical coordinator regression
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-refresh-coordinator.ts
+
+      - name: Verify Vercel Hobby compatibility
+        run: |
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const config = require("./vercel.json");
+
+          for (const cron of config.crons) {
+
+            const fields =
+              cron.schedule.trim().split(/\s+/);
+
+            assert.equal(fields.length, 5);
+
+            assert.match(
+              fields[0],
+              /^(?:[0-9]|[1-5][0-9])$/
+            );
+
+            assert.match(
+              fields[1],
+              /^(?:[0-9]|1[0-9]|2[0-3])$/
+            );
+          }
+
+          console.log(
+            "PASS: Hobby-compatible cron configuration"
+          );
+          NODE
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Orchestration and Approval Audit" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript compatibility: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Missing approval protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Revoked approval protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Approved publication simulation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Scheduled orchestration: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Queue orchestration: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Authorization safeguards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical execution regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Vercel Hobby compatibility: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch F.109-F.113: Passed" >> "$GITHUB_STEP_SUMMARY"
