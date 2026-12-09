@@ -35,6 +35,21 @@ import {
 } from "./newsletter-trade-storylines";
 
 import {
+  buildPlayoffStorylines,
+  type NewsletterStandingsSnapshot,
+} from "./newsletter-playoff-storylines";
+
+import {
+  buildSeasonComparisonStorylines,
+  type NewsletterSeasonHistory,
+} from "./newsletter-season-comparisons";
+
+import {
+  buildLeagueLoreStorylines,
+  type NewsletterLoreEntry,
+} from "./newsletter-league-lore";
+
+import {
   buildHistoricalNewsletterContext,
   type HistoricalNewsletterContextResult,
 } from "./newsletter-historical-context";
@@ -53,6 +68,12 @@ export type NewsletterHistoricalSourceBundle = {
   scoringRecordCoverageVerified?: boolean;
   trophyHistory?: NewsletterTrophyHistory;
   tradeHistory?: readonly NewsletterTradeImpact[];
+  standingsHistory?: {
+    previous: NewsletterStandingsSnapshot;
+    current: NewsletterStandingsSnapshot;
+  };
+  seasonHistory?: NewsletterSeasonHistory;
+  leagueLore?: readonly NewsletterLoreEntry[];
 };
 
 export type NewsletterHistoricalAdapterInput = {
@@ -210,6 +231,37 @@ export function buildHistoricalStorylineCandidates(
       add(
         buildTradeStorylines(
           input.sources.tradeHistory,
+          matchup
+        )
+      );
+    }
+
+    if (input.sources.standingsHistory) {
+
+      add(
+        buildPlayoffStorylines(
+          input.sources.standingsHistory.previous,
+          input.sources.standingsHistory.current,
+          matchup
+        )
+      );
+    }
+
+    if (input.sources.seasonHistory) {
+
+      add(
+        buildSeasonComparisonStorylines(
+          input.sources.seasonHistory,
+          matchup
+        )
+      );
+    }
+
+    if (input.sources.leagueLore) {
+
+      add(
+        buildLeagueLoreStorylines(
+          input.sources.leagueLore,
           matchup
         )
       );

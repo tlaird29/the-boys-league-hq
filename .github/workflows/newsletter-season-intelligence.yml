@@ -1,0 +1,526 @@
+
+name: Newsletter Season Intelligence
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-newsletter-season-intelligence:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify TypeScript compatibility
+        run: |
+          npx tsc --noEmit
+
+      - name: Test newsletter season intelligence
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-newsletter-season-intelligence-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import type {
+            HistoricalPermissions,
+          } from "../lib/historical-access-policy";
+
+          import type {
+            NewsletterMatchupContext,
+          } from "../lib/newsletter-historical-intelligence";
+
+          import {
+            buildPlayoffStorylines,
+            type NewsletterStandingEntry,
+            type NewsletterStandingsSnapshot,
+          } from "../lib/newsletter-playoff-storylines";
+
+          import {
+            buildSeasonComparisonStorylines,
+            type NewsletterSeasonCheckpoint,
+          } from "../lib/newsletter-season-comparisons";
+
+          import {
+            buildLeagueLoreStorylines,
+            type NewsletterLoreEntry,
+          } from "../lib/newsletter-league-lore";
+
+          import {
+            buildHistoricalStorylineCandidates,
+            buildNewsletterHistoricalIntelligence,
+          } from "../lib/newsletter-historical-adapters";
+
+          const permissions: HistoricalPermissions = {
+            personalRetrieval: false,
+            historicalRetention: false,
+            calculatedStatisticsRetention: false,
+            aiProcessing: false,
+            leaguePublication: false,
+            automaticImport: false,
+            newsletterDelivery: false,
+            documentaryProduction: false,
+            commercialUse: false,
+          };
+
+          const context: NewsletterMatchupContext = {
+            matchupId: "fictional-matchup",
+            managerIds: [
+              "tyler-laird",
+              "caleb-burnham",
+            ],
+            season: 2026,
+            week: 12,
+          };
+
+          const managers = [
+            "tyler-laird",
+            "caleb-burnham",
+            "lane-lehman",
+            "cade-burnham",
+            "braden-riley",
+            "tyler-gay",
+            "hunter-crownover",
+            "hunter-kovick",
+            "kyler-landa",
+            "cody-carpenter",
+          ];
+
+          const standings:
+            NewsletterStandingEntry[] =
+              managers.map(
+                (managerId, index) => ({
+                  managerId,
+                  rank: index + 1,
+                  wins: 6,
+                  losses: 5,
+                  ties: 0,
+                  pointsFor: 1200 - index * 10,
+                  playoffStatus: "in-contention",
+                })
+              );
+
+          const previous:
+            NewsletterStandingsSnapshot = {
+              id: "fictional-standings-11",
+              season: 2026,
+              week: 11,
+              teamCount: 10,
+              playoffTeamCount: 8,
+              standings,
+              coverageVerified: true,
+              playoffRulesVerified: true,
+              final: true,
+              verified: true,
+              revision: 1,
+            };
+
+          const current:
+            NewsletterStandingsSnapshot = {
+              ...previous,
+              id: "fictional-standings-12",
+              week: 12,
+              standings: standings.map(
+                entry => ({
+                  ...entry,
+                  wins: entry.wins + 1,
+                  playoffStatus:
+                    entry.managerId === "tyler-laird"
+                      ? "clinched"
+                      : "in-contention",
+                })
+              ),
+            };
+
+          const playoff =
+            buildPlayoffStorylines(
+              previous,
+              current,
+              context
+            );
+
+          assert.equal(playoff.length, 1);
+
+          assert.ok(
+            playoff[0].fact.includes(
+              "clinched a playoff berth"
+            )
+          );
+
+          assert.equal(
+            buildPlayoffStorylines(
+              previous,
+              {
+                ...current,
+                playoffRulesVerified: false,
+              },
+              context
+            ).length,
+            0
+          );
+
+          assert.equal(
+            buildPlayoffStorylines(
+              previous,
+              {
+                ...current,
+                coverageVerified: false,
+              },
+              context
+            ).length,
+            0
+          );
+
+          assert.equal(
+            buildPlayoffStorylines(
+              previous,
+              {
+                ...current,
+                standings: [
+                  ...current.standings.slice(0, 9),
+                  current.standings[0],
+                ],
+              },
+              context
+            ).length,
+            0
+          );
+
+          const unchanged:
+            NewsletterStandingsSnapshot = {
+              ...current,
+              standings: standings.map(
+                entry => ({
+                  ...entry,
+                  wins: entry.wins + 1,
+                })
+              ),
+            };
+
+          assert.equal(
+            buildPlayoffStorylines(
+              previous,
+              unchanged,
+              context
+            ).length,
+            0
+          );
+
+          const cutoff:
+            NewsletterStandingsSnapshot = {
+              ...unchanged,
+              standings:
+                unchanged.standings.map(entry => ({
+                  ...entry,
+                  rank:
+                    entry.rank === 1
+                      ? 9
+                      : entry.rank === 9
+                        ? 1
+                        : entry.rank,
+                })),
+            };
+
+          const cutoffStories =
+            buildPlayoffStorylines(
+              previous,
+              cutoff,
+              context
+            );
+
+          assert.ok(
+            cutoffStories.some(story =>
+              story.fact.includes(
+                "out of the current playoff-position cutoff"
+              )
+            )
+          );
+
+          const checkpoint:
+            NewsletterSeasonCheckpoint = {
+              id: "fictional-season-2026",
+              managerId: "tyler-laird",
+              season: 2026,
+              throughWeek: 12,
+              gamesPlayed: 12,
+              wins: 10,
+              losses: 2,
+              ties: 0,
+              pointsFor: 1800,
+              regularSeasonOnly: true,
+              scoringComparable: true,
+              coverageVerified: true,
+              verified: true,
+              revision: 1,
+            };
+
+          const checkpoints:
+            NewsletterSeasonCheckpoint[] = [
+              checkpoint,
+              {
+                ...checkpoint,
+                id: "fictional-season-2025",
+                season: 2025,
+                wins: 6,
+                losses: 6,
+                pointsFor: 1440,
+              },
+              {
+                ...checkpoint,
+                id: "fictional-season-2024",
+                season: 2024,
+                wins: 8,
+                losses: 4,
+                pointsFor: 1560,
+              },
+            ];
+
+          const seasonHistory = {
+            coverageVerified: true,
+            checkpoints,
+          };
+
+          const comparisons =
+            buildSeasonComparisonStorylines(
+              seasonHistory,
+              context
+            );
+
+          assert.equal(comparisons.length, 3);
+
+          assert.ok(
+            comparisons.some(story =>
+              story.fact.includes("25.0%")
+            )
+          );
+
+          assert.equal(
+            buildSeasonComparisonStorylines(
+              {
+                coverageVerified: false,
+                checkpoints,
+              },
+              context
+            ).length,
+            0
+          );
+
+          assert.equal(
+            buildSeasonComparisonStorylines(
+              {
+                coverageVerified: true,
+                checkpoints: [
+                  ...checkpoints,
+                  checkpoint,
+                ],
+              },
+              context
+            ).length,
+            0
+          );
+
+          const lore: NewsletterLoreEntry = {
+            id: "fictional-family-rivalry",
+            category: "family-rivalry",
+            managerIds: [
+              "cade-burnham",
+              "caleb-burnham",
+            ],
+            fact:
+              "Fictional approved family rivalry.",
+            approved: true,
+            active: true,
+            revision: 1,
+            effectiveSeason: 2026,
+            effectiveWeek: 1,
+          };
+
+          assert.equal(
+            buildLeagueLoreStorylines(
+              [lore],
+              context
+            ).length,
+            0
+          );
+
+          const rivalryContext:
+            NewsletterMatchupContext = {
+              ...context,
+              matchupId: "fictional-rivalry",
+              managerIds: [
+                "cade-burnham",
+                "caleb-burnham",
+              ],
+            };
+
+          assert.equal(
+            buildLeagueLoreStorylines(
+              [lore],
+              rivalryContext
+            ).length,
+            1
+          );
+
+          assert.equal(
+            buildLeagueLoreStorylines(
+              [{
+                ...lore,
+                approved: false,
+              }],
+              rivalryContext
+            ).length,
+            0
+          );
+
+          assert.equal(
+            buildLeagueLoreStorylines(
+              [{
+                ...lore,
+                active: false,
+              }],
+              rivalryContext
+            ).length,
+            0
+          );
+
+          assert.equal(
+            buildLeagueLoreStorylines(
+              [{
+                ...lore,
+                effectiveWeek: 13,
+              }],
+              rivalryContext
+            ).length,
+            0
+          );
+
+          assert.equal(
+            buildLeagueLoreStorylines(
+              [lore, lore],
+              rivalryContext
+            ).length,
+            0
+          );
+
+          const input = {
+            permissions,
+            matchups: [context],
+            sources: {
+              games: [],
+              currentGames: [],
+              careerCoverageVerified: false,
+              matchupCoverageVerified: false,
+              standingsHistory: {
+                previous,
+                current,
+              },
+              seasonHistory,
+              leagueLore: [lore],
+            },
+          };
+
+          const candidates =
+            buildHistoricalStorylineCandidates({
+              ...input,
+              mode: "fictional",
+            });
+
+          assert.ok(
+            candidates.some(story =>
+              story.category ===
+                "playoff-implications"
+            )
+          );
+
+          assert.ok(
+            candidates.some(story =>
+              story.category ===
+                "season-history"
+            )
+          );
+
+          assert.ok(
+            !candidates.some(story =>
+              story.category === "league-lore"
+            )
+          );
+
+          const selected =
+            buildNewsletterHistoricalIntelligence({
+              ...input,
+              mode: "fictional",
+            });
+
+          assert.equal(selected.status, "ready");
+
+          assert.ok(
+            selected.selectedStorylineCount <= 2
+          );
+
+          const blocked =
+            buildNewsletterHistoricalIntelligence({
+              ...input,
+              mode: "production",
+            });
+
+          assert.equal(
+            blocked.status,
+            "blocked"
+          );
+
+          const empty =
+            buildNewsletterHistoricalIntelligence({
+              ...input,
+              mode: "fictional",
+              sources: {
+                games: [],
+                currentGames: [],
+                careerCoverageVerified: false,
+                matchupCoverageVerified: false,
+              },
+            });
+
+          assert.equal(empty.status, "empty");
+
+          console.log(
+            "Newsletter season intelligence tests passed."
+          );
+          TS
+
+          npx --yes tsx \
+            scripts/test-newsletter-season-intelligence-ci.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Newsletter Season Intelligence" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Playoff status changes: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Standings movement: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Playoff cutoff protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical season comparisons: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Scoring improvement calculations: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Approved league lore: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Matchup relevance protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Duplicate evidence protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Optional historical references: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production authorization protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch 15B.2A.21-A.25: Passed" >> "$GITHUB_STEP_SUMMARY"
