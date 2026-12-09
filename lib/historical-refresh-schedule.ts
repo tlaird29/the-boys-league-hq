@@ -77,11 +77,8 @@ export function isHistoricalRefreshDue(
 
   return (
 
-    local.hour ===
-      HISTORICAL_REFRESH_SCHEDULE.dailyRefreshHour &&
-
-    local.minute >=
-      HISTORICAL_REFRESH_SCHEDULE.dailyRefreshMinute
+    local.hour >=
+      HISTORICAL_REFRESH_SCHEDULE.dailyRefreshHour
   );
 }
 

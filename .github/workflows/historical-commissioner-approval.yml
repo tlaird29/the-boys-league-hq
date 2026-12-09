@@ -51,6 +51,7 @@ jobs:
           import {
             isHistoricalRefreshDue,
             getDailyHistoricalRefreshKey,
+            getHistoricalLocalDate,
           } from "../lib/historical-refresh-schedule";
 
           import type {
@@ -225,10 +226,10 @@ jobs:
               new Date("2026-12-09T11:00:00Z");
 
             const summerDue =
-              new Date("2026-07-08T10:00:00Z");
-
-            const summerLate =
               new Date("2026-07-08T11:00:00Z");
+
+            const summerDelayed =
+              new Date("2026-07-08T11:45:00Z");
 
             assert.equal(
               isHistoricalRefreshDue(winterEarly),
@@ -246,8 +247,18 @@ jobs:
             );
 
             assert.equal(
-              isHistoricalRefreshDue(summerLate),
-              false
+              isHistoricalRefreshDue(summerDelayed),
+              true
+            );
+
+            assert.equal(
+              getHistoricalLocalDate(winterDue).hour,
+              4
+            );
+
+            assert.equal(
+              getHistoricalLocalDate(summerDue).hour,
+              5
             );
 
             assert.equal(
@@ -256,7 +267,7 @@ jobs:
             );
 
             console.log(
-              "PASS: Mountain Time daylight-saving selection"
+              "PASS: Hobby-compatible Mountain Time scheduling"
             );
 
             console.log(
@@ -344,9 +355,27 @@ jobs:
               cron =>
                 cron.path ===
                   "/api/cron/historical-refresh" &&
-                cron.schedule === "0 10,11 * * *"
+                cron.schedule === "0 11 * * *"
             )
           );
+
+          for (const cron of configuration.crons) {
+
+            const fields =
+              cron.schedule.trim().split(/\s+/);
+
+            assert.equal(fields.length, 5);
+
+            assert.match(
+              fields[0],
+              /^(?:[0-9]|[1-5][0-9])$/
+            );
+
+            assert.match(
+              fields[1],
+              /^(?:[0-9]|1[0-9]|2[0-3])$/
+            );
+          }
 
           for (const path of [
             "/api/cron/weekly-update",
@@ -366,6 +395,10 @@ jobs:
           );
 
           console.log(
+            "PASS: Hobby-compatible cron frequency"
+          );
+
+          console.log(
             "PASS: Existing cron jobs preserved"
           );
           NODE
@@ -380,8 +413,9 @@ jobs:
           echo "- Invalid fingerprint protection: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Missing award draft protection: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Mountain Time scheduling: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Hobby-compatible cron frequency: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Historical execution regression: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Historical refresh regression: Passed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Existing cron jobs preserved: Confirmed" >> "$GITHUB_STEP_SUMMARY"
           echo "- Production execution: Disabled" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Batch F.94-F.98: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch F.94-F.98 Hotfix: Passed" >> "$GITHUB_STEP_SUMMARY"
