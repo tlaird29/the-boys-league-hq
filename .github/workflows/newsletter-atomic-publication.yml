@@ -1,0 +1,530 @@
+
+name: Newsletter Atomic Publication
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-newsletter-atomic-publication:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    services:
+
+      postgres:
+
+        image: postgres:16
+
+        env:
+
+          POSTGRES_USER: postgres
+
+          POSTGRES_PASSWORD: newsletter_ci
+
+          POSTGRES_DB: newsletter_ci
+
+        ports:
+          - 5432:5432
+
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+
+      PGPASSWORD: newsletter_ci
+
+      PGHOST: localhost
+
+      PGPORT: 5432
+
+      PGUSER: postgres
+
+      PGDATABASE: newsletter_ci
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Prepare isolated database
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+
+          create role anon nologin;
+
+          create role authenticated nologin;
+
+          create role service_role
+            nologin bypassrls;
+
+          create table
+          public.weekly_newsletter_drafts (
+
+            id text primary key,
+
+            year integer not null,
+
+            week integer not null,
+
+            status text not null,
+
+            sections jsonb not null,
+
+            history jsonb not null,
+
+            updated_at timestamptz not null,
+
+            published_at timestamptz,
+
+            unique(year,week)
+          );
+
+          grant select, insert, update
+
+          on public.weekly_newsletter_drafts
+
+          to service_role;
+
+          SQL
+
+      - name: Apply execution migration
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612090010_newsletter_execution_records.sql
+
+      - name: Apply publication migration
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612090011_newsletter_atomic_publication.sql
+
+      - name: Verify atomic publication
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+
+          do $test$
+
+          declare
+
+            revision text :=
+              repeat('a',64);
+
+            delivery_key text :=
+              'boys-newsletter-' ||
+              repeat('b',64);
+
+            draft_time timestamptz :=
+              now() - interval '1 hour';
+
+            original_sections jsonb :=
+              '[{"id":"intro","title":"Fictional","body":"Fictional test article"}]'::jsonb;
+
+            original_history jsonb :=
+              '[]'::jsonb;
+
+            outcome text;
+
+          begin
+
+            if has_function_privilege(
+
+              'authenticated',
+
+              'public.publish_verified_newsletter(integer,integer,text,text,timestamptz,jsonb,jsonb,text)',
+
+              'EXECUTE'
+
+            ) then
+
+              raise exception
+                'Unauthorized publication access';
+
+            end if;
+
+            if has_function_privilege(
+
+              'anon',
+
+              'public.publish_verified_newsletter(integer,integer,text,text,timestamptz,jsonb,jsonb,text)',
+
+              'EXECUTE'
+
+            ) then
+
+              raise exception
+                'Anonymous publication access';
+
+            end if;
+
+            insert into
+            public.weekly_newsletter_drafts
+
+            values
+
+            (
+              'previous-edition',
+              2026,
+              11,
+              'published',
+              original_sections,
+              original_history,
+              draft_time,
+              draft_time
+            ),
+
+            (
+              'current-edition',
+              2026,
+              12,
+              'draft',
+              original_sections,
+              original_history,
+              draft_time,
+              null
+            );
+
+            outcome :=
+              public.publish_verified_newsletter(
+
+                2026,
+                12,
+                'current-edition',
+                revision,
+                draft_time,
+                original_sections,
+                original_history,
+                'commissioner'
+              );
+
+            if outcome <> 'rejected' then
+
+              raise exception
+                'Missing verification was accepted';
+
+            end if;
+
+            insert into
+            public.newsletter_execution_records (
+
+              season,
+              week,
+              draft_id,
+              revision,
+              source_reference,
+              source_verified,
+              scoring_final,
+              article_validated
+
+            )
+
+            values (
+
+              2026,
+              12,
+              'current-edition',
+              revision,
+              'fictional-source',
+              true,
+              true,
+              true
+            );
+
+            if not public.claim_newsletter_delivery(
+
+              2026,
+              12,
+              'current-edition',
+              revision,
+              delivery_key
+
+            ) then
+
+              raise exception
+                'Delivery claim failed';
+
+            end if;
+
+            if not public.record_newsletter_acceptance(
+
+              2026,
+              12,
+              'current-edition',
+              revision,
+              delivery_key,
+              'fictional-message',
+              now()
+
+            ) then
+
+              raise exception
+                'Provider acceptance failed';
+
+            end if;
+
+            outcome :=
+              public.publish_verified_newsletter(
+
+                2026,
+                12,
+                'current-edition',
+                revision,
+                draft_time,
+                original_sections,
+                original_history,
+                'commissioner'
+              );
+
+            if outcome <> 'rejected' then
+
+              raise exception
+                'Unapproved article was published';
+
+            end if;
+
+            if not public.confirm_newsletter_delivery(
+
+              'fictional-message',
+              now()
+
+            ) then
+
+              raise exception
+                'Delivery confirmation failed';
+
+            end if;
+
+            if not public.record_newsletter_revision_approval(
+
+              2026,
+              12,
+              'current-edition',
+              revision,
+              'commissioner'
+
+            ) then
+
+              raise exception
+                'Commissioner approval failed';
+
+            end if;
+
+            outcome :=
+              public.publish_verified_newsletter(
+
+                2026,
+                12,
+                'current-edition',
+                revision,
+                draft_time,
+                original_sections,
+                original_history,
+                'different-commissioner'
+              );
+
+            if outcome <> 'rejected' then
+
+              raise exception
+                'Incorrect commissioner was accepted';
+
+            end if;
+
+            outcome :=
+              public.publish_verified_newsletter(
+
+                2026,
+                12,
+                'current-edition',
+                repeat('c',64),
+                draft_time,
+                original_sections,
+                original_history,
+                'commissioner'
+              );
+
+            if outcome <> 'rejected' then
+
+              raise exception
+                'Incorrect revision was accepted';
+
+            end if;
+
+            outcome :=
+              public.publish_verified_newsletter(
+
+                2026,
+                12,
+                'current-edition',
+                revision,
+                draft_time - interval '1 minute',
+                original_sections,
+                original_history,
+                'commissioner'
+              );
+
+            if outcome <> 'conflict' then
+
+              raise exception
+                'Outdated timestamp was accepted';
+
+            end if;
+
+            outcome :=
+              public.publish_verified_newsletter(
+
+                2026,
+                12,
+                'current-edition',
+                revision,
+                draft_time,
+                '[]'::jsonb,
+                original_history,
+                'commissioner'
+              );
+
+            if outcome <> 'conflict' then
+
+              raise exception
+                'Changed article content was accepted';
+
+            end if;
+
+            outcome :=
+              public.publish_verified_newsletter(
+
+                2026,
+                12,
+                'current-edition',
+                revision,
+                draft_time,
+                original_sections,
+                '[{"changed":true}]'::jsonb,
+                'commissioner'
+              );
+
+            if outcome <> 'conflict' then
+
+              raise exception
+                'Changed draft history was accepted';
+
+            end if;
+
+            outcome :=
+              public.publish_verified_newsletter(
+
+                2026,
+                12,
+                'current-edition',
+                revision,
+                draft_time,
+                original_sections,
+                original_history,
+                'commissioner'
+              );
+
+            if outcome <> 'published' then
+
+              raise exception
+                'Verified article was not published';
+
+            end if;
+
+            if not exists (
+
+              select 1
+
+              from public.weekly_newsletter_drafts
+
+              where id = 'current-edition'
+
+                and status = 'published'
+
+                and published_at is not null
+
+            ) then
+
+              raise exception
+                'Published state was not persisted';
+
+            end if;
+
+            if not exists (
+
+              select 1
+
+              from public.weekly_newsletter_drafts
+
+              where id = 'previous-edition'
+
+                and status = 'published'
+
+                and published_at = draft_time
+
+                and sections = original_sections
+
+            ) then
+
+              raise exception
+                'Previous edition was modified';
+
+            end if;
+
+            outcome :=
+              public.publish_verified_newsletter(
+
+                2026,
+                12,
+                'current-edition',
+                revision,
+                draft_time,
+                original_sections,
+                original_history,
+                'commissioner'
+              );
+
+            if outcome <> 'conflict' then
+
+              raise exception
+                'Published edition was overwritten';
+
+            end if;
+
+          end;
+
+          $test$;
+
+          SQL
+
+      - name: Verification summary
+        run: |
+          echo "## Newsletter Atomic Publication" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Database publication transaction: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unauthorized access: Rejected" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Missing approval: Rejected" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Incorrect commissioner: Rejected" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Incorrect revision: Rejected" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Outdated draft: Rejected" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Changed article content: Rejected" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Previous edition preservation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production database writes: 0" >> "$GITHUB_STEP_SUMMARY"
