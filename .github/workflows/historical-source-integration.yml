@@ -1,0 +1,679 @@
+
+name: Historical Source Integration
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-historical-source-integration:
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: fictional_test_password
+          POSTGRES_DB: historical_source_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d historical_source_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: fictional_test_password
+      PGDATABASE: historical_source_test
+      HISTORICAL_DATABASE_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify TypeScript compatibility
+        run: |
+          npx tsc --noEmit
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Prepare isolated database
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE anon NOLOGIN;
+          CREATE ROLE authenticated NOLOGIN;
+          CREATE ROLE service_role NOLOGIN;
+          CREATE ROLE boys_historical_reader NOLOGIN;
+          CREATE ROLE boys_historical_publisher NOLOGIN;
+          CREATE ROLE boys_historical_approval_writer NOLOGIN;
+
+          GRANT USAGE ON SCHEMA public
+            TO boys_historical_publisher;
+          SQL
+
+      - name: Apply archive and source migrations
+        run: |
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612080001_manager_trophy_archive.sql
+
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612090007_historical_refresh_sources.sql
+
+      - name: Verify database source isolation
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+
+            IF has_function_privilege(
+
+              'authenticated',
+
+              'public.read_historical_refresh_source(text)',
+
+              'EXECUTE'
+
+            ) THEN
+
+              RAISE EXCEPTION
+                'Member can access historical staging';
+
+            END IF;
+
+            IF has_function_privilege(
+
+              'boys_historical_reader',
+
+              'public.read_published_trophy_revision(text)',
+
+              'EXECUTE'
+
+            ) THEN
+
+              RAISE EXCEPTION
+                'Reader can access publisher revision transport';
+
+            END IF;
+
+            IF has_table_privilege(
+
+              'boys_historical_publisher',
+
+              'public.historical_refresh_sources',
+
+              'INSERT'
+
+            ) THEN
+
+              RAISE EXCEPTION
+                'Publisher can create unverified source data';
+
+            END IF;
+
+          END;
+          $$;
+
+          SET ROLE boys_historical_publisher;
+
+          DO $$
+          BEGIN
+
+            IF public.read_published_trophy_revision(
+              'fictional-authorization'
+            ) IS NOT NULL THEN
+
+              RAISE EXCEPTION
+                'Empty publication did not return null';
+
+            END IF;
+
+            IF public.read_historical_refresh_source(
+              'fictional-authorization'
+            ) IS NOT NULL THEN
+
+              RAISE EXCEPTION
+                'Empty source did not return null';
+
+            END IF;
+
+          END;
+          $$;
+
+          RESET ROLE;
+
+          INSERT INTO public.historical_refresh_sources (
+
+            source_revision,
+
+            last_completed_season,
+
+            authorization_reference,
+
+            status,
+
+            archive
+
+          )
+          VALUES (
+
+            1,
+
+            2020,
+
+            'fictional-authorization',
+
+            'draft',
+
+            '{"weekly":[],"annual":[],"superlatives":[]}'::jsonb
+          );
+
+          SET ROLE boys_historical_publisher;
+
+          DO $$
+          BEGIN
+
+            IF public.read_historical_refresh_source(
+              'fictional-authorization'
+            ) IS NOT NULL THEN
+
+              RAISE EXCEPTION
+                'Unverified source was returned';
+
+            END IF;
+
+          END;
+          $$;
+
+          RESET ROLE;
+
+          UPDATE public.historical_refresh_sources
+
+          SET status = 'verified',
+
+              verified_at = clock_timestamp()
+
+          WHERE source_revision = 1;
+
+          INSERT INTO public.manager_trophy_archives (
+
+            revision,
+
+            status,
+
+            source,
+
+            authorization_reference,
+
+            coverage_verified,
+
+            annual_awards_approved,
+
+            archive,
+
+            published_at
+
+          )
+          VALUES (
+
+            1,
+
+            'published',
+
+            'yahoo',
+
+            'fictional-authorization',
+
+            true,
+
+            true,
+
+            '{"weekly":[],"annual":[],"superlatives":[]}'::jsonb,
+
+            clock_timestamp()
+          );
+
+          SET ROLE boys_historical_publisher;
+
+          DO $$
+          DECLARE
+
+            rejected boolean := false;
+
+          BEGIN
+
+            IF (
+
+              public.read_historical_refresh_source(
+                'fictional-authorization'
+              ) ->> 'sourceRevision'
+
+            ) IS DISTINCT FROM '1' THEN
+
+              RAISE EXCEPTION
+                'Verified source revision unavailable';
+
+            END IF;
+
+            IF (
+
+              public.read_published_trophy_revision(
+                'fictional-authorization'
+              ) ->> 'revision'
+
+            ) IS DISTINCT FROM '1' THEN
+
+              RAISE EXCEPTION
+                'Published archive revision unavailable';
+
+            END IF;
+
+            IF public.read_historical_refresh_source(
+              'incorrect-authorization'
+            ) IS NOT NULL THEN
+
+              RAISE EXCEPTION
+                'Authorization reference mismatch';
+
+            END IF;
+
+            BEGIN
+
+              PERFORM
+                public.read_published_trophy_revision(
+                  'incorrect-authorization'
+                );
+
+            EXCEPTION WHEN OTHERS THEN
+
+              rejected := true;
+
+            END;
+
+            IF NOT rejected THEN
+
+              RAISE EXCEPTION
+                'Incorrect publication authorization accepted';
+
+            END IF;
+
+          END;
+          $$;
+
+          RESET ROLE;
+          SQL
+
+      - name: Verify historical data provider
+        run: |
+          cat > scripts/test-historical-source-integration-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            createHistoricalRefreshDataProviders,
+            HISTORICAL_SOURCE_QUERIES,
+          } from "../lib/historical-refresh-data-provider";
+
+          import type {
+            HistoricalPermissions,
+          } from "../lib/historical-access-policy";
+
+          const permissions: HistoricalPermissions = {
+
+            personalRetrieval: true,
+
+            historicalRetention: true,
+
+            calculatedStatisticsRetention: true,
+
+            aiProcessing: false,
+
+            leaguePublication: true,
+
+            automaticImport: true,
+
+            newsletterDelivery: false,
+
+            documentaryProduction: false,
+
+            commercialUse: false,
+          };
+
+          const archive = {
+
+            weekly: [],
+
+            annual: [],
+
+            superlatives: [],
+          };
+
+          async function main() {
+
+            let calls = 0;
+
+            const blocked =
+              createHistoricalRefreshDataProviders(
+
+                {
+
+                  ...permissions,
+
+                  leaguePublication: false,
+                },
+
+                "fictional-authorization",
+
+                async () => {
+
+                  calls += 1;
+
+                  return {
+                    rows: [],
+                  };
+                }
+              );
+
+            await assert.rejects(
+              () => blocked.loadExisting()
+            );
+
+            await assert.rejects(
+              () => blocked.loadIncoming()
+            );
+
+            assert.equal(calls, 0);
+
+            const empty =
+              createHistoricalRefreshDataProviders(
+
+                permissions,
+
+                "fictional-authorization",
+
+                async (statement, parameters) => {
+
+                  assert.equal(
+
+                    statement,
+
+                    HISTORICAL_SOURCE_QUERIES.published
+                  );
+
+                  assert.deepEqual(
+
+                    parameters,
+
+                    ["fictional-authorization"]
+                  );
+
+                  return {
+
+                    rows: [{
+                      publication: null,
+                    }],
+                  };
+                }
+              );
+
+            assert.deepEqual(
+
+              await empty.loadExisting(),
+
+              {
+                revision: 0,
+                archive,
+              }
+            );
+
+            const existing =
+              createHistoricalRefreshDataProviders(
+
+                permissions,
+
+                "fictional-authorization",
+
+                async () => ({
+
+                  rows: [{
+
+                    publication: {
+
+                      revision: "7",
+
+                      archive,
+                    },
+                  }],
+                })
+              );
+
+            assert.deepEqual(
+
+              await existing.loadExisting(),
+
+              {
+
+                revision: 7,
+
+                archive,
+              }
+            );
+
+            const malformed =
+              createHistoricalRefreshDataProviders(
+
+                permissions,
+
+                "fictional-authorization",
+
+                async () => ({
+
+                  rows: [{
+
+                    publication: {
+
+                      revision: "invalid",
+
+                      archive,
+                    },
+                  }],
+                })
+              );
+
+            await assert.rejects(
+              () => malformed.loadExisting()
+            );
+
+            const incomplete =
+              createHistoricalRefreshDataProviders(
+
+                permissions,
+
+                "fictional-authorization",
+
+                async () => ({
+
+                  rows: [{
+
+                    source: {
+
+                      sourceRevision: "1",
+
+                      lastCompletedSeason: 2020,
+
+                      archive,
+                    },
+                  }],
+                })
+              );
+
+            await assert.rejects(
+              () => incomplete.loadIncoming()
+            );
+
+            const missing =
+              createHistoricalRefreshDataProviders(
+
+                permissions,
+
+                "fictional-authorization",
+
+                async () => ({
+
+                  rows: [{
+                    source: null,
+                  }],
+                })
+              );
+
+            await assert.rejects(
+              () => missing.getLastCompletedSeason()
+            );
+
+            console.log(
+              "All historical source provider tests passed."
+            );
+          }
+
+          main().catch(error => {
+
+            console.error(error);
+
+            process.exitCode = 1;
+          });
+          TS
+
+          npx --yes tsx \
+            scripts/test-historical-source-integration-ci.ts
+
+      - name: Verify cron integration safeguards
+        run: |
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+
+          const route = fs.readFileSync(
+            "app/api/cron/historical-refresh/route.ts",
+            "utf8"
+          );
+
+          const runtime = fs.readFileSync(
+            "lib/historical-publisher-database-runtime.ts",
+            "utf8"
+          );
+
+          const schedule = fs.readFileSync(
+            "lib/historical-refresh-schedule.ts",
+            "utf8"
+          );
+
+          assert.ok(
+            route.includes("timingSafeEqual")
+          );
+
+          assert.ok(
+            route.includes("process.env.CRON_SECRET")
+          );
+
+          assert.ok(
+            route.includes("readiness-check-only")
+          );
+
+          assert.ok(
+            route.includes(
+              "runScheduledHistoricalRefresh"
+            )
+          );
+
+          assert.ok(
+            route.includes(
+              "createHistoricalRefreshDataProviders"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "HISTORICAL_SOURCE_QUERIES.source"
+            )
+          );
+
+          assert.ok(
+            runtime.includes(
+              "HISTORICAL_SOURCE_QUERIES.published"
+            )
+          );
+
+          assert.ok(
+            schedule.includes(
+              "productionEnabled: false"
+            )
+          );
+
+          const config = require("./vercel.json");
+
+          const historicalCron =
+            config.crons.find(
+              cron =>
+                cron.path ===
+                "/api/cron/historical-refresh"
+            );
+
+          assert.ok(historicalCron);
+
+          assert.equal(
+            historicalCron.schedule,
+            "0 11 * * *"
+          );
+
+          console.log(
+            "PASS: Historical cron integration safeguards"
+          );
+          NODE
+
+      - name: Verify historical execution regression
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-refresh-execution.ts
+
+      - name: Verify historical coordinator regression
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-refresh-coordinator.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Historical Source Integration" >> "$GITHUB_STEP_SUMMARY"
+          echo "- TypeScript compatibility: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Database source isolation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Published revision retrieval: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Authorization reference verification: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Missing source protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Incomplete source protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical data provider: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Cron integration safeguards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical execution regression: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Batch F.114-F.118: Passed" >> "$GITHUB_STEP_SUMMARY"

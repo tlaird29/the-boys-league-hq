@@ -19,6 +19,22 @@ import {
   isHistoricalRefreshDue,
 } from "../../../../lib/historical-refresh-schedule";
 
+import {
+  getHistoricalPublisherDatabaseRuntime,
+} from "../../../../lib/historical-publisher-database-runtime";
+
+import {
+  createHistoricalRefreshDataProviders,
+} from "../../../../lib/historical-refresh-data-provider";
+
+import {
+  loadHistoricalScheduledConfiguration,
+} from "../../../../lib/historical-scheduled-configuration";
+
+import {
+  runScheduledHistoricalRefresh,
+} from "../../../../lib/historical-scheduled-runtime";
+
 export const runtime = "nodejs";
 
 export const dynamic = "force-dynamic";
@@ -42,13 +58,17 @@ function authorized(
 
   const expected =
     Buffer.from(
+
       `Bearer ${secret}`,
+
       "utf8"
     );
 
   const supplied =
     Buffer.from(
+
       authorization,
+
       "utf8"
     );
 
@@ -60,7 +80,9 @@ function authorized(
   }
 
   return timingSafeEqual(
+
     expected,
+
     supplied
   );
 }
@@ -70,16 +92,22 @@ export async function GET(
 ) {
 
   if (
+
     !authorized(
+
       request.headers.get("authorization"),
+
       process.env.CRON_SECRET
     )
+
   ) {
 
     return NextResponse.json(
+
       {
         error: "Unauthorized",
       },
+
       {
         status: 401,
         headers: RESPONSE_HEADERS,
@@ -108,6 +136,198 @@ export async function GET(
       HISTORICAL_REFRESH_SCHEDULE
         .productionEnabled;
 
+    const databaseEnabled =
+      process.env.HISTORICAL_DATABASE_ENABLED ===
+        "true";
+
+    const schedule = {
+
+      timezone:
+        HISTORICAL_REFRESH_SCHEDULE
+          .timezone,
+
+      targetHour:
+        HISTORICAL_REFRESH_SCHEDULE
+          .dailyRefreshHour,
+
+      targetMinute:
+        HISTORICAL_REFRESH_SCHEDULE
+          .dailyRefreshMinute,
+
+      localDate: local.date,
+
+      localHour: local.hour,
+
+      localMinute: local.minute,
+
+      executionKey:
+        getDailyHistoricalRefreshKey(now),
+
+      due,
+
+      maximumAttempts:
+        HISTORICAL_REFRESH_SCHEDULE
+          .maximumAttempts,
+    };
+
+    const commissioner = {
+
+      refreshApprovalRequired: false,
+
+      annualAwardApprovalRequired: true,
+
+      refreshAfterAwardApproval: true,
+    };
+
+    if (
+
+      !publicationAuthorized ||
+
+      !productionEnabled ||
+
+      !databaseEnabled ||
+
+      !due
+
+    ) {
+
+      return NextResponse.json(
+
+        {
+
+          job: "historical-refresh",
+
+          executionMode:
+            "readiness-check-only",
+
+          status:
+
+            !publicationAuthorized
+
+              ? "blocked"
+
+              : !productionEnabled ||
+                !databaseEnabled
+
+                ? "disabled"
+
+                : "not-due",
+
+          schedule,
+
+          authorization: {
+
+            historicalPublicationAuthorized:
+              publicationAuthorized,
+
+            productionEnabled,
+
+            runtimeConnected: false,
+
+            readyForExecution: false,
+          },
+
+          commissioner,
+
+          activity: {
+
+            yahooRequests: 0,
+
+            databaseReads: 0,
+
+            databaseWrites: 0,
+
+            publicationAttempts: 0,
+
+            emailsSent: 0,
+          },
+        },
+
+        {
+
+          status: 200,
+
+          headers: RESPONSE_HEADERS,
+        }
+      );
+    }
+
+    const database =
+      getHistoricalPublisherDatabaseRuntime();
+
+    const authorizationReference =
+      process.env.HISTORICAL_AUTHORIZATION_REFERENCE
+        ?.trim();
+
+    if (
+
+      !database ||
+
+      !authorizationReference
+
+    ) {
+
+      return NextResponse.json(
+
+        {
+
+          job: "historical-refresh",
+
+          status: "failed",
+
+          executionMode:
+            "configuration-check",
+
+          schedule,
+
+          authorization: {
+
+            historicalPublicationAuthorized:
+              publicationAuthorized,
+
+            productionEnabled,
+
+            runtimeConnected: false,
+
+            readyForExecution: false,
+          },
+
+          commissioner,
+
+          error:
+            "Historical runtime configuration unavailable.",
+        },
+
+        {
+
+          status: 503,
+
+          headers: RESPONSE_HEADERS,
+        }
+      );
+    }
+
+    const providers =
+      createHistoricalRefreshDataProviders(
+
+        policy.permissions,
+
+        authorizationReference,
+
+        database.automationExecutor
+      );
+
+    const result =
+      await runScheduledHistoricalRefresh(
+
+        () =>
+          loadHistoricalScheduledConfiguration(
+            providers
+          ),
+
+        now
+      );
+
     return NextResponse.json(
 
       {
@@ -115,46 +335,12 @@ export async function GET(
         job: "historical-refresh",
 
         executionMode:
-          "readiness-check-only",
+          "scheduled-runtime",
 
         status:
-          !publicationAuthorized
-            ? "blocked"
-            : !productionEnabled
-              ? "disabled"
-              : !due
-                ? "not-due"
-                : "awaiting-runtime-integration",
+          result.status,
 
-        schedule: {
-
-          timezone:
-            HISTORICAL_REFRESH_SCHEDULE
-              .timezone,
-
-          targetHour:
-            HISTORICAL_REFRESH_SCHEDULE
-              .dailyRefreshHour,
-
-          targetMinute:
-            HISTORICAL_REFRESH_SCHEDULE
-              .dailyRefreshMinute,
-
-          localDate: local.date,
-
-          localHour: local.hour,
-
-          localMinute: local.minute,
-
-          executionKey:
-            getDailyHistoricalRefreshKey(now),
-
-          due,
-
-          maximumAttempts:
-            HISTORICAL_REFRESH_SCHEDULE
-              .maximumAttempts,
-        },
+        schedule,
 
         authorization: {
 
@@ -163,37 +349,34 @@ export async function GET(
 
           productionEnabled,
 
-          runtimeConnected: false,
+          runtimeConnected: true,
 
-          readyForExecution: false,
+          readyForExecution:
+            result.status !== "failed" &&
+            result.status !== "blocked",
         },
 
-        commissioner: {
+        commissioner,
 
-          refreshApprovalRequired: false,
+        execution: {
 
-          annualAwardApprovalRequired: true,
+          scheduledStatus:
+            result.scheduled?.status ?? null,
 
-          refreshAfterAwardApproval: true,
-        },
+          publishedRevision:
+            result.scheduled?.revision ?? null,
 
-        activity: {
-
-          yahooRequests: 0,
-
-          databaseReads: 0,
-
-          databaseWrites: 0,
-
-          publicationAttempts: 0,
-
-          emailsSent: 0,
+          queue:
+            result.queue,
         },
       },
 
       {
 
-        status: 200,
+        status:
+          result.status === "failed"
+            ? 503
+            : 200,
 
         headers: RESPONSE_HEADERS,
       }

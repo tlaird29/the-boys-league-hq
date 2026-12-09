@@ -27,6 +27,10 @@ import {
 } from "./historical-refresh-queue";
 
 import {
+  HISTORICAL_SOURCE_QUERIES,
+} from "./historical-refresh-data-provider";
+
+import {
   LEASED_TROPHY_PUBLICATION_QUERY,
 } from "./historical-leased-publication";
 
@@ -48,6 +52,10 @@ const permittedQueries =
     [HISTORICAL_QUEUE_QUERIES.pending, 0],
 
     [HISTORICAL_QUEUE_QUERIES.complete, 3],
+
+    [HISTORICAL_SOURCE_QUERIES.source, 1],
+
+    [HISTORICAL_SOURCE_QUERIES.published, 1],
 
     [LEASED_TROPHY_PUBLICATION_QUERY, 7],
   ]);
@@ -91,29 +99,39 @@ function getConnectionString():
       new URL(value);
 
     if (
+
       parsed.protocol !== "postgres:" &&
+
       parsed.protocol !== "postgresql:"
+
     ) {
 
       return undefined;
     }
 
     if (
+
       !parsed.hostname ||
+
       !parsed.username ||
+
       !parsed.password ||
+
       parsed.search
+
     ) {
 
       return undefined;
     }
 
     if (
+
       value ===
         process.env.HISTORICAL_DATABASE_URL?.trim() ||
 
       value ===
         process.env.HISTORICAL_APPROVAL_DATABASE_URL?.trim()
+
     ) {
 
       return undefined;
@@ -216,8 +234,11 @@ export function getHistoricalPublisherDatabaseRuntime():
           permittedQueries.get(statement);
 
         if (
+
           parameterCount === undefined ||
+
           parameters.length !== parameterCount
+
         ) {
 
           throw new Error(
@@ -231,7 +252,9 @@ export function getHistoricalPublisherDatabaseRuntime():
             await getPool(
               connectionString
             ).query<Record<string, unknown>>(
+
               statement,
+
               [...parameters]
             );
 
@@ -253,8 +276,10 @@ export function getHistoricalPublisherDatabaseRuntime():
       async (statement, parameters) => {
 
         if (
+
           statement !==
             LEASED_TROPHY_PUBLICATION_QUERY
+
         ) {
 
           throw new Error(
@@ -264,7 +289,9 @@ export function getHistoricalPublisherDatabaseRuntime():
 
         const response =
           await execute(
+
             statement,
+
             parameters
           );
 
