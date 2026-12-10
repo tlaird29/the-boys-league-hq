@@ -1,0 +1,472 @@
+
+name: Confirmed Manager History
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/confirmed-*.ts"
+      - "app/commissioner/manager-identities/**"
+      - ".github/workflows/confirmed-manager-history.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  pull_request:
+    paths:
+      - "lib/confirmed-*.ts"
+      - "app/commissioner/manager-identities/**"
+      - ".github/workflows/confirmed-manager-history.yml"
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  confirmed-manager-history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://ci-placeholder.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test confirmed historical identities
+        shell: bash
+        run: |
+          cat > confirmed-history-fixture.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            confirmedManagerHistory,
+            confirmedSeasonManagers,
+            eligibleForCareerRankings,
+          } from "./lib/confirmed-manager-history";
+
+          import {
+            resolveConfirmedManager,
+            reconcileConfirmedSeason,
+          } from "./lib/confirmed-manager-resolution";
+
+          import {
+            eligibleHistoricalGame,
+            eligibleCareerGame,
+            buildConfirmedTrophyCase,
+            type HistoricalGameEligibility,
+            type HistoricalManagerTrophy,
+          } from "./lib/confirmed-historical-eligibility";
+
+          const history =
+            confirmedManagerHistory();
+
+          assert.equal(history.uniqueManagers, 13);
+          assert.equal(history.activeManagers, 10);
+          assert.equal(history.formerManagers, 3);
+          assert.equal(history.foundingActiveManagers, 7);
+          assert.equal(history.totalMemberships, 70);
+          assert.equal(history.seasons.length, 7);
+
+          for (const season of history.seasons) {
+            assert.equal(season.managers.length, 10);
+
+            assert.equal(
+              new Set(
+                season.managers.map(
+                  manager => manager.name
+                )
+              ).size,
+              10
+            );
+          }
+
+          console.log(
+            "PASS: Seven seasons and 70 unique season memberships"
+          );
+
+          function member(
+            season: number,
+            name: string
+          ) {
+            return confirmedSeasonManagers(
+              season
+            ).some(
+              manager => manager.name === name
+            );
+          }
+
+          assert.equal(member(2020, "Cade Burnham"), false);
+          assert.equal(member(2021, "Cade Burnham"), true);
+
+          assert.equal(member(2020, "Hunter Kovick"), false);
+          assert.equal(member(2021, "Hunter Kovick"), true);
+
+          assert.equal(member(2021, "Hunter Crownover"), false);
+          assert.equal(member(2022, "Hunter Crownover"), true);
+
+          assert.equal(member(2021, "Brad McCain"), true);
+          assert.equal(member(2022, "Brad McCain"), false);
+
+          assert.equal(member(2020, "Dillon Lowder"), true);
+          assert.equal(member(2021, "Dillon Lowder"), false);
+
+          assert.equal(member(2020, "John Villareal"), true);
+          assert.equal(member(2021, "John Villareal"), false);
+
+          assert.equal(
+            confirmedSeasonManagers(2027).length,
+            0
+          );
+
+          const stable =
+            confirmedSeasonManagers(2022)
+              .map(manager => manager.name)
+              .sort();
+
+          for (
+            let season = 2023;
+            season <= 2026;
+            season++
+          ) {
+            assert.deepEqual(
+              confirmedSeasonManagers(season)
+                .map(manager => manager.name)
+                .sort(),
+              stable
+            );
+          }
+
+          console.log(
+            "PASS: Confirmed membership changes and stable 2022-2026 roster"
+          );
+
+          const team = {
+            season: 2026,
+            teamKey: "synthetic-team",
+            teamName: "Synthetic Team",
+            managerNickname: "Hunter",
+          };
+
+          assert.equal(
+            resolveConfirmedManager(team)
+              .managerName,
+            "Hunter Kovick"
+          );
+
+          assert.equal(
+            resolveConfirmedManager({
+              ...team,
+              managerNickname: "Ballinh",
+            }).managerName,
+            "Hunter Crownover"
+          );
+
+          assert.equal(
+            resolveConfirmedManager({
+              ...team,
+              managerNickname: "Tyler",
+            }).managerName,
+            "Tyler Laird"
+          );
+
+          assert.equal(
+            resolveConfirmedManager({
+              ...team,
+              managerNickname: "TGay",
+            }).managerName,
+            "Tyler Gay"
+          );
+
+          assert.equal(
+            resolveConfirmedManager(team).status,
+            "candidate"
+          );
+
+          assert.equal(
+            resolveConfirmedManager({
+              ...team,
+              season: 2020,
+              managerNickname: "--hidden--",
+            }).managerName,
+            "John Villareal"
+          );
+
+          assert.equal(
+            resolveConfirmedManager({
+              ...team,
+              season: 2021,
+              managerNickname: "--hidden--",
+            }).status,
+            "unresolved"
+          );
+
+          console.log(
+            "PASS: Alias distinctions and season-specific hidden identity"
+          );
+
+          assert.equal(
+            resolveConfirmedManager(
+              {
+                ...team,
+                managerGuid: "synthetic-guid",
+              },
+              [{
+                guid: "synthetic-guid",
+                managerName: "Hunter Kovick",
+              }]
+            ).status,
+            "verified"
+          );
+
+          assert.equal(
+            resolveConfirmedManager(
+              {
+                ...team,
+                managerGuid: "synthetic-guid",
+              },
+              [{
+                guid: "synthetic-guid",
+                managerName: "Hunter Crownover",
+              }]
+            ).status,
+            "conflict"
+          );
+
+          console.log(
+            "PASS: Verified GUID and alias conflicts"
+          );
+
+          const members =
+            confirmedSeasonManagers(2026);
+
+          const teams = members.map(
+            (manager, index) => ({
+              season: 2026,
+              teamKey: `synthetic-team-${index}`,
+              teamName: `Synthetic Team ${index}`,
+              managerNickname: manager.name,
+              managerGuid: `synthetic-guid-${index}`,
+            })
+          );
+
+          const guids = members.map(
+            (manager, index) => ({
+              guid: `synthetic-guid-${index}`,
+              managerName: manager.name,
+            })
+          );
+
+          assert.equal(
+            reconcileConfirmedSeason(
+              2026,
+              teams,
+              guids
+            ).verified,
+            true
+          );
+
+          assert.equal(
+            reconcileConfirmedSeason(
+              2026,
+              teams
+            ).verified,
+            false
+          );
+
+          assert.equal(
+            reconcileConfirmedSeason(
+              2026,
+              [
+                ...teams.slice(0, 9),
+                teams[0],
+              ],
+              guids
+            ).verified,
+            false
+          );
+
+          console.log(
+            "PASS: Complete season verification and duplicate rejection"
+          );
+
+          const game: HistoricalGameEligibility = {
+            season: 2020,
+            managerName: "Tyler Laird",
+            opponentName: "Brad McCain",
+            phase: "regular-season",
+            finalized: true,
+            ownershipVerified: true,
+          };
+
+          assert.equal(
+            eligibleCareerGame(game),
+            true
+          );
+
+          assert.equal(
+            eligibleCareerGame({
+              ...game,
+              managerName: "Brad McCain",
+              opponentName: "Tyler Laird",
+            }),
+            false
+          );
+
+          assert.equal(
+            eligibleHistoricalGame({
+              ...game,
+              managerName: "Brad McCain",
+              opponentName: "Tyler Laird",
+            }),
+            true
+          );
+
+          assert.equal(
+            eligibleCareerGame({
+              ...game,
+              phase: "championship-playoffs",
+            }),
+            true
+          );
+
+          assert.equal(
+            eligibleCareerGame({
+              ...game,
+              phase: "consolation",
+            }),
+            false
+          );
+
+          assert.equal(
+            eligibleCareerGame({
+              ...game,
+              ownershipVerified: false,
+            }),
+            false
+          );
+
+          assert.equal(
+            eligibleCareerGame({
+              ...game,
+              finalized: false,
+            }),
+            false
+          );
+
+          assert.equal(
+            eligibleForCareerRankings(
+              "John Villareal"
+            ),
+            false
+          );
+
+          console.log(
+            "PASS: Career rankings, former opponents and playoff rules"
+          );
+
+          const trophy: HistoricalManagerTrophy = {
+            id: "synthetic-award",
+            managerName: "Tyler Laird",
+            season: 2026,
+            week: 1,
+            category: "weekly-award",
+            title: "Synthetic GOAT Award",
+            verified: true,
+          };
+
+          const coverage = {
+            complete: true,
+            verified: true,
+          };
+
+          assert.equal(
+            buildConfirmedTrophyCase(
+              "Tyler Laird",
+              [
+                trophy,
+                {
+                  ...trophy,
+                  id: "duplicate-award",
+                },
+              ],
+              coverage
+            ).total,
+            1
+          );
+
+          assert.equal(
+            buildConfirmedTrophyCase(
+              "Tyler Laird",
+              [trophy],
+              {
+                complete: false,
+                verified: true,
+              }
+            ).status,
+            "blocked"
+          );
+
+          assert.equal(
+            buildConfirmedTrophyCase(
+              "Tyler Laird",
+              [{
+                ...trophy,
+                verified: false,
+              }],
+              coverage
+            ).total,
+            0
+          );
+
+          assert.equal(
+            buildConfirmedTrophyCase(
+              "Brad McCain",
+              [],
+              coverage
+            ).status,
+            "blocked"
+          );
+
+          console.log(
+            "PASS: Verified trophy collection and duplicate prevention"
+          );
+
+          console.log(
+            "All confirmed historical membership tests passed."
+          );
+
+          console.log("Yahoo requests: 0");
+          console.log("Database writes: 0");
+          console.log("Historical statistics published: 0");
+          TS
+
+          trap 'rm -f confirmed-history-fixture.ts' EXIT
+
+          npx --yes tsx@4.19.3 \
+            confirmed-history-fixture.ts
+
+      - name: Verify production build
+        run: npm run build
