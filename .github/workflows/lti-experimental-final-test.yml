@@ -1,0 +1,350 @@
+name: BLTI Experimental Final Integration
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-experimental-*.ts"
+      - "lib/blti-website-trade.ts"
+      - "app/api/trade-hub/experimental/**"
+      - ".github/workflows/blti-experimental-final-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  final-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Final integration tests
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-final-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            analyzeExperimentalRoster,
+          } from "../lib/blti-experimental-roster-analysis";
+
+          import {
+            evaluateExperimentalTeamTrade,
+          } from "../lib/blti-experimental-team-trade";
+
+          import {
+            recommendExperimentalTrades,
+          } from "../lib/blti-experimental-trade-recommendations";
+
+          import {
+            evaluateHistoricalCalibration,
+          } from "../lib/blti-experimental-calibration";
+
+          import {
+            validExperimentalTeamRequest,
+          } from "../lib/blti-experimental-team-service";
+
+          const now = Date.now();
+
+          const calculatedAt =
+            new Date(now).toISOString();
+
+          const players = [
+            {
+              id: "gibbs",
+              name: "Jahmyr Gibbs",
+              position: "RB",
+              grade: 98,
+            },
+            {
+              id: "lamb",
+              name: "CeeDee Lamb",
+              position: "WR",
+              grade: 75,
+            },
+            {
+              id: "bowers",
+              name: "Brock Bowers",
+              position: "TE",
+              grade: 65,
+            },
+            {
+              id: "rb2",
+              name: "Fixture RB",
+              position: "RB",
+              grade: 70,
+            },
+            {
+              id: "wr2",
+              name: "Fixture WR",
+              position: "WR",
+              grade: 35,
+            },
+            {
+              id: "low",
+              name: "Low Grade Player",
+              position: "WR",
+              grade: 10,
+            },
+          ];
+
+          const teamA = {
+            id: "a",
+            name: "Team A",
+            playerIds: [
+              "gibbs",
+              "rb2",
+              "wr2",
+            ],
+          };
+
+          const teamB = {
+            id: "b",
+            name: "Team B",
+            playerIds: [
+              "lamb",
+              "bowers",
+              "low",
+            ],
+          };
+
+          const roster =
+            analyzeExperimentalRoster(
+              players.filter(
+                player =>
+                  teamA.playerIds.includes(
+                    player.id
+                  )
+              )
+            );
+
+          assert.ok(
+            roster.strengths.includes("RB")
+          );
+
+          const request = {
+            teamA,
+            teamB,
+            a: ["gibbs"],
+            b: ["lamb", "bowers"],
+          };
+
+          assert.equal(
+            validExperimentalTeamRequest(
+              request
+            ),
+            true
+          );
+
+          assert.equal(
+            validExperimentalTeamRequest({
+              ...request,
+              a: ["gibbs", "gibbs"],
+            }),
+            false
+          );
+
+          const fair =
+            evaluateExperimentalTeamTrade(
+              players,
+              teamA,
+              teamB,
+              ["gibbs"],
+              ["lamb", "bowers"],
+              calculatedAt,
+              now
+            );
+
+          assert.equal(
+            fair.status,
+            "calculated"
+          );
+
+          assert.equal(
+            fair.assessment?.withinThreshold,
+            true
+          );
+
+          assert.equal(
+            fair.assessment?.gap,
+            22.5
+          );
+
+          assert.equal(
+            fair.officialRulingsEnabled,
+            false
+          );
+
+          assert.equal(
+            fair.assessment?.waiverAdditionValueA,
+            0
+          );
+
+          assert.ok(fair.rosterAnalysis);
+
+          assert.equal(
+            evaluateExperimentalTeamTrade(
+              players,
+              teamA,
+              teamB,
+              ["lamb"],
+              ["gibbs"],
+              calculatedAt,
+              now
+            ).status,
+            "unavailable"
+          );
+
+          const suggestions =
+            recommendExperimentalTrades(
+              players,
+              teamA,
+              teamB,
+              ["gibbs"],
+              ["low"],
+              calculatedAt,
+              now
+            );
+
+          assert.ok(
+            suggestions.length > 0
+          );
+
+          assert.ok(
+            suggestions.some(
+              suggestion =>
+                suggestion.withinThreshold
+            )
+          );
+
+          for (const suggestion of suggestions) {
+            assert.ok(
+              suggestion.a.every(
+                id =>
+                  teamA.playerIds.includes(id)
+              )
+            );
+
+            assert.ok(
+              suggestion.b.every(
+                id =>
+                  teamB.playerIds.includes(id)
+              )
+            );
+
+            assert.equal(
+              suggestion.officialRulingsEnabled,
+              false
+            );
+          }
+
+          const calibration =
+            evaluateHistoricalCalibration([
+              {
+                id: "fixture-trade",
+                season: 2026,
+                tradedAt: calculatedAt,
+                calculatedAt,
+                players,
+                a: ["gibbs"],
+                b: ["lamb", "bowers"],
+                commissionerDecision:
+                  "approved",
+              },
+            ]);
+
+          assert.equal(
+            calibration.evaluatedTrades,
+            1
+          );
+
+          assert.equal(
+            calibration.agreementPercent,
+            100
+          );
+
+          assert.equal(
+            calibration.historicalCalibrationVerified,
+            false
+          );
+
+          assert.equal(
+            calibration.officialRulingsEnabled,
+            false
+          );
+
+          const future =
+            evaluateHistoricalCalibration([
+              {
+                id: "future-data",
+                season: 2026,
+                tradedAt: calculatedAt,
+                calculatedAt:
+                  new Date(now + 60000)
+                    .toISOString(),
+                players,
+                a: ["gibbs"],
+                b: ["lamb"],
+                commissionerDecision:
+                  "approved",
+              },
+            ]);
+
+          assert.equal(
+            future.evaluatedTrades,
+            0
+          );
+
+          console.log(
+            "PASS: Roster strength analysis"
+          );
+
+          console.log(
+            "PASS: Team-specific player ownership checks"
+          );
+
+          console.log(
+            "PASS: Trade package calculations"
+          );
+
+          console.log(
+            "PASS: Trade adjustment recommendations"
+          );
+
+          console.log(
+            "PASS: No waiver addition values"
+          );
+
+          console.log(
+            "PASS: Historical calibration safeguards"
+          );
+
+          console.log(
+            "PASS: Official ruling protection"
+          );
+
+          console.log(
+            "BLTI FINAL EXPERIMENTAL TEST PASSED"
+          );
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-blti-final-ci.ts
