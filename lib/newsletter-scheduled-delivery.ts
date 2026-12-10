@@ -107,10 +107,7 @@ export async function runScheduledNewsletterDelivery(
       await client
         .from("newsletter_execution_records")
         .select(
-          "season,week,draft_id,revision," +
-          "source_verified,scoring_final," +
-          "article_validated,delivery_status," +
-          "scheduled_delivery_date"
+          "season,week,draft_id,revision,source_verified,scoring_final,article_validated,delivery_status,scheduled_delivery_date"
         )
         .eq(
           "scheduled_delivery_date",
