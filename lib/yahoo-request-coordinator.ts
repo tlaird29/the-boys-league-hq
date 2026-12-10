@@ -1,13 +1,15 @@
 import {
   createYahooRequestBudget,
+  YAHOO_CENTRAL_BUDGET_POLICY,
 } from "./yahoo-request-budget";
 
 export const YAHOO_REQUEST_POLICY = Object.freeze({
-  version: "1.1.0",
+  version: "1.1.1",
   maximumWeeksPerRequest: 3,
   maximumRequestsPerSession: 4,
   maximumConcurrentRequests: 1,
-  minimumRequestIntervalMs: 500,
+  minimumRequestIntervalMs:
+    YAHOO_CENTRAL_BUDGET_POLICY.minimumRequestIntervalMs,
   requestTimeoutMs: 10000,
   automaticRetries: false,
   persistentCache: false,
@@ -18,6 +20,26 @@ export const YAHOO_REQUEST_POLICY = Object.freeze({
 export type YahooRequestTransport = (
   path: string
 ) => Promise<unknown>;
+
+async function waitUntilRequestAllowed(
+  lastCompletedAt: number
+) {
+  const earliestRequestAt =
+    lastCompletedAt +
+    YAHOO_REQUEST_POLICY.minimumRequestIntervalMs;
+
+  while (Date.now() < earliestRequestAt) {
+    const remaining =
+      earliestRequestAt - Date.now();
+
+    await new Promise<void>(resolve =>
+      setTimeout(
+        resolve,
+        Math.max(1, remaining + 5)
+      )
+    );
+  }
+}
 
 export function createYahooRequestCoordinator(
   leagueKey: string,
@@ -62,6 +84,8 @@ export function createYahooRequestCoordinator(
   let stopped = false;
   let closed = false;
 
+  let lastCompletedAt: number | null = null;
+
   async function request(path: string) {
     if (closed || stopped) {
       throw new Error(
@@ -101,16 +125,9 @@ export function createYahooRequestCoordinator(
     let requestStarted = false;
 
     try {
-      if (
-        budget.status().requestCount > 0
-      ) {
-        await new Promise<void>(
-          resolve =>
-            setTimeout(
-              resolve,
-              YAHOO_REQUEST_POLICY
-                .minimumRequestIntervalMs
-            )
+      if (lastCompletedAt !== null) {
+        await waitUntilRequestAllowed(
+          lastCompletedAt
         );
       }
 
@@ -120,7 +137,8 @@ export function createYahooRequestCoordinator(
         );
       }
 
-      budget.begin(path);
+      budget.begin(path, Date.now());
+
       requestStarted = true;
 
       requestedPaths.add(path);
@@ -133,7 +151,16 @@ export function createYahooRequestCoordinator(
         );
       }
 
-      budget.complete(path, true);
+      const completedAt = Date.now();
+
+      budget.complete(
+        path,
+        true,
+        completedAt
+      );
+
+      lastCompletedAt = completedAt;
+
       requestStarted = false;
 
       if (path === metadataPath) {
@@ -147,6 +174,7 @@ export function createYahooRequestCoordinator(
       }
 
       stopped = true;
+
       budget.close();
 
       throw error;
@@ -157,7 +185,9 @@ export function createYahooRequestCoordinator(
 
   function close() {
     closed = true;
+
     budget.close();
+
     requestedPaths.clear();
   }
 
