@@ -1,0 +1,313 @@
+name: BLTI NFL Performance Live Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-nfl-*.ts"
+      - "lib/nflverse-*.ts"
+      - "lib/blti-sleeper-player-source.ts"
+      - ".github/workflows/blti-nfl-performance-live-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  live-performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Verify live NFL performance
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-live-performance-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            loadCompletedNflWeek,
+          } from "../lib/blti-nfl-completed-week";
+
+          import {
+            fetchNflversePlayerWeeks,
+          } from "../lib/nflverse-player-source";
+
+          import {
+            loadSleeperPlayerCatalog,
+          } from "../lib/blti-sleeper-player-source";
+
+          import {
+            matchNflPerformanceIdentities,
+          } from "../lib/blti-nfl-identity-matching";
+
+          import {
+            buildNflPerformanceProfiles,
+          } from "../lib/nflverse-performance";
+
+          import {
+            validateStoredPerformance,
+          } from "../lib/blti-nfl-performance-validation";
+
+          async function main() {
+            const period =
+              await loadCompletedNflWeek();
+
+            if (period.status !== "ready") {
+              throw new Error(
+                `Schedule unavailable: ${period.reason}`
+              );
+            }
+
+            console.log(
+              `PASS: Season ${period.season}, completed week ${period.throughWeek}`
+            );
+
+            const source =
+              await fetchNflversePlayerWeeks(
+                period.season
+              );
+
+            const records =
+              source.players.filter(
+                record =>
+                  record.seasonType === "REG" &&
+                  record.season === period.season &&
+                  record.week <= period.throughWeek
+              );
+
+            assert.ok(
+              records.length > 0,
+              "No regular-season statistics."
+            );
+
+            const latestWeek = Math.max(
+              ...records.map(
+                record => record.week
+              )
+            );
+
+            assert.equal(
+              latestWeek,
+              period.throughWeek,
+              "Statistics have not reached completed week."
+            );
+
+            for (
+              let week = 1;
+              week <= period.throughWeek;
+              week++
+            ) {
+              assert.ok(
+                records.some(
+                  record => record.week === week
+                ),
+                `Missing statistical week ${week}`
+              );
+            }
+
+            console.log(
+              `PASS: ${records.length} player-week records`
+            );
+
+            const catalog =
+              await loadSleeperPlayerCatalog();
+
+            console.log(
+              `PASS: ${catalog.playerCount} catalog players`
+            );
+
+            const identity =
+              matchNflPerformanceIdentities(
+                catalog.players,
+                records
+              );
+
+            console.log(
+              `Identity coverage: ${identity.identityCoveragePercent}%`
+            );
+
+            assert.ok(
+              identity.identityCoveragePercent >= 90,
+              "Identity coverage below 90%."
+            );
+
+            const profiles =
+              buildNflPerformanceProfiles(
+                identity.matched.map(
+                  item => ({
+                    ...item.record,
+                    playerId:
+                      item.catalogPlayerId,
+                  })
+                ),
+                period.season,
+                period.throughWeek
+              );
+
+            const index = new Map(
+              catalog.players.map(
+                player => [
+                  player.id,
+                  player,
+                ]
+              )
+            );
+
+            const players =
+              profiles.players.map(
+                profile => {
+                  const player =
+                    index.get(
+                      profile.playerId
+                    )!;
+
+                  return {
+                    ...profile,
+                    id: player.id,
+                    name: player.name,
+                    team: player.team,
+                    gsisId: player.gsisId,
+                    active: player.active,
+                    identityVerified: true,
+                    actualPointsPerGame:
+                      profile.seasonAverage,
+                    projectedPointsPerGame: null,
+                    projectionsVerified: false,
+                    grade: null,
+                  };
+                }
+              );
+
+            const snapshot = {
+              status: "experimental",
+              source: "nflverse",
+              season: period.season,
+              throughWeek:
+                period.throughWeek,
+              latestSourceWeek: latestWeek,
+              retrievedAt:
+                source.retrievedAt,
+              playerCount: players.length,
+              identityCoveragePercent:
+                identity.identityCoveragePercent,
+              players,
+              officialRulingsEnabled: false,
+            };
+
+            const validation =
+              validateStoredPerformance(
+                snapshot,
+                period.season,
+                period.throughWeek
+              );
+
+            assert.ok(
+              validation.valid,
+              validation.issues.join("; ")
+            );
+
+            console.log(
+              `PASS: ${players.length} validated performance profiles`
+            );
+
+            console.log(
+              "Position coverage:",
+              validation.positionCounts
+            );
+
+            const duplicate = {
+              ...snapshot,
+              players: [
+                ...players,
+                players[0],
+              ],
+              playerCount:
+                players.length + 1,
+            };
+
+            assert.equal(
+              validateStoredPerformance(
+                duplicate,
+                period.season,
+                period.throughWeek
+              ).valid,
+              false
+            );
+
+            assert.equal(
+              validateStoredPerformance(
+                {
+                  ...snapshot,
+                  officialRulingsEnabled: true,
+                },
+                period.season,
+                period.throughWeek
+              ).valid,
+              false
+            );
+
+            const stale =
+              validateStoredPerformance(
+                snapshot,
+                period.season,
+                period.throughWeek,
+                Date.parse(
+                  snapshot.retrievedAt
+                ) + 49 * 3600000
+              );
+
+            assert.ok(
+              stale.valid &&
+              stale.stale
+            );
+
+            console.log(
+              "PASS: Duplicate identity protection"
+            );
+
+            console.log(
+              "PASS: Official ruling protection"
+            );
+
+            console.log(
+              "PASS: Stale snapshot detection"
+            );
+
+            console.log(
+              "LIVE BLTI PERFORMANCE TEST PASSED"
+            );
+
+            console.log(
+              "No Yahoo requests or database writes."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-blti-live-performance-ci.ts
