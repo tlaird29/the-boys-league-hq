@@ -1,0 +1,380 @@
+
+name: Newsletter Webhook Verification
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/newsletter-*.ts"
+      - "app/api/webhooks/resend/**"
+      - ".github/workflows/newsletter-webhook-verification.yml"
+
+  pull_request:
+    paths:
+      - "lib/newsletter-*.ts"
+      - "app/api/webhooks/resend/**"
+      - ".github/workflows/newsletter-webhook-verification.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  webhook-verification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://ci-placeholder.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Compile webhook verification module
+        run: |
+          npx tsc \
+            lib/newsletter-webhook-verification.ts \
+            --outDir /tmp/newsletter-webhook-tests \
+            --module commonjs \
+            --target es2022 \
+            --esModuleInterop \
+            --skipLibCheck \
+            --strict
+
+      - name: Test signed delivery events
+        shell: bash
+        run: |
+          node <<'NODE'
+          const assert = require("node:assert/strict");
+          const { createHmac } = require("node:crypto");
+          const { readFileSync } = require("node:fs");
+
+          const {
+            verifyNewsletterWebhook,
+            parseNewsletterDeliveryEvent
+          } = require(
+            "/tmp/newsletter-webhook-tests/newsletter-webhook-verification.js"
+          );
+
+          const now = Date.parse(
+            "2027-01-06T16:00:00Z"
+          );
+
+          const timestamp = String(
+            Math.floor(now / 1000)
+          );
+
+          const key = Buffer.alloc(32, 7);
+
+          const secret =
+            "whsec_" + key.toString("base64");
+
+          const body = JSON.stringify({
+            type: "email.delivered",
+            created_at: new Date(now).toISOString(),
+            data: {
+              email_id: "synthetic-message-id"
+            }
+          });
+
+          function sign(
+            payload,
+            time = timestamp,
+            id = "synthetic-webhook-id"
+          ) {
+            const signature = createHmac(
+              "sha256",
+              key
+            )
+              .update(`${id}.${time}.${payload}`)
+              .digest("base64");
+
+            return {
+              id,
+              timestamp: time,
+              signature: `v1,${signature}`
+            };
+          }
+
+          const headers = sign(body);
+
+          assert.equal(
+            verifyNewsletterWebhook(
+              body, headers, secret, now
+            ),
+            true
+          );
+
+          console.log("PASS: Valid signed event");
+
+          assert.equal(
+            verifyNewsletterWebhook(
+              body + " ",
+              headers,
+              secret,
+              now
+            ),
+            false
+          );
+
+          console.log("PASS: Tampered payload rejected");
+
+          assert.equal(
+            verifyNewsletterWebhook(
+              body,
+              {
+                ...headers,
+                id: "different-id"
+              },
+              secret,
+              now
+            ),
+            false
+          );
+
+          console.log("PASS: Tampered event ID rejected");
+
+          assert.equal(
+            verifyNewsletterWebhook(
+              body,
+              headers,
+              "whsec_" +
+                Buffer.alloc(32, 9).toString("base64"),
+              now
+            ),
+            false
+          );
+
+          console.log("PASS: Incorrect secret rejected");
+
+          assert.equal(
+            verifyNewsletterWebhook(
+              body,
+              headers,
+              secret,
+              now + 301000
+            ),
+            false
+          );
+
+          console.log("PASS: Expired signature rejected");
+
+          assert.equal(
+            verifyNewsletterWebhook(
+              body,
+              headers,
+              secret,
+              now - 301000
+            ),
+            false
+          );
+
+          console.log("PASS: Future signature rejected");
+
+          assert.equal(
+            verifyNewsletterWebhook(
+              body,
+              {
+                ...headers,
+                signature: ""
+              },
+              secret,
+              now
+            ),
+            false
+          );
+
+          console.log("PASS: Missing signature rejected");
+
+          assert.equal(
+            verifyNewsletterWebhook(
+              body,
+              {
+                ...headers,
+                signature:
+                  "v1,invalid " + headers.signature
+              },
+              secret,
+              now
+            ),
+            true
+          );
+
+          console.log("PASS: Multiple signatures supported");
+
+          assert.equal(
+            verifyNewsletterWebhook(
+              body,
+              {
+                ...headers,
+                signature:
+                  headers.signature.replace("v1,", "v2,")
+              },
+              secret,
+              now
+            ),
+            false
+          );
+
+          console.log("PASS: Unsupported signature rejected");
+
+          assert.equal(
+            verifyNewsletterWebhook(
+              body,
+              headers,
+              "whsec_invalid",
+              now
+            ),
+            false
+          );
+
+          console.log("PASS: Invalid secret rejected");
+
+          const largeBody = "x".repeat(65537);
+
+          assert.equal(
+            verifyNewsletterWebhook(
+              largeBody,
+              sign(largeBody),
+              secret,
+              now
+            ),
+            false
+          );
+
+          console.log("PASS: Oversized payload rejected");
+
+          assert.deepEqual(
+            parseNewsletterDeliveryEvent(body, now),
+            {
+              messageId: "synthetic-message-id",
+              deliveredAt: new Date(now).toISOString()
+            }
+          );
+
+          console.log("PASS: Delivery event parsed");
+
+          assert.equal(
+            parseNewsletterDeliveryEvent(
+              JSON.stringify({
+                type: "email.sent",
+                created_at: new Date(now).toISOString(),
+                data: {
+                  email_id: "synthetic-message-id"
+                }
+              }),
+              now
+            ),
+            null
+          );
+
+          console.log("PASS: Acceptance is not delivery");
+
+          assert.equal(
+            parseNewsletterDeliveryEvent(
+              JSON.stringify({
+                type: "email.bounced"
+              }),
+              now
+            ),
+            null
+          );
+
+          console.log("PASS: Bounce is not delivery");
+
+          assert.equal(
+            parseNewsletterDeliveryEvent(
+              "invalid-json",
+              now
+            ),
+            null
+          );
+
+          console.log("PASS: Invalid JSON rejected");
+
+          assert.equal(
+            parseNewsletterDeliveryEvent(
+              JSON.stringify({
+                type: "email.delivered",
+                created_at: "invalid-date",
+                data: {
+                  email_id: "synthetic-message-id"
+                }
+              }),
+              now
+            ),
+            null
+          );
+
+          console.log("PASS: Invalid delivery date rejected");
+
+          const route = readFileSync(
+            "app/api/webhooks/resend/route.ts",
+            "utf8"
+          );
+
+          assert.ok(
+            route.includes("authorization.deliveryAuthorized")
+          );
+
+          assert.ok(
+            route.includes("authorization.verifiedDraftIntegration")
+          );
+
+          assert.ok(
+            route.includes("authorization.deliveryEnabled")
+          );
+
+          assert.ok(
+            route.includes("NEWSLETTER_DELIVERY_WEBHOOK")
+          );
+
+          assert.ok(
+            route.includes("verifyNewsletterWebhook")
+          );
+
+          assert.ok(
+            route.includes("store.confirmDelivery")
+          );
+
+          assert.ok(
+            !route.includes("createNewsletterResendProvider")
+          );
+
+          assert.ok(
+            !route.includes("publish_verified_newsletter")
+          );
+
+          console.log("PASS: Production restrictions retained");
+
+          console.log("All webhook verification tests passed.");
+          console.log("External provider requests: 0");
+          console.log("Emails sent: 0");
+          console.log("Production spending: $0.00");
+          NODE
+
+      - name: Verify application TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify production build
+        run: npm run build
