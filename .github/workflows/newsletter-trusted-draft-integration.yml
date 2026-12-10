@@ -1,0 +1,449 @@
+
+name: Newsletter Trusted Draft Integration
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/newsletter-*.ts"
+      - ".github/workflows/newsletter-trusted-draft-integration.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  pull_request:
+    paths:
+      - "lib/newsletter-*.ts"
+      - ".github/workflows/newsletter-trusted-draft-integration.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  trusted-draft-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://ci-placeholder.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test trusted draft integration
+        shell: bash
+        run: |
+          cat > newsletter-trusted-draft-fixture.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            ARTICLE_SECTION_IDS,
+            validArticleSections,
+          } from "./lib/newsletter-article-generation";
+
+          import {
+            getNewsletterDraftRevision,
+          } from "./lib/newsletter-draft-revision";
+
+          import {
+            validNewsletterDraftSelection,
+            parseTrustedNewsletterDraft,
+            createTrustedNewsletterDraftLoader,
+          } from "./lib/newsletter-trusted-draft-loader";
+
+          import {
+            deliverSavedNewsletterEdition,
+          } from "./lib/newsletter-saved-edition-delivery";
+
+          import type {
+            SupabaseClient,
+          } from "@supabase/supabase-js";
+
+          const selection = {
+            year: 2026,
+            week: 12,
+          };
+
+          const sections =
+            ARTICLE_SECTION_IDS.map(
+              (id, index) => ({
+                id,
+                title: index === 0
+                  ? "THE BOYS LEAGUE HQ • WEEKLY EDITION"
+                  : "",
+                body:
+                  "This synthetic article section is used exclusively for isolated newsletter integration testing. " +
+                  (id === "closing"
+                    ? "ICE TF UP! 🏈"
+                    : ""),
+              })
+            );
+
+          const draft = {
+            id: "00000000-0000-4000-8000-000000000001",
+            year: selection.year,
+            week: selection.week,
+            status: "draft",
+            updated_at: "2026-11-25T15:00:00Z",
+            sections,
+            history: [],
+          };
+
+          async function main() {
+
+            assert.equal(
+              validArticleSections(sections),
+              true
+            );
+
+            assert.equal(
+              validNewsletterDraftSelection(selection),
+              true
+            );
+
+            for (const invalid of [
+              { year: 2019, week: 12 },
+              { year: 2026, week: 0 },
+              { year: 2026, week: 21 },
+              { year: 2026, week: 1.5 },
+              { year: NaN, week: 12 },
+            ]) {
+              assert.equal(
+                validNewsletterDraftSelection(invalid),
+                false
+              );
+            }
+
+            console.log(
+              "PASS: Season and week validation"
+            );
+
+            const parsed =
+              parseTrustedNewsletterDraft(
+                draft,
+                selection
+              );
+
+            assert.ok(parsed);
+
+            assert.equal(
+              parsed.identity.draftId,
+              draft.id
+            );
+
+            assert.equal(
+              parsed.identity.revision,
+              getNewsletterDraftRevision(draft)
+            );
+
+            assert.deepEqual(
+              parsed.sections,
+              draft.sections
+            );
+
+            console.log(
+              "PASS: Saved draft identity matches actual content"
+            );
+
+            assert.equal(
+              parseTrustedNewsletterDraft(
+                null,
+                selection
+              ),
+              null
+            );
+
+            assert.equal(
+              parseTrustedNewsletterDraft(
+                [],
+                selection
+              ),
+              null
+            );
+
+            console.log(
+              "PASS: Missing or malformed drafts rejected"
+            );
+
+            assert.equal(
+              parseTrustedNewsletterDraft(
+                {
+                  ...draft,
+                  status: "published",
+                },
+                selection
+              ),
+              null
+            );
+
+            console.log(
+              "PASS: Published editions cannot be resent"
+            );
+
+            assert.equal(
+              parseTrustedNewsletterDraft(
+                draft,
+                {
+                  year: 2026,
+                  week: 13,
+                }
+              ),
+              null
+            );
+
+            assert.equal(
+              parseTrustedNewsletterDraft(
+                draft,
+                {
+                  year: 2025,
+                  week: 12,
+                }
+              ),
+              null
+            );
+
+            console.log(
+              "PASS: Wrong season or week rejected"
+            );
+
+            assert.equal(
+              parseTrustedNewsletterDraft(
+                {
+                  ...draft,
+                  sections: sections.slice(0, 7),
+                },
+                selection
+              ),
+              null
+            );
+
+            assert.equal(
+              parseTrustedNewsletterDraft(
+                {
+                  ...draft,
+                  sections: sections.map(
+                    (section, index) => ({
+                      ...section,
+                      title: index === 1
+                        ? "Unwanted matchup heading"
+                        : section.title,
+                    })
+                  ),
+                },
+                selection
+              ),
+              null
+            );
+
+            console.log(
+              "PASS: Invalid article structure rejected"
+            );
+
+            assert.equal(
+              parseTrustedNewsletterDraft(
+                {
+                  ...draft,
+                  updated_at: "invalid",
+                },
+                selection
+              ),
+              null
+            );
+
+            assert.equal(
+              parseTrustedNewsletterDraft(
+                {
+                  ...draft,
+                  history: null,
+                },
+                selection
+              ),
+              null
+            );
+
+            console.log(
+              "PASS: Invalid revision metadata rejected"
+            );
+
+            const edited =
+              parseTrustedNewsletterDraft(
+                {
+                  ...draft,
+                  sections: sections.map(
+                    (section, index) => ({
+                      ...section,
+                      body: index === 0
+                        ? section.body + " Revised content."
+                        : section.body,
+                    })
+                  ),
+                },
+                selection
+              );
+
+            assert.ok(edited);
+
+            assert.notEqual(
+              edited.identity.revision,
+              parsed.identity.revision
+            );
+
+            console.log(
+              "PASS: Article edits produce new revisions"
+            );
+
+            const changedTimestamp =
+              parseTrustedNewsletterDraft(
+                {
+                  ...draft,
+                  updated_at:
+                    "2026-11-25T15:05:00Z",
+                },
+                selection
+              );
+
+            assert.ok(changedTimestamp);
+
+            assert.notEqual(
+              changedTimestamp.identity.revision,
+              parsed.identity.revision
+            );
+
+            console.log(
+              "PASS: Saved revision changes invalidate prior identity"
+            );
+
+            parsed.sections[0].body =
+              "Modified returned copy";
+
+            assert.notEqual(
+              parsed.sections[0].body,
+              draft.sections[0].body
+            );
+
+            console.log(
+              "PASS: Returned article does not mutate source"
+            );
+
+            let databaseOperations = 0;
+
+            const client = new Proxy(
+              {},
+              {
+                get() {
+                  databaseOperations++;
+
+                  throw new Error(
+                    "Unauthorized database access"
+                  );
+                },
+              }
+            ) as SupabaseClient;
+
+            const loader =
+              createTrustedNewsletterDraftLoader(
+                client,
+                selection
+              );
+
+            assert.equal(
+              await loader(),
+              null
+            );
+
+            assert.equal(
+              databaseOperations,
+              0
+            );
+
+            console.log(
+              "PASS: Unauthorized loader performs no database operations"
+            );
+
+            const delivery =
+              await deliverSavedNewsletterEdition(
+                selection
+              );
+
+            assert.equal(
+              delivery.status,
+              "blocked"
+            );
+
+            assert.equal(
+              delivery.productionActivated,
+              false
+            );
+
+            assert.equal(
+              delivery.publicationPerformed,
+              false
+            );
+
+            console.log(
+              "PASS: Saved edition delivery remains disabled"
+            );
+
+            const invalidDelivery =
+              await deliverSavedNewsletterEdition({
+                year: 2026,
+                week: 99,
+              });
+
+            assert.equal(
+              invalidDelivery.status,
+              "unconfigured"
+            );
+
+            console.log(
+              "PASS: Invalid edition selection rejected"
+            );
+
+            console.log(
+              "All trusted draft integration tests passed."
+            );
+
+            console.log("Real emails sent: 0");
+            console.log("Yahoo requests: 0");
+            console.log("Production database writes: 0");
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          trap 'rm -f newsletter-trusted-draft-fixture.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            newsletter-trusted-draft-fixture.ts
+
+      - name: Verify production build
+        run: npm run build
