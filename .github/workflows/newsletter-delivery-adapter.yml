@@ -1,20 +1,24 @@
 
 name: Newsletter Delivery Adapter
 
-on:
+"on":
   push:
     branches:
       - main
     paths:
       - "lib/newsletter-*.ts"
       - ".github/workflows/newsletter-delivery-adapter.yml"
+      - "package.json"
+      - "package-lock.json"
 
   pull_request:
     paths:
       - "lib/newsletter-*.ts"
       - ".github/workflows/newsletter-delivery-adapter.yml"
+      - "package.json"
+      - "package-lock.json"
 
-  workflow_dispatch:
+  workflow_dispatch: {}
 
 permissions:
   contents: read
@@ -68,9 +72,15 @@ jobs:
             NewsletterExecutionRecord,
           } from "./lib/newsletter-execution-store";
 
-          import type {
-            ArticleSection,
+          import {
+            ARTICLE_SECTION_IDS,
+            validArticleSections,
+            type ArticleSection,
           } from "./lib/newsletter-article-generation";
+
+          import {
+            buildNewsletterApprovalEmail,
+          } from "./lib/newsletter-approval-email";
 
           import {
             getNewsletterDeliveryServiceReadiness,
@@ -84,30 +94,20 @@ jobs:
             revision: "a".repeat(64),
           };
 
-          const sectionIds = [
-            "intro",
-            "matchup1",
-            "matchup2",
-            "matchup3",
-            "matchup4",
-            "matchup5",
-            "awards",
-            "closing",
-          ];
-
-          const sections = sectionIds.map(
-            (id, index) => ({
-              id,
-              title: index === 0
-                ? "THE BOYS LEAGUE HQ • WEEKLY EDITION"
-                : "",
-              body:
-                "This synthetic article section exists only to verify the isolated newsletter delivery workflow. " +
-                (id === "closing"
-                  ? "ICE TF UP! 🏈"
-                  : ""),
-            })
-          ) as unknown as ArticleSection[];
+          const sections: ArticleSection[] =
+            ARTICLE_SECTION_IDS.map(
+              (id, index) => ({
+                id,
+                title: index === 0
+                  ? "THE BOYS LEAGUE HQ • WEEKLY EDITION"
+                  : "",
+                body:
+                  "This synthetic article section exists only to verify the isolated newsletter delivery workflow. " +
+                  (id === "closing"
+                    ? "ICE TF UP! 🏈"
+                    : ""),
+              })
+            );
 
           function fixture() {
 
@@ -192,6 +192,7 @@ jobs:
                 },
 
                 markUncertain: async () => {
+
                   record.delivery_status = "uncertain";
 
                   return { status: "recorded" };
@@ -227,6 +228,55 @@ jobs:
 
           async function main() {
 
+            assert.equal(
+              validArticleSections(sections),
+              true,
+              "Synthetic article must satisfy production validation"
+            );
+
+            const email =
+              buildNewsletterApprovalEmail(
+                identity,
+                sections
+              );
+
+            assert.equal(
+              email.idempotencyKey,
+              newsletterDeliveryKey(identity)
+            );
+
+            assert.ok(
+              email.html.includes(
+                "REVIEW NEWSLETTER"
+              )
+            );
+
+            assert.ok(
+              email.text.includes(
+                "ICE TF UP! 🏈"
+              )
+            );
+
+            console.log(
+              "PASS: Synthetic article and approval email validated"
+            );
+
+            assert.equal(
+              validArticleSections(
+                sections.map((section, index) => ({
+                  ...section,
+                  id: index === 1
+                    ? "matchup1"
+                    : section.id,
+                }))
+              ),
+              false
+            );
+
+            console.log(
+              "PASS: Incorrect article section IDs rejected"
+            );
+
             {
               const f = fixture();
 
@@ -256,7 +306,11 @@ jobs:
                 await executeNewsletterDelivery(f.input);
 
               assert.equal(result.status, "blocked");
-              assert.equal(f.counters().sends, 0);
+
+              assert.deepEqual(
+                f.counters(),
+                { loads: 0, sends: 0, claims: 0 }
+              );
 
               console.log(
                 "PASS: Disabled execution remains blocked"
@@ -274,7 +328,9 @@ jobs:
               assert.equal(result.status, "no-candidate");
               assert.equal(f.counters().sends, 0);
 
-              console.log("PASS: Missing draft is not sent");
+              console.log(
+                "PASS: Missing draft is not sent"
+              );
             }
 
             {
@@ -304,6 +360,7 @@ jobs:
 
               assert.equal(result.status, "ineligible");
               assert.equal(f.counters().sends, 0);
+              assert.equal(f.counters().claims, 0);
 
               console.log(
                 "PASS: Unfinalized scoring is rejected"
@@ -320,9 +377,30 @@ jobs:
 
               assert.equal(result.status, "ineligible");
               assert.equal(f.counters().sends, 0);
+              assert.equal(f.counters().claims, 0);
 
               console.log(
-                "PASS: Invalid article is rejected"
+                "PASS: Invalid article evidence is rejected"
+              );
+            }
+
+            {
+              const f = fixture();
+
+              f.input.loadDraft = async () => ({
+                identity: { ...identity },
+                sections: sections.slice(0, 7),
+              });
+
+              const result =
+                await executeNewsletterDelivery(f.input);
+
+              assert.equal(result.status, "failed");
+              assert.equal(f.counters().sends, 0);
+              assert.equal(f.counters().claims, 0);
+
+              console.log(
+                "PASS: Malformed article cannot reach provider"
               );
             }
 
@@ -332,7 +410,16 @@ jobs:
               const result =
                 await executeNewsletterDelivery(f.input);
 
-              assert.equal(result.status, "accepted");
+              assert.equal(
+                result.status,
+                "accepted",
+                JSON.stringify({
+                  result,
+                  counters: f.counters(),
+                  record: f.record,
+                })
+              );
+
               assert.equal(result.providerRequests, 1);
               assert.equal(result.emailsAccepted, 1);
               assert.equal(result.receiptRecorded, true);
@@ -504,6 +591,7 @@ jobs:
 
               assert.equal(result.status, "blocked");
               assert.equal(loaderCalls, 0);
+
               assert.equal(
                 result.publicationPerformed,
                 false
