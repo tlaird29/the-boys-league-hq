@@ -7,11 +7,15 @@ import type {
 } from "./blti-sleeper-player-source";
 
 export const BLTI_CROSSWALK_SOURCE = {
-  name: "nflverse-player-identities",
+  name: "dynastyprocess-player-identities",
   url:
-    "https://github.com/nflverse/" +
-    "nflverse-data/releases/download/" +
-    "players/players.csv",
+    "https://raw.githubusercontent.com/" +
+    "dynastyprocess/data/master/files/" +
+    "db_playerids.csv",
+  attribution:
+    "Player identity mappings provided by DynastyProcess.",
+  attributionUrl:
+    "https://github.com/dynastyprocess/data",
   maximumBytes: 30 * 1024 * 1024,
   timeoutMs: 30000,
   officialRulingsEnabled: false,
@@ -29,12 +33,31 @@ function cleanId(
 
   if (
     !cleaned ||
-    ["NA", "NaN", "null"].includes(cleaned)
+    ["na", "nan", "null", "none"]
+      .includes(cleaned.toLowerCase())
   ) {
     return null;
   }
 
   return cleaned;
+}
+
+function normalizeSleeperId(
+  value: string | undefined
+) {
+  const cleaned = cleanId(value);
+
+  if (!cleaned) return null;
+
+  if (/^\d+$/.test(cleaned)) {
+    return cleaned;
+  }
+
+  if (/^\d+\.0+$/.test(cleaned)) {
+    return cleaned.split(".")[0];
+  }
+
+  return null;
 }
 
 export function parsePlayerCrosswalk(
@@ -49,8 +72,18 @@ export function parsePlayerCrosswalk(
   }
 
   const headers = rows[0].map(
-    header => header.trim()
+    header =>
+      header.trim().toLowerCase()
   );
+
+  if (
+    new Set(headers).size !==
+    headers.length
+  ) {
+    throw new Error(
+      "Duplicate crosswalk columns."
+    );
+  }
 
   const gsisIndex =
     headers.indexOf("gsis_id");
@@ -77,13 +110,14 @@ export function parsePlayerCrosswalk(
       cleanId(row[gsisIndex]);
 
     const sleeperId =
-      cleanId(row[sleeperIndex]);
+      normalizeSleeperId(
+        row[sleeperIndex]
+      );
 
     if (
       !gsisId ||
       !sleeperId ||
-      !/^\d{2}-\d{7}$/.test(gsisId) ||
-      !/^\d+$/.test(sleeperId)
+      !/^\d{2}-\d{7}$/.test(gsisId)
     ) {
       continue;
     }
@@ -221,6 +255,10 @@ export async function loadPlayerCrosswalk(
       method: "GET",
       cache: "no-store",
       redirect: "follow",
+      headers: {
+        Accept:
+          "text/csv,text/plain,application/octet-stream",
+      },
       signal: AbortSignal.timeout(
         BLTI_CROSSWALK_SOURCE.timeoutMs
       ),
@@ -239,6 +277,7 @@ export async function loadPlayerCrosswalk(
   if (
     finalUrl.protocol !== "https:" ||
     ![
+      "raw.githubusercontent.com",
       "github.com",
       "release-assets.githubusercontent.com",
       "objects.githubusercontent.com",
@@ -246,6 +285,21 @@ export async function loadPlayerCrosswalk(
   ) {
     throw new Error(
       "Unexpected crosswalk source host."
+    );
+  }
+
+  const contentLength = Number(
+    response.headers.get(
+      "content-length"
+    ) ?? 0
+  );
+
+  if (
+    contentLength >
+    BLTI_CROSSWALK_SOURCE.maximumBytes
+  ) {
+    throw new Error(
+      "Crosswalk exceeds size limit."
     );
   }
 
@@ -306,9 +360,19 @@ export async function loadPlayerCrosswalk(
       chunks.join("")
     );
 
+  if (entries.length < 1000) {
+    throw new Error(
+      `Insufficient crosswalk coverage: ${entries.length} entries.`
+    );
+  }
+
   return {
     source:
       BLTI_CROSSWALK_SOURCE.name,
+    attribution:
+      BLTI_CROSSWALK_SOURCE.attribution,
+    attributionUrl:
+      BLTI_CROSSWALK_SOURCE.attributionUrl,
     retrievedAt:
       new Date().toISOString(),
     entryCount: entries.length,
