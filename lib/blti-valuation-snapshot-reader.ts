@@ -1,0 +1,114 @@
+import "server-only";
+
+import {
+  createClient,
+} from "@supabase/supabase-js";
+
+import {
+  validateBltiValuationSnapshot,
+} from "./blti-valuation-snapshot-validation";
+
+export async function readBltiValuationSnapshot() {
+  const unavailable = (
+    reason: string
+  ) => ({
+    status: "unavailable" as const,
+    reason,
+    players: [],
+    officialRulingsEnabled: false,
+  });
+
+  const url =
+    process.env.NEXT_PUBLIC_SUPABASE_URL;
+
+  const key =
+    process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  if (!url || !key) {
+    return unavailable(
+      "Database configuration unavailable."
+    );
+  }
+
+  try {
+    const client = createClient(
+      url,
+      key,
+      {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false,
+        },
+      }
+    );
+
+    const {
+      data,
+      error,
+    } = await client
+      .from("blti_experimental_valuations")
+      .select(
+        "season,through_week,calculated_at,player_count,valued_player_count,payload"
+      )
+      .eq("source", "blti")
+      .maybeSingle();
+
+    if (error || !data) {
+      return unavailable(
+        "Stored BLTI valuations unavailable."
+      );
+    }
+
+    const validation =
+      validateBltiValuationSnapshot(
+        data.payload
+      );
+
+    if (!validation.valid) {
+      return unavailable(
+        validation.reason
+      );
+    }
+
+    if (
+      validation.season !== data.season ||
+      validation.throughWeek !== data.through_week ||
+      validation.playerCount !== data.player_count ||
+      validation.valuedPlayerCount !==
+        data.valued_player_count ||
+      Date.parse(validation.calculatedAt) !==
+        Date.parse(data.calculated_at)
+    ) {
+      return unavailable(
+        "Snapshot metadata mismatch."
+      );
+    }
+
+    if (validation.stale) {
+      return unavailable(
+        "Stored BLTI valuations require refreshing."
+      );
+    }
+
+    return {
+      ...validation.payload,
+      status: "experimental" as const,
+      ageHours: validation.ageHours,
+      deliverySource: "stored-snapshot",
+      automaticRefreshEnabled: true,
+      officialRulingsEnabled: false,
+    };
+
+  } catch (error) {
+    console.error(
+      "[BLTI Snapshot Reader]",
+      error instanceof Error
+        ? error.message
+        : "Unknown error"
+    );
+
+    return unavailable(
+      "Unable to read stored BLTI valuations."
+    );
+  }
+}

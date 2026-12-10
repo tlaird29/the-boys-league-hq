@@ -1,0 +1,183 @@
+name: BLTI Valuation Snapshot Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-valuation-snapshot*.ts"
+      - "app/api/trade-hub/experimental/**"
+      - "app/api/cron/blti-valuations/**"
+      - ".github/workflows/blti-valuation-snapshot-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  snapshot-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Test snapshot protection
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-snapshot-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            validateBltiValuationSnapshot,
+          } from "../lib/blti-valuation-snapshot-validation";
+
+          const now = Date.now();
+
+          const players = Array.from(
+            { length: 100 },
+            (_, i) => ({
+              id: `player-${i}`,
+              name: `Player ${i}`,
+              position: "RB",
+              grade: 99 - i * 0.5,
+              officialRulingsEnabled: false,
+            })
+          );
+
+          const snapshot = {
+            status: "experimental",
+            season: 2026,
+            throughWeek: 13,
+            calculatedAt:
+              new Date(now).toISOString(),
+            playerCount: 100,
+            valuedPlayerCount: 100,
+            historicalCalibrationVerified: false,
+            projectionsVerified: false,
+            officialRulingsEnabled: false,
+            players,
+          };
+
+          const valid =
+            validateBltiValuationSnapshot(
+              snapshot,
+              now
+            );
+
+          assert.equal(valid.valid, true);
+
+          if (valid.valid) {
+            assert.equal(valid.stale, false);
+            assert.equal(valid.valuedPlayerCount, 100);
+          }
+
+          const stale =
+            validateBltiValuationSnapshot(
+              snapshot,
+              now + 49 * 3600000
+            );
+
+          assert.equal(stale.valid, true);
+
+          if (stale.valid) {
+            assert.equal(stale.stale, true);
+          }
+
+          assert.equal(
+            validateBltiValuationSnapshot({
+              ...snapshot,
+              officialRulingsEnabled: true,
+            }, now).valid,
+            false
+          );
+
+          assert.equal(
+            validateBltiValuationSnapshot({
+              ...snapshot,
+              valuedPlayerCount: 99,
+            }, now).valid,
+            false
+          );
+
+          assert.equal(
+            validateBltiValuationSnapshot({
+              ...snapshot,
+              players: [
+                ...players.slice(0, 99),
+                players[0],
+              ],
+            }, now).valid,
+            false
+          );
+
+          assert.equal(
+            validateBltiValuationSnapshot({
+              ...snapshot,
+              players: [
+                {
+                  ...players[0],
+                  grade: 120,
+                },
+                ...players.slice(1),
+              ],
+            }, now).valid,
+            false
+          );
+
+          assert.equal(
+            validateBltiValuationSnapshot({
+              ...snapshot,
+              calculatedAt:
+                new Date(now + 60000)
+                  .toISOString(),
+            }, now).valid,
+            false
+          );
+
+          console.log(
+            "PASS: Valid snapshot"
+          );
+
+          console.log(
+            "PASS: Stale snapshot detection"
+          );
+
+          console.log(
+            "PASS: Duplicate identity rejection"
+          );
+
+          console.log(
+            "PASS: Invalid grade rejection"
+          );
+
+          console.log(
+            "PASS: Coverage validation"
+          );
+
+          console.log(
+            "PASS: Official ruling protection"
+          );
+
+          console.log(
+            "BLTI SNAPSHOT TEST PASSED"
+          );
+          TS
+
+          npx --yes tsx@4.19.3 scripts/test-blti-snapshot-ci.ts

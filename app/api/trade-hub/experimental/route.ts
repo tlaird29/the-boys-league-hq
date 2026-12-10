@@ -1,4 +1,10 @@
-import { NextResponse } from "next/server";
+import {
+  NextResponse,
+} from "next/server";
+
+import {
+  readBltiValuationSnapshot,
+} from "../../../../lib/blti-valuation-snapshot-reader";
 
 import {
   loadExperimentalBltiCatalog,
@@ -9,27 +15,44 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 120;
 
 export async function GET() {
-  const catalog =
+  const headers = {
+    "Cache-Control": "no-store",
+  };
+
+  const stored =
+    await readBltiValuationSnapshot();
+
+  if (stored.status === "experimental") {
+    return NextResponse.json(
+      stored,
+      { headers }
+    );
+  }
+
+  const live =
     await loadExperimentalBltiCatalog();
 
-  if (catalog.status !== "experimental") {
+  if (live.status !== "experimental") {
     return NextResponse.json(
-      catalog,
+      {
+        ...live,
+        storedSnapshotAvailable: false,
+        officialRulingsEnabled: false,
+      },
       {
         status: 503,
-        headers: {
-          "Cache-Control": "no-store",
-        },
+        headers,
       }
     );
   }
 
   return NextResponse.json(
-    catalog,
     {
-      headers: {
-        "Cache-Control": "no-store",
-      },
-    }
+      ...live,
+      deliverySource: "live-fallback",
+      storedSnapshotAvailable: false,
+      officialRulingsEnabled: false,
+    },
+    { headers }
   );
 }
