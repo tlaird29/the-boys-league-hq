@@ -6,13 +6,8 @@ import {
   readBltiValuationSnapshot,
 } from "../../../../lib/blti-valuation-snapshot-reader";
 
-import {
-  loadExperimentalBltiCatalog,
-} from "../../../../lib/blti-experimental-valuation-service";
-
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 120;
 
 export async function GET() {
   const headers = {
@@ -22,21 +17,13 @@ export async function GET() {
   const stored =
     await readBltiValuationSnapshot();
 
-  if (stored.status === "experimental") {
-    return NextResponse.json(
-      stored,
-      { headers }
-    );
-  }
-
-  const live =
-    await loadExperimentalBltiCatalog();
-
-  if (live.status !== "experimental") {
+  if (stored.status !== "experimental") {
     return NextResponse.json(
       {
-        ...live,
-        storedSnapshotAvailable: false,
+        status: "unavailable",
+        reason:
+          "Stored BLTI grades are unavailable or require refreshing.",
+        players: [],
         officialRulingsEnabled: false,
       },
       {
@@ -46,11 +33,56 @@ export async function GET() {
     );
   }
 
+  const data =
+    stored as Record<string, unknown>;
+
+  if (!Array.isArray(data.players)) {
+    return NextResponse.json(
+      {
+        status: "unavailable",
+        reason: "Invalid valuation catalog.",
+        players: [],
+        officialRulingsEnabled: false,
+      },
+      {
+        status: 503,
+        headers,
+      }
+    );
+  }
+
+  const players = data.players.map(
+    (player: Record<string, unknown>) => ({
+      id: player.id,
+      name: player.name,
+      position: player.position,
+      team: player.team,
+      grade: player.grade,
+      positionalRank: player.positionalRank,
+      overallRank: player.overallRank,
+      estimatedPointsPerGame:
+        player.estimatedPointsPerGame,
+      externalSourceCount:
+        player.externalSourceCount,
+      availability: player.availability,
+      injuryStatus: player.injuryStatus,
+      officialRulingsEnabled: false,
+    })
+  );
+
   return NextResponse.json(
     {
-      ...live,
-      deliverySource: "live-fallback",
-      storedSnapshotAvailable: false,
+      status: "experimental",
+      season: data.season,
+      throughWeek: data.throughWeek,
+      calculatedAt: data.calculatedAt,
+      playerCount: data.playerCount,
+      valuedPlayerCount:
+        data.valuedPlayerCount,
+      deliverySource: "stored-snapshot",
+      players,
+      historicalCalibrationVerified: false,
+      projectionsVerified: false,
       officialRulingsEnabled: false,
     },
     { headers }

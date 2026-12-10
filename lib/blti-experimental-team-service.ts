@@ -5,10 +5,6 @@ import {
 } from "./blti-valuation-snapshot-reader";
 
 import {
-  loadExperimentalBltiCatalog,
-} from "./blti-experimental-valuation-service";
-
-import {
   evaluateExperimentalTeamTrade,
   type ExperimentalTeam,
 } from "./blti-experimental-team-trade";
@@ -104,17 +100,12 @@ export async function evaluateExperimentalTeamRequest(
     officialRulingsEnabled: false,
   });
 
-  const stored =
-    await readBltiValuationSnapshot();
-
   const catalog =
-    stored.status === "experimental"
-      ? stored
-      : await loadExperimentalBltiCatalog();
+    await readBltiValuationSnapshot();
 
   if (catalog.status !== "experimental") {
     return unavailable(
-      "Current BLTI valuations unavailable."
+      "Stored BLTI valuations are unavailable or require refreshing."
     );
   }
 
@@ -162,10 +153,17 @@ export async function evaluateExperimentalTeamRequest(
 
   return {
     ...result,
+
     suggestions,
+
+    deliverySource: "stored-snapshot",
+
     rosterSource: "user-supplied",
+
     rosterOwnershipVerified: false,
+
     historicalCalibrationVerified: false,
+
     officialRulingsEnabled: false,
   };
 }

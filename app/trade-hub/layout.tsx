@@ -67,6 +67,13 @@ export default function TradeHubLayout({
               NFL PLAYER DATABASE
             </Link>
 
+            <Link
+              href="/trade-hub/teams"
+              style={linkStyle}
+            >
+              TEAM TRADE LAB
+            </Link>
+
             <a
               href="#blti-dashboard"
               style={linkStyle}
@@ -89,11 +96,13 @@ export default function TradeHubLayout({
           <strong>PRE-PRODUCTION MODE:</strong>
           {" "}
           Official trade rulings remain disabled.
-          The public evaluator requires verified
+          The primary team evaluator requires verified
           current-season valuations and league
           roster information. The standalone NFL
-          player database does not require Yahoo
-          connectivity.
+          player database and experimental Team
+          Trade Lab do not require Yahoo connectivity.
+          Team Trade Lab rosters are manually assigned
+          and are not verified league rosters.
         </div>
       </nav>
 
