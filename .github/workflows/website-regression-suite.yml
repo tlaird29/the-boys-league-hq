@@ -1,0 +1,111 @@
+
+name: Website Regression Suite
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "lib/**"
+      - "scripts/test-record-book-consolidation.ts"
+      - "scripts/test-commissioner-support-regression.ts"
+      - "scripts/test-website-final-integration.ts"
+      - ".github/workflows/website-regression-suite.yml"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - "vercel.json"
+
+  pull_request:
+    paths:
+      - "app/**"
+      - "lib/**"
+      - "scripts/test-record-book-consolidation.ts"
+      - "scripts/test-commissioner-support-regression.ts"
+      - "scripts/test-website-final-integration.ts"
+      - ".github/workflows/website-regression-suite.yml"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - "vercel.json"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: Website regression and production build
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 20
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://ci-placeholder.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install project dependencies
+        shell: bash
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test Record Book consolidation
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-record-book-consolidation.ts
+
+      - name: Test commissioner support and navigation
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-commissioner-support-regression.ts
+
+      - name: Run existing website integration tests
+        env:
+          NODE_OPTIONS: "--conditions=react-server"
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-website-final-integration.ts
+
+      - name: Verify production build
+        run: npm run build
+
+      - name: Record verification summary
+        if: success()
+        run: |
+          {
+            echo "## Website Regression Suite"
+            echo ""
+            echo "- TypeScript compilation: Passed"
+            echo "- Record Book regression tests: Passed"
+            echo "- Commissioner support tests: Passed"
+            echo "- Website integration tests: Passed"
+            echo "- Production build: Passed"
+            echo ""
+            echo "Tests use synthetic fixtures and isolated configuration."
+            echo "Live provider integration and authenticated browser testing remain separate."
+          } >> "$GITHUB_STEP_SUMMARY"

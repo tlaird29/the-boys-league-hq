@@ -1,0 +1,311 @@
+
+import assert from "node:assert/strict";
+
+import {
+  existsSync,
+  readFileSync,
+} from "node:fs";
+
+import {
+  ACTIVATION_GUIDES,
+  TROUBLESHOOTING_ISSUES,
+  findTroubleshootingIssues,
+} from "../lib/commissioner-support";
+
+import {
+  WEBSITE_NAVIGATION,
+  COMMISSIONER_SECTIONS,
+} from "../lib/website-directory";
+
+let passed = 0;
+
+function test(name: string, run: () => void) {
+  run();
+  passed++;
+  console.log(`PASS: ${name}`);
+}
+
+function source(path: string) {
+  assert.ok(
+    existsSync(path),
+    `Missing required file: ${path}`
+  );
+
+  return readFileSync(path, "utf8");
+}
+
+function verifyLink(href: string) {
+  assert.ok(href.trim());
+
+  if (href.startsWith("https://")) {
+    const url = new URL(href);
+
+    assert.equal(url.protocol, "https:");
+    assert.ok(url.hostname);
+    assert.equal(url.username, "");
+    assert.equal(url.password, "");
+
+    return;
+  }
+
+  assert.ok(
+    href.startsWith("/") &&
+      !href.startsWith("//"),
+    `Invalid internal link: ${href}`
+  );
+
+  const url = new URL(
+    href,
+    "https://example.invalid"
+  );
+
+  const path = url.pathname.replace(/\/$/, "");
+
+  assert.ok(
+    !path.includes(".."),
+    `Invalid route path: ${href}`
+  );
+
+  const base = `app${path}`;
+
+  const candidates = [
+    `${base}/page.tsx`,
+    `${base}/page.ts`,
+    `${base}/route.ts`,
+    `${base}/route.js`,
+  ];
+
+  assert.ok(
+    candidates.some(file => existsSync(file)),
+    `Missing internal route: ${href}`
+  );
+}
+
+test("Public navigation destinations exist", () => {
+  for (const link of WEBSITE_NAVIGATION) {
+    verifyLink(link.href);
+  }
+});
+
+test("Commissioner navigation destinations exist", () => {
+  for (const section of COMMISSIONER_SECTIONS) {
+    for (const link of section.links) {
+      verifyLink(link.href);
+    }
+  }
+});
+
+test("Every activation guide has working route references", () => {
+  for (const guide of Object.values(
+    ACTIVATION_GUIDES
+  )) {
+    for (const link of guide.links) {
+      verifyLink(link.href);
+    }
+  }
+});
+
+test("Every troubleshooting topic has working route references", () => {
+  for (const issue of TROUBLESHOOTING_ISSUES) {
+    for (const link of issue.links) {
+      verifyLink(link.href);
+    }
+  }
+});
+
+test("Activation categories identify responsible parties", () => {
+  for (const guide of Object.values(
+    ACTIVATION_GUIDES
+  )) {
+    assert.ok(guide.owner.trim());
+    assert.ok(guide.action.trim());
+    assert.ok(guide.verification.trim());
+    assert.ok(guide.links.length > 0);
+  }
+});
+
+test("Troubleshooting topics have unique identifiers", () => {
+  const ids = TROUBLESHOOTING_ISSUES.map(
+    issue => issue.id
+  );
+
+  assert.equal(
+    new Set(ids).size,
+    ids.length
+  );
+});
+
+test("Every troubleshooting topic has an activation category", () => {
+  for (const issue of TROUBLESHOOTING_ISSUES) {
+    assert.ok(
+      Object.hasOwn(
+        ACTIVATION_GUIDES,
+        issue.category
+      )
+    );
+  }
+});
+
+test("Every problem includes actionable instructions", () => {
+  for (const issue of TROUBLESHOOTING_ISSUES) {
+    assert.ok(issue.title.trim());
+    assert.ok(issue.possibleCauses.length > 0);
+    assert.ok(issue.steps.length > 0);
+    assert.ok(issue.verification.trim());
+    assert.ok(issue.escalation.trim());
+  }
+});
+
+test("Empty search returns all topics", () => {
+  assert.equal(
+    findTroubleshootingIssues("").length,
+    TROUBLESHOOTING_ISSUES.length
+  );
+
+  assert.equal(
+    findTroubleshootingIssues("   ").length,
+    TROUBLESHOOTING_ISSUES.length
+  );
+});
+
+test("Search is case insensitive", () => {
+  assert.deepEqual(
+    findTroubleshootingIssues("YAHOO"),
+    findTroubleshootingIssues("yahoo")
+  );
+});
+
+test("Search handles extra whitespace", () => {
+  assert.deepEqual(
+    findTroubleshootingIssues(" approval   email "),
+    findTroubleshootingIssues("approval email")
+  );
+});
+
+test("Search locates common commissioner problems", () => {
+  const cases = [
+    ["Yahoo disconnected", "yahoo"],
+    ["historical statistics", "records"],
+    ["weekly newsletter", "newsletter"],
+    ["approval email", "email"],
+    ["player values", "trade"],
+    ["annual awards", "awards"],
+    ["recap video", "video"],
+    ["deployment failed", "deployment"],
+    ["wrong fantasy season", "rollover"],
+  ];
+
+  for (const [query, expected] of cases) {
+    assert.ok(
+      findTroubleshootingIssues(query)
+        .some(issue => issue.id === expected),
+      `Search failed: ${query}`
+    );
+  }
+});
+
+test("Unknown searches do not return unrelated topics", () => {
+  assert.equal(
+    findTroubleshootingIssues(
+      "unmatched-fixture-987654321"
+    ).length,
+    0
+  );
+});
+
+const protectedPages = [
+  "app/commissioner/page.tsx",
+  "app/commissioner/production-audit/page.tsx",
+  "app/commissioner/system/page.tsx",
+  "app/commissioner/automation/page.tsx",
+];
+
+test("Commissioner pages retain authentication checks", () => {
+  for (const path of protectedPages) {
+    const page = source(path);
+
+    assert.ok(
+      page.includes("await commissioner()"),
+      `Missing authentication: ${path}`
+    );
+
+    assert.ok(
+      page.includes("if (!user)"),
+      `Missing unauthorized guard: ${path}`
+    );
+
+    assert.ok(
+      page.includes("COMMISSIONER SIGN IN REQUIRED"),
+      `Missing sign-in requirement: ${path}`
+    );
+  }
+});
+
+test("Activation requirements remain grouped", () => {
+  const page = source(
+    "app/commissioner/production-audit/page.tsx"
+  );
+
+  assert.ok(page.includes("ACTIVATION CENTER"));
+  assert.ok(page.includes("audit.groups.map"));
+  assert.ok(page.includes("group.requirements.map"));
+  assert.ok(page.includes("audit.authorizationFlags"));
+  assert.ok(page.includes("audit.restrictions"));
+  assert.ok(page.includes("LIVE ACTIVATION BLOCKED"));
+});
+
+test("Troubleshooting retains advanced diagnostics", () => {
+  const page = source(
+    "app/commissioner/system/page.tsx"
+  );
+
+  for (const required of [
+    "TROUBLESHOOTING CENTER",
+    "ADVANCED DIAGNOSTICS",
+    "getFinalProductionAudit()",
+    "getDocumentaryCoordinatorStatus()",
+    "assessBltiProductionReadiness()",
+    'method="get"',
+  ]) {
+    assert.ok(
+      page.includes(required),
+      `Missing troubleshooting feature: ${required}`
+    );
+  }
+});
+
+test("Support interface does not initiate production operations", () => {
+  for (const path of [
+    "app/commissioner/system/page.tsx",
+    "app/commissioner/production-audit/page.tsx",
+  ]) {
+    const page = source(path);
+
+    assert.ok(!page.includes('"use server"'));
+    assert.ok(!page.includes("fetch("));
+    assert.ok(!page.includes(".insert("));
+    assert.ok(!page.includes(".update("));
+    assert.ok(!page.includes(".delete("));
+    assert.ok(!page.includes('method="post"'));
+  }
+});
+
+test("Support interface retains mobile and keyboard styling", () => {
+  const css = source(
+    "app/commissioner/support.module.css"
+  );
+
+  assert.ok(css.includes("@media"));
+  assert.ok(css.includes(":focus-visible"));
+  assert.ok(css.includes(".group"));
+  assert.ok(css.includes(".issue"));
+  assert.ok(css.includes(".search"));
+});
+
+console.log("");
+console.log(
+  `SUCCESS: ${passed} commissioner support regression tests passed.`
+);
+console.log(
+  "External link syntax checked; external availability not tested."
+);
