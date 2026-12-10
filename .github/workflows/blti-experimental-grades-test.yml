@@ -1,0 +1,376 @@
+name: BLTI Experimental Grades Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-experimental-*.ts"
+      - "lib/blti-live-forecast-adapter.ts"
+      - ".github/workflows/blti-experimental-grades-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  experimental-grades:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Verify BLTI scoring policies
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-experimental-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            buildLiveForecastInputs,
+          } from "../lib/blti-live-forecast-adapter";
+
+          import {
+            forecastBltiPerformance,
+          } from "../lib/blti-performance-forecast";
+
+          import {
+            calculateExperimentalBltiGrades,
+            BLTI_EXPERIMENTAL_POLICY,
+          } from "../lib/blti-experimental-grades";
+
+          import {
+            evaluateStandalonePackage,
+          } from "../lib/blti-standalone-package";
+
+          import {
+            evaluateExperimentalBltiTrade,
+          } from "../lib/blti-experimental-trade";
+
+          type Evidence =
+            Parameters<
+              typeof calculateExperimentalBltiGrades
+            >[0];
+
+          const forecasts =
+            buildLiveForecastInputs([
+              {
+                id: "gibbs",
+                seasonAverage: 25,
+                recent3Average: 28,
+                recordedGames: 12,
+              },
+              {
+                id: "lamb",
+                seasonAverage: 20,
+                recent3Average: 22,
+                recordedGames: 11,
+              },
+              {
+                id: "bowers",
+                seasonAverage: 17,
+                recent3Average: 19,
+                recordedGames: 12,
+              },
+              {
+                id: "insufficient",
+                seasonAverage: 12,
+                recordedGames: 1,
+              },
+            ]);
+
+          assert.equal(
+            forecasts.length,
+            3
+          );
+
+          assert.equal(
+            forecastBltiPerformance(
+              forecasts[0]
+            ).estimatedPointsPerGame,
+            26.35
+          );
+
+          const fixturePlayers = [
+            {
+              id: "gibbs",
+              name: "Jahmyr Gibbs",
+              position: "RB",
+              points: 25,
+              market: 100,
+              model: 100,
+            },
+            {
+              id: "lamb",
+              name: "CeeDee Lamb",
+              position: "WR",
+              points: 20,
+              market: 75,
+              model: 75,
+            },
+            {
+              id: "bowers",
+              name: "Brock Bowers",
+              position: "TE",
+              points: 17,
+              market: 60,
+              model: 60,
+            },
+          ];
+
+          // Add positional comparison players.
+          for (const position of [
+            "QB", "RB", "WR", "TE",
+          ]) {
+            for (let i = 1; i <= 40; i++) {
+              fixturePlayers.push({
+                id: `${position}-${i}`,
+                name: `${position} ${i}`,
+                position,
+                points:
+                  Math.max(1, 16 - i * 0.3),
+                market:
+                  Math.max(1, 50 - i),
+                model:
+                  Math.max(1, 50 - i),
+              });
+            }
+          }
+
+          const allForecasts =
+            fixturePlayers.map(player => ({
+              playerId: player.id,
+              seasonAverage: player.points,
+              recentAverage: player.points,
+              recordedGames: 12,
+              recentRecordedGames: 3,
+            }));
+
+          // Synthetic valuation inputs.
+          // These are not current NFL grades.
+          const evidence = {
+            players: fixturePlayers.map(
+              player => ({
+                id: player.id,
+                name: player.name,
+                position: player.position,
+                team: "TEST",
+                identityVerified: true,
+                catalogActive: true,
+                availability: "active",
+                injuryStatus: null,
+                actualPointsPerGame:
+                  player.points,
+                estimatedPointsPerGame:
+                  player.points,
+                preliminaryMarketEvidence:
+                  player.market,
+                autoDraftersValue:
+                  player.model,
+                externalValuationSourceCount: 3,
+              })
+            ),
+          } as unknown as Evidence;
+
+          const catalog =
+            calculateExperimentalBltiGrades(
+              evidence,
+              allForecasts
+            );
+
+          assert.equal(
+            catalog.valuedPlayerCount,
+            fixturePlayers.length
+          );
+
+          const gibbs =
+            catalog.players.find(
+              player => player.id === "gibbs"
+            )!;
+
+          const lamb =
+            catalog.players.find(
+              player => player.id === "lamb"
+            )!;
+
+          const bowers =
+            catalog.players.find(
+              player => player.id === "bowers"
+            )!;
+
+          console.log(
+            "Synthetic Gibbs grade:",
+            gibbs.grade
+          );
+
+          console.log(
+            "Synthetic Lamb grade:",
+            lamb.grade
+          );
+
+          console.log(
+            "Synthetic Bowers grade:",
+            bowers.grade
+          );
+
+          assert.ok(
+            gibbs.grade! > lamb.grade!
+          );
+
+          assert.equal(
+            gibbs.positionalRank,
+            1
+          );
+
+          assert.equal(
+            bowers.positionalRank,
+            1
+          );
+
+          for (const player of catalog.players) {
+            assert.ok(
+              player.grade! >= 0 &&
+              player.grade! <= 99.9
+            );
+
+            assert.equal(
+              player.officialRulingsEnabled,
+              false
+            );
+          }
+
+          const evaluated =
+            evaluateExperimentalBltiTrade(
+              catalog,
+              ["gibbs"],
+              ["lamb", "bowers"]
+            );
+
+          assert.equal(
+            evaluated.status,
+            "calculated"
+          );
+
+          console.log(
+            "Synthetic example trade:",
+            evaluated.assessment
+          );
+
+          // Explicit package-policy example.
+          const example =
+            evaluateStandalonePackage(
+              [
+                {
+                  id: "gibbs",
+                  name: "Jahmyr Gibbs",
+                  grade: 98,
+                },
+              ],
+              [
+                {
+                  id: "lamb",
+                  name: "CeeDee Lamb",
+                  grade: 75,
+                },
+                {
+                  id: "bowers",
+                  name: "Brock Bowers",
+                  grade: 65,
+                },
+              ]
+            );
+
+          assert.equal(
+            example.status,
+            "calculated"
+          );
+
+          assert.equal(
+            example.assessment?.withinThreshold,
+            true
+          );
+
+          assert.equal(
+            example.assessment?.waiverAdditionValueA,
+            0
+          );
+
+          assert.equal(
+            example.assessment?.waiverAdditionValueB,
+            0
+          );
+
+          assert.equal(
+            evaluateExperimentalBltiTrade(
+              catalog,
+              ["missing-player"],
+              ["lamb"]
+            ).status,
+            "unavailable"
+          );
+
+          assert.equal(
+            evaluateExperimentalBltiTrade(
+              catalog,
+              ["gibbs"],
+              ["lamb"],
+              Date.parse(
+                catalog.calculatedAt
+              ) + 49 * 3600000
+            ).status,
+            "unavailable"
+          );
+
+          assert.equal(
+            BLTI_EXPERIMENTAL_POLICY
+              .officialRulingsEnabled,
+            false
+          );
+
+          console.log(
+            "PASS: Live forecast input adapter"
+          );
+
+          console.log(
+            "PASS: Proprietary grade calculations"
+          );
+
+          console.log(
+            "PASS: Positional rankings"
+          );
+
+          console.log(
+            "PASS: Example package policy"
+          );
+
+          console.log(
+            "PASS: No waiver addition values"
+          );
+
+          console.log(
+            "PASS: Missing and stale grade protection"
+          );
+
+          console.log(
+            "BLTI EXPERIMENTAL GRADES TEST PASSED"
+          );
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-blti-experimental-ci.ts
