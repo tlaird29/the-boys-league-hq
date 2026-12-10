@@ -1,0 +1,373 @@
+
+name: BLTI Trade Calibration
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-trade-calibration.ts"
+      - "lib/blti-historical-trade-evidence.ts"
+      - "lib/blti-calibration-benchmarks.ts"
+      - "lib/blti-standalone-package.ts"
+      - ".github/workflows/blti-trade-calibration.yml"
+
+  pull_request:
+    paths:
+      - "lib/blti-trade-calibration.ts"
+      - "lib/blti-historical-trade-evidence.ts"
+      - "lib/blti-calibration-benchmarks.ts"
+      - "lib/blti-standalone-package.ts"
+      - ".github/workflows/blti-trade-calibration.yml"
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  calibration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://ci-placeholder.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test historical calibration
+        shell: bash
+        run: |
+          cat > blti-calibration-fixture.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            evaluateStandalonePackage,
+            validBltiPackageSettings,
+          } from "./lib/blti-standalone-package";
+
+          import {
+            validateHistoricalTradeEvidence,
+            prepareHistoricalTradeDataset,
+            type HistoricalTradeEvidence,
+            type HistoricalTradeAsset,
+          } from "./lib/blti-historical-trade-evidence";
+
+          import {
+            calibrateHistoricalTrades,
+            buildCalibrationCandidates,
+          } from "./lib/blti-trade-calibration";
+
+          import {
+            runBltiCalibrationBenchmarks,
+          } from "./lib/blti-calibration-benchmarks";
+
+          const benchmarks =
+            runBltiCalibrationBenchmarks();
+
+          assert.equal(benchmarks.failed, 0);
+
+          assert.equal(
+            benchmarks.syntheticEvidenceOnly,
+            true
+          );
+
+          assert.equal(
+            benchmarks.historicalCalibrationVerified,
+            false
+          );
+
+          console.log(
+            "PASS: Commissioner trade benchmarks"
+          );
+
+          assert.equal(
+            validBltiPackageSettings({
+              secondSurplusDiscount: 0.60,
+              thirdSurplusDiscount: 0.30,
+            }),
+            false
+          );
+
+          assert.ok(
+            buildCalibrationCandidates().length > 20
+          );
+
+          function makeTrade(
+            season: number,
+            index: number
+          ): HistoricalTradeEvidence {
+            const approved = index % 2 === 0;
+
+            function asset(
+              suffix: string,
+              grade: number
+            ): HistoricalTradeAsset {
+              return {
+                id: `${season}-${index}-${suffix}`,
+                name: `Synthetic ${suffix}`,
+                grade,
+                season,
+                valuationAt:
+                  `${season}-10-10T12:00:00Z`,
+                identityVerified: true,
+                valuationSourceVerified: true,
+                valuationReference:
+                  "synthetic-testing-only",
+              };
+            }
+
+            return {
+              id: `${season}-${index}`,
+              season,
+              proposedAt:
+                `${season}-10-10T16:00:00Z`,
+              sideA: [
+                asset("elite", 90),
+              ],
+              sideB: approved
+                ? [
+                    asset("starter", 75),
+                    asset("depth", 30),
+                  ]
+                : [
+                    asset("depth-a", 20),
+                    asset("depth-b", 15),
+                  ],
+              decision:
+                approved ? "approved" : "vetoed",
+              decisionReference:
+                "synthetic-decision",
+              decisionVerified: true,
+              commissionerDecisionVerified: true,
+              sourceAuthorized: true,
+              retentionAuthorized: true,
+              synthetic: true,
+            };
+          }
+
+          const example = makeTrade(2025, 0);
+
+          assert.equal(
+            validateHistoricalTradeEvidence(
+              example
+            ).valid,
+            false
+          );
+
+          assert.equal(
+            validateHistoricalTradeEvidence(
+              example,
+              true
+            ).valid,
+            true
+          );
+
+          const hindsight = {
+            ...example,
+            sideA: [
+              {
+                ...example.sideA[0],
+                valuationAt:
+                  "2025-12-10T12:00:00Z",
+              },
+            ],
+          };
+
+          assert.equal(
+            validateHistoricalTradeEvidence(
+              hindsight,
+              true
+            ).valid,
+            false
+          );
+
+          assert.equal(
+            validateHistoricalTradeEvidence(
+              {
+                ...example,
+                retentionAuthorized: false,
+              },
+              true
+            ).valid,
+            false
+          );
+
+          const duplicates =
+            prepareHistoricalTradeDataset(
+              [example, example],
+              2026,
+              true
+            );
+
+          assert.equal(
+            duplicates.acceptedCount,
+            0
+          );
+
+          assert.equal(
+            duplicates.rejectedCount,
+            2
+          );
+
+          console.log(
+            "PASS: Historical evidence and hindsight protection"
+          );
+
+          const trades:
+            HistoricalTradeEvidence[] = [];
+
+          for (const season of [
+            2023, 2024, 2025,
+          ]) {
+            for (let i = 0; i < 20; i++) {
+              trades.push(
+                makeTrade(season, i)
+              );
+            }
+          }
+
+          const calibration =
+            calibrateHistoricalTrades(
+              trades,
+              2026,
+              true
+            );
+
+          assert.equal(
+            calibration.trainingTradeCount,
+            40
+          );
+
+          assert.equal(
+            calibration.validationTradeCount,
+            20
+          );
+
+          assert.equal(
+            calibration.validationSeason,
+            2025
+          );
+
+          assert.ok(
+            calibration.testedCandidates > 0
+          );
+
+          assert.equal(
+            calibration.validationPassed,
+            true
+          );
+
+          assert.equal(
+            calibration.historicalCalibrationVerified,
+            false
+          );
+
+          assert.equal(
+            calibration.productionSettingsChanged,
+            false
+          );
+
+          assert.equal(
+            calibration.officialRulingsEnabled,
+            false
+          );
+
+          const insufficient =
+            calibrateHistoricalTrades(
+              trades.slice(0, 5),
+              2026,
+              true
+            );
+
+          assert.equal(
+            insufficient.recommendedSettings,
+            null
+          );
+
+          assert.ok(
+            insufficient.blockers.length > 0
+          );
+
+          const unauthorized =
+            calibrateHistoricalTrades(
+              trades,
+              2026
+            );
+
+          assert.equal(
+            unauthorized.testedCandidates,
+            0
+          );
+
+          const equalPackage =
+            evaluateStandalonePackage(
+              [
+                { id: "a", name: "A", grade: 80 },
+                { id: "b", name: "B", grade: 60 },
+              ],
+              [
+                { id: "c", name: "C", grade: 70 },
+                { id: "d", name: "D", grade: 70 },
+              ]
+            );
+
+          assert.equal(
+            equalPackage.assessment?.gap,
+            0
+          );
+
+          assert.equal(
+            equalPackage.assessment?.packageDiscountA,
+            0
+          );
+
+          assert.equal(
+            equalPackage.assessment?.packageDiscountB,
+            0
+          );
+
+          console.log(
+            "PASS: Independent validation season"
+          );
+
+          console.log(
+            "PASS: Insufficient evidence blocks calibration"
+          );
+
+          console.log(
+            "PASS: No automatic production activation"
+          );
+
+          console.log(
+            "All BLTI calibration fixtures passed."
+          );
+          TS
+
+          trap 'rm -f blti-calibration-fixture.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            blti-calibration-fixture.ts
+
+      - name: Verify production build
+        run: npm run build

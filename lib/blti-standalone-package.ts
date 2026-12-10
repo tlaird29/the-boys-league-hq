@@ -5,6 +5,11 @@ export type StandaloneTradeAsset = {
   grade: number;
 };
 
+export type BltiPackageSettings = {
+  secondSurplusDiscount: number;
+  thirdSurplusDiscount: number;
+};
+
 export const BLTI_PACKAGE_POLICY = {
   maximumTradeGap: 25,
   maximumPlayersPerSide: 3,
@@ -14,22 +19,45 @@ export const BLTI_PACKAGE_POLICY = {
   calibrated: false,
 } as const;
 
+export function validBltiPackageSettings(
+  settings: BltiPackageSettings
+): boolean {
+  return (
+    Number.isFinite(
+      settings.secondSurplusDiscount
+    ) &&
+    Number.isFinite(
+      settings.thirdSurplusDiscount
+    ) &&
+    settings.secondSurplusDiscount >= 0 &&
+    settings.secondSurplusDiscount <= 0.75 &&
+    settings.thirdSurplusDiscount >=
+      settings.secondSurplusDiscount &&
+    settings.thirdSurplusDiscount <= 0.85
+  );
+}
+
 function round(value: number) {
   return Math.round(value * 10) / 10;
 }
 
 export function evaluateStandalonePackage(
   sideA: readonly StandaloneTradeAsset[],
-  sideB: readonly StandaloneTradeAsset[]
+  sideB: readonly StandaloneTradeAsset[],
+  settings: BltiPackageSettings =
+    BLTI_PACKAGE_POLICY
 ) {
   const all = [...sideA, ...sideB];
 
   if (
+    !validBltiPackageSettings(settings) ||
     sideA.length < 1 ||
     sideB.length < 1 ||
     sideA.length > 3 ||
     sideB.length > 3 ||
-    new Set(all.map(player => player.id)).size !== all.length ||
+    new Set(
+      all.map(player => player.id)
+    ).size !== all.length ||
     all.some(player =>
       !player.id.trim() ||
       !player.name.trim() ||
@@ -58,24 +86,28 @@ export function evaluateStandalonePackage(
         a.id.localeCompare(b.id)
     );
 
-    const details = sorted.map((player, index) => {
-      const surplusIndex =
-        index - matchedPlayers;
+    const details = sorted.map(
+      (player, index) => {
+        const surplusIndex =
+          index - matchedPlayers;
 
-      const discount =
-        surplusIndex < 0
-          ? 0
-          : surplusIndex === 0
-            ? BLTI_PACKAGE_POLICY.secondSurplusDiscount
-            : BLTI_PACKAGE_POLICY.thirdSurplusDiscount;
+        const discount =
+          surplusIndex < 0
+            ? 0
+            : surplusIndex === 0
+              ? settings.secondSurplusDiscount
+              : settings.thirdSurplusDiscount;
 
-      return {
-        ...player,
-        discount,
-        adjustedGrade:
-          round(player.grade * (1 - discount)),
-      };
-    });
+        return {
+          ...player,
+          discount,
+          adjustedGrade:
+            round(
+              player.grade * (1 - discount)
+            ),
+        };
+      }
+    );
 
     const raw = round(
       sorted.reduce(
@@ -86,7 +118,8 @@ export function evaluateStandalonePackage(
 
     const adjusted = round(
       details.reduce(
-        (sum, player) => sum + player.adjustedGrade,
+        (sum, player) =>
+          sum + player.adjustedGrade,
         0
       )
     );
@@ -102,9 +135,8 @@ export function evaluateStandalonePackage(
   const a = calculate(sideA);
   const b = calculate(sideB);
 
-  const signedGap = round(
-    a.adjusted - b.adjusted
-  );
+  const signedGap =
+    round(a.adjusted - b.adjusted);
 
   const gap = Math.abs(signedGap);
 
