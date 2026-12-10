@@ -1,0 +1,367 @@
+
+name: Newsletter Editor Approval
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/newsletter-*.ts"
+      - "app/api/commissioner/newsletters/**"
+      - "app/commissioner/newsletters/**"
+      - ".github/workflows/newsletter-editor-approval.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  pull_request:
+    paths:
+      - "lib/newsletter-*.ts"
+      - "app/api/commissioner/newsletters/**"
+      - "app/commissioner/newsletters/**"
+      - ".github/workflows/newsletter-editor-approval.yml"
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  editor-approval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://ci-placeholder.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test editor approval validation
+        shell: bash
+        run: |
+          cat > newsletter-editor-approval-fixture.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            ARTICLE_SECTION_IDS,
+            validArticleSections,
+          } from "./lib/newsletter-article-generation";
+
+          import {
+            getNewsletterDraftRevision,
+          } from "./lib/newsletter-draft-revision";
+
+          import {
+            validateEditorApproval,
+          } from "./lib/newsletter-editor-approval";
+
+          import {
+            getNewsletterAuthorization,
+          } from "./lib/newsletter-authorization";
+
+          const sections =
+            ARTICLE_SECTION_IDS.map(
+              (id, index) => ({
+                id,
+                title: index === 0
+                  ? "THE BOYS LEAGUE HQ • WEEKLY EDITION"
+                  : "",
+                body:
+                  "This synthetic article section is used exclusively for isolated newsletter approval testing. " +
+                  (id === "closing"
+                    ? "ICE TF UP! 🏈"
+                    : ""),
+              })
+            );
+
+          const draft = {
+            id: "00000000-0000-4000-8000-000000000001",
+            year: 2026,
+            week: 12,
+            status: "draft",
+            updated_at: "2026-11-25T15:00:00Z",
+            sections,
+            history: [],
+          };
+
+          const revision =
+            getNewsletterDraftRevision(draft);
+
+          const selection = {
+            year: draft.year,
+            week: draft.week,
+            expectedRevision: revision,
+          };
+
+          function main() {
+
+            assert.equal(
+              validArticleSections(sections),
+              true
+            );
+
+            const approved =
+              validateEditorApproval(
+                draft,
+                selection
+              );
+
+            assert.equal(
+              approved.status,
+              "ready"
+            );
+
+            assert.deepEqual(
+              approved.identity,
+              {
+                year: draft.year,
+                week: draft.week,
+                draftId: draft.id,
+                revision,
+              }
+            );
+
+            console.log(
+              "PASS: Exact saved revision selected"
+            );
+
+            for (const invalid of [
+              undefined,
+              null,
+              "",
+              "new",
+              "invalid",
+              "g".repeat(64),
+              123,
+            ]) {
+
+              assert.equal(
+                validateEditorApproval(
+                  draft,
+                  {
+                    ...selection,
+                    expectedRevision: invalid,
+                  }
+                ).status,
+                "invalid"
+              );
+            }
+
+            console.log(
+              "PASS: Unsaved or malformed revisions rejected"
+            );
+
+            assert.equal(
+              validateEditorApproval(
+                null,
+                selection
+              ).status,
+              "not-found"
+            );
+
+            console.log(
+              "PASS: Missing edition cannot be approved"
+            );
+
+            for (const status of [
+              "approved",
+              "published",
+              "archived",
+            ]) {
+
+              assert.equal(
+                validateEditorApproval(
+                  {
+                    ...draft,
+                    status,
+                  },
+                  selection
+                ).status,
+                "conflict"
+              );
+            }
+
+            console.log(
+              "PASS: Locked editions cannot be approved again"
+            );
+
+            assert.equal(
+              validateEditorApproval(
+                draft,
+                {
+                  ...selection,
+                  year: 2025,
+                }
+              ).status,
+              "conflict"
+            );
+
+            assert.equal(
+              validateEditorApproval(
+                draft,
+                {
+                  ...selection,
+                  week: 13,
+                }
+              ).status,
+              "conflict"
+            );
+
+            console.log(
+              "PASS: Wrong season and week rejected"
+            );
+
+            const edited = {
+              ...draft,
+              sections:
+                sections.map(
+                  (section, index) => ({
+                    ...section,
+                    body:
+                      index === 0
+                        ? section.body +
+                          " Revised content."
+                        : section.body,
+                  })
+                ),
+            };
+
+            assert.notEqual(
+              getNewsletterDraftRevision(edited),
+              revision
+            );
+
+            assert.equal(
+              validateEditorApproval(
+                edited,
+                selection
+              ).status,
+              "conflict"
+            );
+
+            console.log(
+              "PASS: Article changes invalidate approval"
+            );
+
+            const newer = {
+              ...draft,
+              updated_at:
+                "2026-11-25T15:10:00Z",
+            };
+
+            assert.equal(
+              validateEditorApproval(
+                newer,
+                selection
+              ).status,
+              "conflict"
+            );
+
+            console.log(
+              "PASS: Concurrent saved revision rejected"
+            );
+
+            const restored = {
+              ...draft,
+              history: [
+                {
+                  at: draft.updated_at,
+                  reason: "Synthetic restoration",
+                  sections,
+                },
+              ],
+            };
+
+            assert.equal(
+              validateEditorApproval(
+                restored,
+                selection
+              ).status,
+              "conflict"
+            );
+
+            console.log(
+              "PASS: Revision history changes invalidate approval"
+            );
+
+            assert.equal(
+              validateEditorApproval(
+                edited,
+                {
+                  ...selection,
+                  expectedRevision:
+                    getNewsletterDraftRevision(
+                      edited
+                    ),
+                }
+              ).status,
+              "ready"
+            );
+
+            console.log(
+              "PASS: Newly saved revision can be selected"
+            );
+
+            const authorization =
+              getNewsletterAuthorization();
+
+            assert.equal(
+              authorization.manualEditingEnabled,
+              true
+            );
+
+            assert.equal(
+              authorization.publicationEnabled,
+              false
+            );
+
+            assert.equal(
+              authorization.commissionerApprovalRequired,
+              true
+            );
+
+            console.log(
+              "PASS: Production authorization safeguards preserved"
+            );
+
+            console.log(
+              "All editor approval validation tests passed."
+            );
+
+            console.log("Real emails sent: 0");
+            console.log("Published newsletters: 0");
+            console.log("Production database writes: 0");
+          }
+
+          main();
+          TS
+
+          trap 'rm -f newsletter-editor-approval-fixture.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            newsletter-editor-approval-fixture.ts
+
+      - name: Verify production build
+        run: npm run build

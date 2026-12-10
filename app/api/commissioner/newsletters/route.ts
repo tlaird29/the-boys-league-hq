@@ -23,6 +23,14 @@ import {
   nextNewsletterDraftTimestamp,
 } from "../../../../lib/newsletter-draft-revision";
 
+import {
+  validateEditorApproval,
+} from "../../../../lib/newsletter-editor-approval";
+
+import {
+  approveAndPublishNewsletter,
+} from "../../../../lib/newsletter-approval-service";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -235,7 +243,10 @@ export async function POST(
   req: NextRequest
 ) {
 
-  if (!await commissioner()) {
+  const user =
+    await commissioner();
+
+  if (!user) {
 
     return result(
       { error: "Commissioner only." },
@@ -362,19 +373,215 @@ export async function POST(
 
   if (action === "approve") {
 
-    return result(
-      {
-        error:
-          "Publication remains disabled " +
-          "until verified data and " +
-          "authorization are available.",
+    if (
+      !authorization.publicationAuthorized ||
+      !authorization.verifiedDraftIntegration ||
+      !authorization.publicationEnabled ||
+      process.env.NEWSLETTER_VERIFIED_DELIVERY
+        !== "enabled" ||
+      process.env.NEWSLETTER_VERIFIED_PUBLICATION
+        !== "enabled"
+    ) {
 
-        authorization,
+      return result(
+        {
+          error:
+            "Publication remains disabled " +
+            "until verified data and " +
+            "authorization are available.",
 
-        published: false,
-      },
-      403
-    );
+          authorization,
+
+          published: false,
+        },
+        403
+      );
+    }
+
+    try {
+
+      const existing =
+        await load(w.year, w.week);
+
+      const validation =
+        validateEditorApproval(
+          existing,
+          {
+            year: w.year,
+            week: w.week,
+            expectedRevision:
+              body.expectedRevision,
+          }
+        );
+
+      if (
+        validation.status === "conflict"
+      ) {
+        return conflict();
+      }
+
+      if (
+        validation.status === "not-found"
+      ) {
+
+        return result(
+          {
+            error:
+              "Save the newsletter before approving.",
+            published: false,
+          },
+          404
+        );
+      }
+
+      if (
+        validation.status !== "ready"
+      ) {
+
+        return result(
+          {
+            error:
+              "A valid saved revision is required.",
+            published: false,
+          },
+          400
+        );
+      }
+
+      if (
+        !validSections(body.sections) ||
+        JSON.stringify(body.sections) !==
+          JSON.stringify(existing.sections)
+      ) {
+
+        return result(
+          {
+            error:
+              "Unsaved changes detected. " +
+              "Save and verify the edition before approving.",
+
+            published: false,
+          },
+          409
+        );
+      }
+
+      const approval =
+        await approveAndPublishNewsletter(
+          db(),
+          {
+            identity:
+              validation.identity,
+
+            commissionerId:
+              user.id,
+
+            commissionerAuthenticated:
+              true,
+          }
+        );
+
+      if (
+        approval.status === "published" &&
+        approval.published
+      ) {
+
+        return result({
+
+          ok: true,
+
+          published: true,
+
+          approvalRecorded: true,
+
+          authorization,
+
+          message:
+            "Newsletter approved and published.",
+        });
+      }
+
+      if (
+        approval.status === "conflict"
+      ) {
+        return conflict();
+      }
+
+      const errors: Record<string, string> = {
+
+        blocked:
+          "Publication is not activated.",
+
+        invalid:
+          "Invalid approval request.",
+
+        "not-found":
+          "Saved newsletter not found.",
+
+        ineligible:
+          "This revision has not satisfied all " +
+          "verification and delivery requirements.",
+
+        "approved-not-published":
+          "Approval was recorded, but publication " +
+          "did not complete. Verify the saved status " +
+          "before retrying.",
+
+        uncertain:
+          "The approval or publication outcome is " +
+          "uncertain. Verify the saved status before retrying.",
+
+        failed:
+          "Newsletter approval could not complete.",
+      };
+
+      const responseStatus =
+        approval.status === "blocked"
+          ? 403
+          : approval.status === "invalid"
+            ? 400
+            : approval.status === "not-found"
+              ? 404
+              : approval.status === "ineligible" ||
+                approval.status === "approved-not-published"
+                ? 409
+                : 503;
+
+      return result(
+        {
+          error:
+            errors[approval.status] ||
+            "Newsletter publication did not complete.",
+
+          authorization,
+
+          approvalRecorded:
+            approval.approvalRecorded,
+
+          published: false,
+
+          conflict:
+            approval.status === "uncertain" ||
+            approval.status === "approved-not-published",
+        },
+        responseStatus
+      );
+
+    } catch {
+
+      return result(
+        {
+          error:
+            "Approval status could not be verified. " +
+            "Reload the edition before retrying.",
+
+          conflict: true,
+
+          published: false,
+        },
+        503
+      );
+    }
   }
 
   if (action === "regenerate") {
