@@ -59,6 +59,12 @@ jobs:
           } from "../lib/blti-sleeper-player-source";
 
           import {
+            loadPlayerCrosswalk,
+            enrichPlayerCatalog,
+            parsePlayerCrosswalk,
+          } from "../lib/blti-nfl-player-crosswalk";
+
+          import {
             matchNflPerformanceIdentities,
           } from "../lib/blti-nfl-identity-matching";
 
@@ -75,19 +81,32 @@ jobs:
               await loadCompletedNflWeek();
 
             if (period.status !== "ready") {
-              throw new Error(
-                `Schedule unavailable: ${period.reason}`
-              );
+              throw new Error(period.reason);
             }
 
             console.log(
               `PASS: Season ${period.season}, completed week ${period.throughWeek}`
             );
 
-            const source =
-              await fetchNflversePlayerWeeks(
+            const [
+              source,
+              catalog,
+              crosswalk,
+            ] = await Promise.all([
+              fetchNflversePlayerWeeks(
                 period.season
-              );
+              ),
+              loadSleeperPlayerCatalog(),
+              loadPlayerCrosswalk(),
+            ]);
+
+            console.log(
+              `PASS: ${catalog.playerCount} catalog players`
+            );
+
+            console.log(
+              `PASS: ${crosswalk.entryCount} crosswalk entries`
+            );
 
             const records =
               source.players.filter(
@@ -98,20 +117,19 @@ jobs:
               );
 
             assert.ok(
-              records.length > 0,
-              "No regular-season statistics."
+              records.length > 0
             );
 
-            const latestWeek = Math.max(
-              ...records.map(
-                record => record.week
-              )
-            );
+            const latestWeek =
+              Math.max(
+                ...records.map(
+                  record => record.week
+                )
+              );
 
             assert.equal(
               latestWeek,
-              period.throughWeek,
-              "Statistics have not reached completed week."
+              period.throughWeek
             );
 
             for (
@@ -123,34 +141,53 @@ jobs:
                 records.some(
                   record => record.week === week
                 ),
-                `Missing statistical week ${week}`
+                `Missing week ${week}`
               );
             }
 
-            console.log(
-              `PASS: ${records.length} player-week records`
-            );
-
-            const catalog =
-              await loadSleeperPlayerCatalog();
-
-            console.log(
-              `PASS: ${catalog.playerCount} catalog players`
-            );
-
-            const identity =
+            const original =
               matchNflPerformanceIdentities(
                 catalog.players,
                 records
               );
 
+            const enriched =
+              enrichPlayerCatalog(
+                catalog.players,
+                crosswalk.entries
+              );
+
             console.log(
-              `Identity coverage: ${identity.identityCoveragePercent}%`
+              "Crosswalk enrichment:",
+              {
+                enriched:
+                  enriched.enrichedCount,
+                conflicts:
+                  enriched.conflictCount,
+                ambiguous:
+                  enriched.ambiguousCount,
+              }
+            );
+
+            const identity =
+              matchNflPerformanceIdentities(
+                enriched.players,
+                records
+              );
+
+            console.log(
+              "Original identity coverage:",
+              original.identityCoveragePercent
+            );
+
+            console.log(
+              "Updated identity coverage:",
+              identity.identityCoveragePercent
             );
 
             assert.ok(
               identity.identityCoveragePercent >= 90,
-              "Identity coverage below 90%."
+              "Identity coverage remains below 90%."
             );
 
             const profiles =
@@ -166,14 +203,15 @@ jobs:
                 period.throughWeek
               );
 
-            const index = new Map(
-              catalog.players.map(
-                player => [
-                  player.id,
-                  player,
-                ]
-              )
-            );
+            const index =
+              new Map(
+                enriched.players.map(
+                  player => [
+                    player.id,
+                    player,
+                  ]
+                )
+              );
 
             const players =
               profiles.players.map(
@@ -206,10 +244,12 @@ jobs:
               season: period.season,
               throughWeek:
                 period.throughWeek,
-              latestSourceWeek: latestWeek,
+              latestSourceWeek:
+                latestWeek,
               retrievedAt:
                 source.retrievedAt,
-              playerCount: players.length,
+              playerCount:
+                players.length,
               identityCoveragePercent:
                 identity.identityCoveragePercent,
               players,
@@ -229,7 +269,7 @@ jobs:
             );
 
             console.log(
-              `PASS: ${players.length} validated performance profiles`
+              `PASS: ${players.length} validated profiles`
             );
 
             console.log(
@@ -283,12 +323,81 @@ jobs:
               stale.stale
             );
 
-            console.log(
-              "PASS: Duplicate identity protection"
+            const fixture =
+              parsePlayerCrosswalk(
+                "gsis_id,sleeper_id\n" +
+                "00-1234567,123\n" +
+                "00-1234567,123\n"
+              );
+
+            assert.equal(
+              fixture.length,
+              1
+            );
+
+            const sample = {
+              ...catalog.players[0],
+              id: "123",
+              gsisId: null,
+            };
+
+            const recovered =
+              enrichPlayerCatalog(
+                [sample],
+                fixture
+              );
+
+            assert.equal(
+              recovered.players[0].gsisId,
+              "00-1234567"
+            );
+
+            const conflicting =
+              enrichPlayerCatalog(
+                [{
+                  ...sample,
+                  gsisId: "00-7654321",
+                }],
+                fixture
+              );
+
+            assert.equal(
+              conflicting.players[0].gsisId,
+              null
+            );
+
+            assert.equal(
+              conflicting.conflictCount,
+              1
+            );
+
+            const ambiguous =
+              enrichPlayerCatalog(
+                [sample],
+                [
+                  ...fixture,
+                  {
+                    sleeperId: "123",
+                    gsisId: "00-7654321",
+                  },
+                ]
+              );
+
+            assert.equal(
+              ambiguous.players[0].gsisId,
+              null
             );
 
             console.log(
-              "PASS: Official ruling protection"
+              "PASS: Duplicate protection"
+            );
+
+            console.log(
+              "PASS: Conflicting identity protection"
+            );
+
+            console.log(
+              "PASS: Ambiguous identity protection"
             );
 
             console.log(
