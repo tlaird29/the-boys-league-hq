@@ -1,0 +1,224 @@
+name: BLTI Website Trade Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "app/trade-hub/players/**"
+      - "app/api/trade-hub/experimental/**"
+      - "lib/blti-website-trade.ts"
+      - ".github/workflows/blti-website-trade-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  website-trade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Test website trade evaluation
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-website-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            evaluateWebsiteTrade,
+          } from "../lib/blti-website-trade";
+
+          const players = [
+            {
+              id: "gibbs",
+              name: "Jahmyr Gibbs",
+              position: "RB",
+              grade: 98,
+            },
+            {
+              id: "lamb",
+              name: "CeeDee Lamb",
+              position: "WR",
+              grade: 75,
+            },
+            {
+              id: "bowers",
+              name: "Brock Bowers",
+              position: "TE",
+              grade: 65,
+            },
+            {
+              id: "low",
+              name: "Fixture Player",
+              position: "WR",
+              grade: 10,
+            },
+            {
+              id: "pending",
+              name: "Unvalued Player",
+              position: "K",
+              grade: null,
+            },
+          ];
+
+          const now = Date.now();
+
+          const calculatedAt =
+            new Date(now).toISOString();
+
+          const fair =
+            evaluateWebsiteTrade(
+              players,
+              ["gibbs"],
+              ["lamb", "bowers"],
+              calculatedAt,
+              now
+            );
+
+          assert.equal(
+            fair.status,
+            "calculated"
+          );
+
+          assert.equal(
+            fair.assessment?.withinThreshold,
+            true
+          );
+
+          assert.equal(
+            fair.assessment?.gap,
+            22.5
+          );
+
+          assert.equal(
+            fair.assessment?.waiverAdditionValueA,
+            0
+          );
+
+          assert.equal(
+            fair.assessment?.waiverAdditionValueB,
+            0
+          );
+
+          assert.equal(
+            fair.officialRulingsEnabled,
+            false
+          );
+
+          const unfair =
+            evaluateWebsiteTrade(
+              players,
+              ["gibbs"],
+              ["low"],
+              calculatedAt,
+              now
+            );
+
+          assert.equal(
+            unfair.assessment?.withinThreshold,
+            false
+          );
+
+          assert.equal(
+            unfair.assessment?.gap,
+            88
+          );
+
+          assert.equal(
+            evaluateWebsiteTrade(
+              players,
+              ["gibbs"],
+              ["pending"],
+              calculatedAt,
+              now
+            ).status,
+            "unavailable"
+          );
+
+          assert.equal(
+            evaluateWebsiteTrade(
+              players,
+              ["gibbs"],
+              ["gibbs"],
+              calculatedAt,
+              now
+            ).status,
+            "unavailable"
+          );
+
+          assert.equal(
+            evaluateWebsiteTrade(
+              players,
+              [],
+              ["lamb"],
+              calculatedAt,
+              now
+            ).status,
+            "unavailable"
+          );
+
+          assert.equal(
+            evaluateWebsiteTrade(
+              players,
+              ["gibbs"],
+              ["lamb"],
+              calculatedAt,
+              now + 49 * 3600000
+            ).status,
+            "unavailable"
+          );
+
+          console.log(
+            "PASS: Example fair trade"
+          );
+
+          console.log(
+            "PASS: Unbalanced trade detection"
+          );
+
+          console.log(
+            "PASS: Uneven package adjustments"
+          );
+
+          console.log(
+            "PASS: No waiver addition values"
+          );
+
+          console.log(
+            "PASS: Duplicate player protection"
+          );
+
+          console.log(
+            "PASS: Missing grade protection"
+          );
+
+          console.log(
+            "PASS: Stale grade protection"
+          );
+
+          console.log(
+            "BLTI WEBSITE TRADE TEST PASSED"
+          );
+          TS
+
+          npx --yes tsx@4.19.3 scripts/test-blti-website-ci.ts

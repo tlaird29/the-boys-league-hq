@@ -1,6 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import {
+  useMemo,
+  useState,
+} from "react";
+
+import {
+  evaluateWebsiteTrade,
+  type WebsiteTradePlayer,
+} from "../../../lib/blti-website-trade";
 
 type Player = {
   id: string;
@@ -9,6 +17,22 @@ type Player = {
   team: string | null;
   active: boolean;
   injuryStatus: string | null;
+};
+
+type Grade = WebsiteTradePlayer & {
+  positionalRank: number | null;
+  overallRank: number | null;
+  estimatedPointsPerGame: number | null;
+  externalSourceCount: number;
+};
+
+type Catalog = {
+  status: "experimental";
+  season: number;
+  throughWeek: number;
+  calculatedAt: string;
+  valuedPlayerCount: number;
+  players: Grade[];
 };
 
 type Side = "a" | "b";
@@ -44,48 +68,160 @@ export default function PlayerSelector({
 }: {
   players: Player[];
 }) {
-  const [search, setSearch] = useState("");
-  const [position, setPosition] = useState("ALL");
-  const [activeOnly, setActiveOnly] = useState(true);
-  const [side, setSide] = useState<Side>("a");
-  const [limit, setLimit] = useState(100);
+  const [search, setSearch] =
+    useState("");
 
-  const [packages, setPackages] = useState<{
-    a: string[];
-    b: string[];
-  }>({
-    a: [],
-    b: [],
-  });
+  const [position, setPosition] =
+    useState("ALL");
+
+  const [activeOnly, setActiveOnly] =
+    useState(true);
+
+  const [gradedOnly, setGradedOnly] =
+    useState(false);
+
+  const [side, setSide] =
+    useState<Side>("a");
+
+  const [limit, setLimit] =
+    useState(100);
+
+  const [catalog, setCatalog] =
+    useState<Catalog | null>(null);
+
+  const [loading, setLoading] =
+    useState(false);
+
+  const [error, setError] =
+    useState("");
+
+  const [result, setResult] =
+    useState<
+      ReturnType<
+        typeof evaluateWebsiteTrade
+      > | null
+    >(null);
+
+  const [packages, setPackages] =
+    useState<{
+      a: string[];
+      b: string[];
+    }>({
+      a: [],
+      b: [],
+    });
 
   const index = useMemo(
     () => new Map(
-      players.map(player => [player.id, player])
+      players.map(player => [
+        player.id,
+        player,
+      ])
     ),
     [players]
   );
 
+  const grades = useMemo(
+    () => new Map(
+      (catalog?.players ?? []).map(
+        player => [
+          player.id,
+          player,
+        ]
+      )
+    ),
+    [catalog]
+  );
+
+  async function loadGrades() {
+    setLoading(true);
+    setError("");
+    setResult(null);
+    setCatalog(null);
+
+    try {
+      const response = await fetch(
+        "/api/trade-hub/experimental",
+        {
+          cache: "no-store",
+        }
+      );
+
+      const data = await response.json();
+
+      if (
+        !response.ok ||
+        data.status !== "experimental" ||
+        !Array.isArray(data.players)
+      ) {
+        throw new Error(
+          data.reason ??
+          "Live BLTI grades unavailable."
+        );
+      }
+
+      setCatalog(data);
+      setGradedOnly(true);
+      setLimit(100);
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Unable to load grades."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
   const filtered = useMemo(() => {
-    const query = search.trim().toLowerCase();
+    const query =
+      search.trim().toLowerCase();
 
     return players
       .filter(player =>
-        (!activeOnly ||
+        (
+          !activeOnly ||
           player.active ||
-          player.position === "DEF") &&
-        (position === "ALL" ||
-          player.position === position) &&
+          player.position === "DEF"
+        ) &&
+        (
+          !gradedOnly ||
+          (
+            grades.has(player.id) &&
+            grades.get(player.id)?.grade !== null
+          )
+        ) &&
+        (
+          position === "ALL" ||
+          player.position === position
+        ) &&
         `${player.name} ${player.team ?? ""}`
           .toLowerCase()
           .includes(query)
       )
       .sort((a, b) =>
+        (
+          grades.get(b.id)?.grade ?? -1
+        ) -
+        (
+          grades.get(a.id)?.grade ?? -1
+        ) ||
         a.name.localeCompare(b.name)
       );
-  }, [players, search, position, activeOnly]);
+  }, [
+    players,
+    search,
+    position,
+    activeOnly,
+    gradedOnly,
+    grades,
+  ]);
 
   function addPlayer(id: string) {
     if (!index.has(id)) return;
+
+    setResult(null);
 
     setPackages(previous => {
       if (
@@ -98,7 +234,10 @@ export default function PlayerSelector({
 
       return {
         ...previous,
-        [side]: [...previous[side], id],
+        [side]: [
+          ...previous[side],
+          id,
+        ],
       };
     });
   }
@@ -107,23 +246,70 @@ export default function PlayerSelector({
     target: Side,
     id: string
   ) {
+    setResult(null);
+
     setPackages(previous => ({
       ...previous,
-      [target]: previous[target].filter(
-        playerId => playerId !== id
-      ),
+      [target]:
+        previous[target].filter(
+          playerId => playerId !== id
+        ),
     }));
   }
 
+  function evaluate() {
+    if (!catalog) return;
+
+    setResult(
+      evaluateWebsiteTrade(
+        catalog.players,
+        packages.a,
+        packages.b,
+        catalog.calculatedAt
+      )
+    );
+  }
+
+  const canEvaluate =
+    catalog !== null &&
+    !loading &&
+    packages.a.length > 0 &&
+    packages.b.length > 0 &&
+    [...packages.a, ...packages.b]
+      .every(id => {
+        const grade = grades.get(id)?.grade;
+
+        return (
+          typeof grade === "number" &&
+          Number.isFinite(grade)
+        );
+      });
+
   function renderPackage(target: Side) {
+    const selected = packages[target];
+
+    const raw = selected.reduce(
+      (sum, id) =>
+        sum + (grades.get(id)?.grade ?? 0),
+      0
+    );
+
+    const complete =
+      selected.length > 0 &&
+      selected.every(id =>
+        typeof grades.get(id)?.grade ===
+          "number"
+      );
+
     return (
       <section
         style={{
           ...panel,
           flex: "1 1 280px",
-          border: side === target
-            ? "2px solid #243026"
-            : "1px solid #c9c6ba",
+          border:
+            side === target
+              ? "2px solid #243026"
+              : "1px solid #c9c6ba",
         }}
       >
         <h2>
@@ -141,16 +327,13 @@ export default function PlayerSelector({
         </button>
 
         <p>
-          {packages[target].length}/{MAX_PLAYERS}
+          {selected.length}/{MAX_PLAYERS}
           {" players"}
         </p>
 
-        {packages[target].length === 0 && (
-          <p>No players selected.</p>
-        )}
-
-        {packages[target].map(id => {
+        {selected.map(id => {
           const player = index.get(id);
+          const valuation = grades.get(id);
 
           if (!player) return null;
 
@@ -158,23 +341,35 @@ export default function PlayerSelector({
             <div
               key={id}
               style={{
-                borderTop: "1px solid #c9c6ba",
+                borderTop:
+                  "1px solid #c9c6ba",
                 padding: "12px 0",
                 display: "flex",
-                justifyContent: "space-between",
+                justifyContent:
+                  "space-between",
                 alignItems: "center",
                 gap: 10,
               }}
             >
               <div>
-                <strong>{player.name}</strong>
+                <strong>
+                  {player.name}
+                </strong>
 
                 <div style={{ fontSize: 12 }}>
                   {player.position}
                   {" · "}
                   {player.team ?? "FA"}
+                  {valuation?.positionalRank
+                    ? ` · ${player.position}${valuation.positionalRank}`
+                    : ""}
                 </div>
               </div>
+
+              <strong>
+                {valuation?.grade
+                  ?.toFixed(1) ?? "—"}
+              </strong>
 
               <button
                 type="button"
@@ -187,12 +382,98 @@ export default function PlayerSelector({
             </div>
           );
         })}
+
+        {selected.length === 0 && (
+          <p>No players selected.</p>
+        )}
+
+        <h3>
+          RAW BLTI TOTAL:{" "}
+          {complete
+            ? raw.toFixed(1)
+            : "—"}
+        </h3>
       </section>
     );
   }
 
   return (
     <>
+      <section style={panel}>
+        <h2>LIVE BLTI VALUATIONS</h2>
+
+        <p>
+          Experimental grades based on
+          NFL production, positional dominance
+          and external valuation evidence.
+        </p>
+
+        <button
+          type="button"
+          style={button}
+          disabled={loading}
+          onClick={loadGrades}
+        >
+          {loading
+            ? "CALCULATING GRADES..."
+            : catalog
+              ? "REFRESH BLTI GRADES"
+              : "LOAD LIVE BLTI GRADES"}
+        </button>
+
+        {error && (
+          <p role="alert"
+            style={{ color: "#9b2226" }}
+          >
+            {error}
+          </p>
+        )}
+
+        {catalog && (
+          <>
+            <h3>
+              {catalog.valuedPlayerCount}
+              {" VALUED PLAYERS"}
+            </h3>
+
+            <p>
+              Season {catalog.season}
+              {" · Through Week "}
+              {catalog.throughWeek}
+            </p>
+
+            <p>
+              Calculated:{" "}
+              {new Date(
+                catalog.calculatedAt
+              ).toLocaleString()}
+            </p>
+          </>
+        )}
+
+        <p>
+          Official rulings disabled.
+          Historical calibration and
+          roster ownership remain unverified.
+        </p>
+
+        <small>
+          External evidence:{" "}
+          <a href="https://fantasycalc.com">
+            FantasyCalc
+          </a>
+          {" · "}
+          <a href="https://statsguyfantasy.com">
+            Stats Guy Fantasy
+          </a>
+          {" · "}
+          <a href="https://www.autodrafters.com">
+            AutoDrafters
+          </a>
+          {" · nflverse · Sleeper · DynastyProcess"}
+        </small>
+      </section>
+
       <div
         style={{
           display: "flex",
@@ -205,22 +486,23 @@ export default function PlayerSelector({
       </div>
 
       <section style={panel}>
-        <h2>TRADE PACKAGE PREVIEW</h2>
+        <h2>TRADE EVALUATION</h2>
 
         <p>
-          Player selection only. Live BLTI
-          valuations and official trade rulings
-          are not yet enabled.
+          Maximum adjusted trade difference:
+          {" 25 BLTI points."}
+          {" No waiver addition values."}
         </p>
 
         <button
           type="button"
-          disabled
+          disabled={!canEvaluate}
           style={{
             ...button,
-            opacity: 0.45,
-            cursor: "not-allowed",
+            opacity:
+              canEvaluate ? 1 : 0.45,
           }}
+          onClick={evaluate}
         >
           EVALUATE TRADE
         </button>
@@ -231,12 +513,118 @@ export default function PlayerSelector({
           type="button"
           style={button}
           onClick={() => {
-            setPackages({ a: [], b: [] });
+            setPackages({
+              a: [],
+              b: [],
+            });
+
             setSide("a");
+            setResult(null);
           }}
         >
           RESET TRADE
         </button>
+
+        {!canEvaluate && (
+          <p>
+            Load grades and select at least
+            one valued player on each side.
+          </p>
+        )}
+
+        {result?.status === "unavailable" && (
+          <p role="alert">
+            {result.reason}
+          </p>
+        )}
+
+        {result?.assessment && (
+          <div
+            style={{
+              marginTop: 20,
+              borderTop:
+                "3px double #243026",
+              paddingTop: 16,
+            }}
+          >
+            <h2
+              style={{
+                color:
+                  result.assessment
+                    .withinThreshold
+                    ? "#246b35"
+                    : "#9b2226",
+              }}
+            >
+              {result.assessment
+                .withinThreshold
+                ? "WITHIN TRADE LIMIT"
+                : "OUTSIDE TRADE LIMIT"}
+            </h2>
+
+            <div
+              style={{
+                display: "flex",
+                gap: 24,
+                flexWrap: "wrap",
+              }}
+            >
+              <div>
+                <strong>SIDE A</strong>
+                <h2>
+                  {result.assessment
+                    .adjustedA.toFixed(1)}
+                </h2>
+              </div>
+
+              <div>
+                <strong>SIDE B</strong>
+                <h2>
+                  {result.assessment
+                    .adjustedB.toFixed(1)}
+                </h2>
+              </div>
+
+              <div>
+                <strong>TRADE GAP</strong>
+                <h2>
+                  {result.assessment
+                    .gap.toFixed(1)}
+                  {" / 25"}
+                </h2>
+              </div>
+            </div>
+
+            <p>
+              Side A package discount:{" "}
+              {result.assessment
+                .packageDiscountA.toFixed(1)}
+            </p>
+
+            <p>
+              Side B package discount:{" "}
+              {result.assessment
+                .packageDiscountB.toFixed(1)}
+            </p>
+
+            <p>
+              {result.assessment.favoredSide
+                ? `Numerically favored recipient: Side ${result.assessment.favoredSide}.`
+                : "Both packages have equal adjusted value."}
+            </p>
+
+            <p>
+              {result.assessment.goodFaith}
+            </p>
+
+            <p>
+              <strong>
+                Experimental result only.
+              </strong>
+              {" This is not an official approval or veto."}
+            </p>
+          </div>
+        )}
       </section>
 
       <section style={panel}>
@@ -254,7 +642,10 @@ export default function PlayerSelector({
             type="search"
             aria-label="Search NFL players"
             placeholder="Search player or team"
-            style={{ ...control, flex: 1 }}
+            style={{
+              ...control,
+              flex: 1,
+            }}
             value={search}
             onChange={event => {
               setSearch(event.target.value);
@@ -272,11 +663,21 @@ export default function PlayerSelector({
             }}
           >
             {[
-              "ALL", "QB", "RB",
-              "WR", "TE", "K", "DEF",
+              "ALL",
+              "QB",
+              "RB",
+              "WR",
+              "TE",
+              "K",
+              "DEF",
             ].map(pos => (
-              <option key={pos} value={pos}>
-                {pos === "DEF" ? "D/ST" : pos}
+              <option
+                key={pos}
+                value={pos}
+              >
+                {pos === "DEF"
+                  ? "D/ST"
+                  : pos}
               </option>
             ))}
           </select>
@@ -286,17 +687,34 @@ export default function PlayerSelector({
               type="checkbox"
               checked={activeOnly}
               onChange={event => {
-                setActiveOnly(event.target.checked);
+                setActiveOnly(
+                  event.target.checked
+                );
                 setLimit(100);
               }}
             />
             {" Active players only"}
           </label>
+
+          <label>
+            <input
+              type="checkbox"
+              checked={gradedOnly}
+              disabled={!catalog}
+              onChange={event => {
+                setGradedOnly(
+                  event.target.checked
+                );
+                setLimit(100);
+              }}
+            />
+            {" Valued players only"}
+          </label>
         </div>
 
         <p aria-live="polite">
-          {filtered.length} matching players.
-          {" Adding to Side "}
+          {filtered.length}
+          {" matching players. Adding to Side "}
           {side.toUpperCase()}.
         </p>
 
@@ -320,7 +738,8 @@ export default function PlayerSelector({
                   "PLAYER",
                   "POS",
                   "TEAM",
-                  "INJURY STATUS",
+                  "INJURY",
+                  "RANK",
                   "BLTI",
                   "ACTION",
                 ].map(label => (
@@ -335,62 +754,92 @@ export default function PlayerSelector({
             </thead>
 
             <tbody>
-              {filtered.slice(0, limit).map(player => {
-                const selected =
-                  packages.a.includes(player.id) ||
-                  packages.b.includes(player.id);
+              {filtered
+                .slice(0, limit)
+                .map(player => {
+                  const valuation =
+                    grades.get(player.id);
 
-                const full =
-                  packages[side].length >= MAX_PLAYERS;
+                  const selected =
+                    packages.a.includes(
+                      player.id
+                    ) ||
+                    packages.b.includes(
+                      player.id
+                    );
 
-                return (
-                  <tr
-                    key={player.id}
-                    style={{
-                      borderBottom:
-                        "1px solid #c9c6ba",
-                    }}
-                  >
-                    <td style={{ padding: 10 }}>
-                      <strong>{player.name}</strong>
-                    </td>
+                  const full =
+                    packages[side].length >=
+                    MAX_PLAYERS;
 
-                    <td>
-                      {player.position === "DEF"
-                        ? "D/ST"
-                        : player.position}
-                    </td>
+                  return (
+                    <tr
+                      key={player.id}
+                      style={{
+                        borderBottom:
+                          "1px solid #c9c6ba",
+                      }}
+                    >
+                      <td style={{ padding: 10 }}>
+                        <strong>
+                          {player.name}
+                        </strong>
+                      </td>
 
-                    <td>{player.team ?? "FA"}</td>
+                      <td>
+                        {player.position === "DEF"
+                          ? "D/ST"
+                          : player.position}
+                      </td>
 
-                    <td>
-                      {player.injuryStatus ??
-                        "Not reported"}
-                    </td>
+                      <td>
+                        {player.team ?? "FA"}
+                      </td>
 
-                    <td>Pending</td>
+                      <td>
+                        {player.injuryStatus ??
+                          "Not reported"}
+                      </td>
 
-                    <td style={{ padding: 8 }}>
-                      <button
-                        type="button"
-                        disabled={selected || full}
-                        style={{
-                          ...button,
-                          opacity:
-                            selected || full ? 0.45 : 1,
-                        }}
-                        onClick={() =>
-                          addPlayer(player.id)
-                        }
-                      >
-                        {selected
-                          ? "Selected"
-                          : `Add to ${side.toUpperCase()}`}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
+                      <td>
+                        {valuation?.positionalRank
+                          ? `${player.position}${valuation.positionalRank}`
+                          : "—"}
+                      </td>
+
+                      <td>
+                        <strong>
+                          {valuation?.grade
+                            ?.toFixed(1) ??
+                            "Pending"}
+                        </strong>
+                      </td>
+
+                      <td style={{ padding: 8 }}>
+                        <button
+                          type="button"
+                          disabled={
+                            selected || full
+                          }
+                          style={{
+                            ...button,
+                            opacity:
+                              selected || full
+                                ? 0.45
+                                : 1,
+                          }}
+                          onClick={() =>
+                            addPlayer(player.id)
+                          }
+                        >
+                          {selected
+                            ? "Selected"
+                            : `Add to ${side.toUpperCase()}`}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
             </tbody>
           </table>
         </div>
@@ -402,9 +851,14 @@ export default function PlayerSelector({
         {filtered.length > limit && (
           <button
             type="button"
-            style={{ ...button, marginTop: 16 }}
+            style={{
+              ...button,
+              marginTop: 16,
+            }}
             onClick={() =>
-              setLimit(previous => previous + 100)
+              setLimit(
+                previous => previous + 100
+              )
             }
           >
             LOAD MORE PLAYERS

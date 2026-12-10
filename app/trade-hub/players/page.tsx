@@ -1,11 +1,14 @@
-import { readBltiPlayerCatalog } from "../../../lib/blti-player-catalog-reader";
+import {
+  readBltiPlayerCatalog,
+} from "../../../lib/blti-player-catalog-reader";
 
 import PlayerSelector from "./player-selector";
 
 export const dynamic = "force-dynamic";
 
 export default async function PlayerCatalogPage() {
-  const catalog = await readBltiPlayerCatalog();
+  const catalog =
+    await readBltiPlayerCatalog();
 
   return (
     <main
@@ -20,12 +23,15 @@ export default async function PlayerCatalogPage() {
       <header
         style={{
           textAlign: "center",
-          borderBottom: "3px double #243026",
+          borderBottom:
+            "3px double #243026",
           paddingBottom: 20,
           marginBottom: 24,
         }}
       >
-        <strong>THE BOYS LEAGUE HQ</strong>
+        <strong>
+          THE BOYS LEAGUE HQ
+        </strong>
 
         <h1 style={{ fontSize: 42 }}>
           NFL PLAYER DATABASE
@@ -37,6 +43,10 @@ export default async function PlayerCatalogPage() {
           10-Team Redraft · Full PPR ·
           6-Point Passing TDs
         </p>
+
+        <a href="/trade-hub">
+          RETURN TO TEAM TRADE HUB
+        </a>
       </header>
 
       {catalog.status !== "ready" ? (
@@ -47,19 +57,22 @@ export default async function PlayerCatalogPage() {
             padding: 20,
           }}
         >
-          <h2>PLAYER DATABASE NOT READY</h2>
+          <h2>
+            PLAYER DATABASE NOT READY
+          </h2>
 
           <p>{catalog.reason}</p>
 
           <p>
-            The automatic refresh must complete
-            successfully before player selection
+            The automatic player refresh
+            must complete before selection
             becomes available.
           </p>
 
           {catalog.retrievedAt && (
             <p>
-              Last retrieval: {catalog.retrievedAt}
+              Last retrieval:{" "}
+              {catalog.retrievedAt}
             </p>
           )}
         </section>
@@ -74,7 +87,8 @@ export default async function PlayerCatalogPage() {
             }}
           >
             <strong>
-              {catalog.playerCount.toLocaleString()}
+              {catalog.playerCount
+                .toLocaleString()}
               {" NFL PLAYER RECORDS"}
             </strong>
 
@@ -87,22 +101,31 @@ export default async function PlayerCatalogPage() {
             </p>
 
             <p>
-              Yahoo connection not required.
-              Player identities are available,
-              but league ownership and trade
-              valuations remain unverified.
+              Evaluate hypothetical trades
+              using experimental BLTI grades.
+              Yahoo connection is not required.
+            </p>
+
+            <p>
+              This database is separate from
+              league-owned rosters. Official
+              approvals and vetoes remain
+              disabled.
             </p>
           </section>
 
           <PlayerSelector
-            players={catalog.players.map(player => ({
-              id: player.id,
-              name: player.name,
-              position: player.position,
-              team: player.team,
-              active: player.active,
-              injuryStatus: player.injuryStatus,
-            }))}
+            players={catalog.players.map(
+              player => ({
+                id: player.id,
+                name: player.name,
+                position: player.position,
+                team: player.team,
+                active: player.active,
+                injuryStatus:
+                  player.injuryStatus,
+              })
+            )}
           />
         </>
       )}
