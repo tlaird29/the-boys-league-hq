@@ -16,7 +16,8 @@
     "next": "^15.2.0",
     "pg": "^8.13.3",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "server-only": "0.0.1"
   },
   "devDependencies": {
     "@types/node": "^22.13.4",
