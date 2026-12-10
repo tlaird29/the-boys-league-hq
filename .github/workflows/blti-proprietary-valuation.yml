@@ -1,0 +1,382 @@
+
+name: BLTI Proprietary Valuation
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-proprietary-*.ts"
+      - "lib/blti-positional-dominance.ts"
+      - "lib/blti-standalone-package.ts"
+      - ".github/workflows/blti-proprietary-valuation.yml"
+
+  pull_request:
+    paths:
+      - "lib/blti-proprietary-*.ts"
+      - "lib/blti-positional-dominance.ts"
+      - "lib/blti-standalone-package.ts"
+      - ".github/workflows/blti-proprietary-valuation.yml"
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  valuation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://ci-placeholder.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test proprietary valuation
+        shell: bash
+        run: |
+          cat > blti-proprietary-fixture.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            getProprietaryWeights,
+            classifyProprietaryGrade,
+          } from "./lib/blti-proprietary-policy";
+
+          import {
+            gradeProduction,
+          } from "./lib/blti-proprietary-production";
+
+          import {
+            calculateProprietaryValuation,
+            type ProprietaryValuationInput,
+          } from "./lib/blti-proprietary-valuation";
+
+          import {
+            buildProprietaryCatalog,
+            evaluateProprietaryCatalogTrade,
+            type ProprietaryCatalogPlayer,
+          } from "./lib/blti-proprietary-catalog";
+
+          import type {
+            BltiPosition,
+          } from "./lib/blti-positional-dominance";
+
+          const now =
+            Date.parse("2026-12-10T16:00:00Z");
+
+          const observedAt =
+            new Date(now).toISOString();
+
+          for (const phase of [
+            "offseason",
+            "preseason",
+            "early-season",
+            "midseason",
+            "late-season",
+            "playoffs",
+          ] as const) {
+            const total = Object.values(
+              getProprietaryWeights(phase)
+            ).reduce((a, b) => a + b, 0);
+
+            assert.ok(
+              Math.abs(total - 1) < 0.00001
+            );
+          }
+
+          assert.equal(
+            classifyProprietaryGrade(100),
+            "Generational"
+          );
+
+          assert.ok(
+            gradeProduction("RB", 25) >
+            gradeProduction("RB", 12)
+          );
+
+          console.log(
+            "PASS: Seasonal weights and absolute scoring"
+          );
+
+          const base: ProprietaryValuationInput = {
+            id: "synthetic-rb",
+            name: "Synthetic Running Back",
+            position: "RB",
+            season: 2026,
+            phase: "late-season",
+            observedAt,
+            identityVerified: true,
+            currentSeasonEligible: true,
+            marketGrade: 100,
+            independentMarketSources: 3,
+            positionalDominanceGrade: 100,
+            generationalEvidenceVerified: false,
+            production: {
+              position: "RB",
+              actualPointsPerGame: 35,
+              projectedPointsPerGame: 35,
+              gamesPlayed: 12,
+              remainingTeamGames: 4,
+              expectedAvailableGames: 4,
+              workloadGrade: 100,
+              projectionIncludesAvailability: false,
+            },
+            now,
+          };
+
+          const healthy =
+            calculateProprietaryValuation(base);
+
+          assert.equal(healthy.grade, 99.9);
+
+          const generational =
+            calculateProprietaryValuation({
+              ...base,
+              generationalEvidenceVerified: true,
+            });
+
+          assert.equal(generational.grade, 100);
+
+          const injured =
+            calculateProprietaryValuation({
+              ...base,
+              production: {
+                ...base.production,
+                expectedAvailableGames: 2,
+              },
+            });
+
+          assert.ok(
+            injured.grade! < healthy.grade!
+          );
+
+          const outForSeason =
+            calculateProprietaryValuation({
+              ...base,
+              production: {
+                ...base.production,
+                expectedAvailableGames: 0,
+              },
+            });
+
+          assert.equal(outForSeason.grade, 0);
+
+          const stale =
+            calculateProprietaryValuation({
+              ...base,
+              observedAt:
+                "2026-12-01T16:00:00Z",
+            });
+
+          assert.equal(stale.grade, null);
+
+          const rookie =
+            calculateProprietaryValuation({
+              ...base,
+              phase: "preseason",
+              production: {
+                ...base.production,
+                gamesPlayed: 0,
+                actualPointsPerGame: null,
+              },
+            });
+
+          assert.ok(rookie.grade !== null);
+
+          const insufficientMarket =
+            calculateProprietaryValuation({
+              ...base,
+              independentMarketSources: 1,
+            });
+
+          assert.equal(
+            insufficientMarket.components
+              ?.marketVerified,
+            false
+          );
+
+          assert.equal(
+            insufficientMarket.confidence,
+            "provisional"
+          );
+
+          console.log(
+            "PASS: Availability, rookies and evidence controls"
+          );
+
+          const catalogPlayers:
+            ProprietaryCatalogPlayer[] = [];
+
+          const positions: BltiPosition[] = [
+            "RB", "WR", "TE", "QB", "DEF", "K",
+          ];
+
+          for (const position of positions) {
+            for (let i = 0; i < 30; i++) {
+              const production =
+                position === "TE"
+                  ? i === 0
+                    ? 22
+                    : Math.max(3, 13 - i * 0.7)
+                  : position === "QB"
+                    ? Math.max(8, 30 - i * 0.7)
+                    : position === "DEF" ||
+                      position === "K"
+                      ? Math.max(2, 11 - i * 0.25)
+                      : Math.max(3, 24 - i * 0.7);
+
+              catalogPlayers.push({
+                id: `${position}-${i + 1}`,
+                name: `Synthetic ${position} ${i + 1}`,
+                position,
+                season: 2026,
+                phase: "late-season",
+                observedAt,
+                identityVerified: true,
+                currentSeasonEligible: true,
+                marketGrade:
+                  Math.max(5, 90 - i * 3),
+                independentMarketSources: 3,
+                generationalEvidenceVerified: false,
+                production: {
+                  position,
+                  actualPointsPerGame: production,
+                  projectedPointsPerGame: production,
+                  gamesPlayed: 12,
+                  remainingTeamGames: 4,
+                  expectedAvailableGames: 4,
+                  workloadGrade:
+                    Math.max(10, 95 - i * 2),
+                  projectionIncludesAvailability: false,
+                },
+              });
+            }
+          }
+
+          const catalog =
+            buildProprietaryCatalog({
+              season: 2026,
+              players: catalogPlayers,
+              now,
+            });
+
+          assert.equal(
+            catalog.eligiblePlayerCount,
+            180
+          );
+
+          assert.equal(
+            catalog.valuedPlayerCount,
+            180
+          );
+
+          const te1 = catalog.players.find(
+            player => player.id === "TE-1"
+          )!;
+
+          const wr1 = catalog.players.find(
+            player => player.id === "WR-1"
+          )!;
+
+          const te10 = catalog.players.find(
+            player => player.id === "TE-10"
+          )!;
+
+          const wr10 = catalog.players.find(
+            player => player.id === "WR-10"
+          )!;
+
+          assert.ok(
+            te1.eliteProductionAdvantage! >
+            wr1.eliteProductionAdvantage!
+          );
+
+          assert.ok(
+            wr10.grade! > te10.grade!
+          );
+
+          assert.equal(
+            te1.positionalRank,
+            1
+          );
+
+          const trade =
+            evaluateProprietaryCatalogTrade(
+              catalog,
+              ["RB-1"],
+              ["WR-2", "TE-1"],
+              now
+            );
+
+          assert.equal(
+            trade.status,
+            "calculated"
+          );
+
+          assert.equal(
+            trade.assessment?.waiverAdditionValueA,
+            0
+          );
+
+          assert.equal(
+            trade.assessment?.waiverAdditionValueB,
+            0
+          );
+
+          assert.equal(
+            trade.officialRulingsEnabled,
+            false
+          );
+
+          assert.equal(
+            evaluateProprietaryCatalogTrade(
+              catalog,
+              ["unknown-player"],
+              ["RB-1"],
+              now
+            ).status,
+            "unavailable"
+          );
+
+          console.log(
+            "PASS: Full catalog and positional rankings"
+          );
+
+          console.log(
+            "PASS: Connected standalone trade evaluation"
+          );
+
+          console.log(
+            "All proprietary valuation fixtures passed."
+          );
+          TS
+
+          trap 'rm -f blti-proprietary-fixture.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            blti-proprietary-fixture.ts
+
+      - name: Verify production build
+        run: npm run build
