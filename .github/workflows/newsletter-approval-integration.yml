@@ -1,0 +1,452 @@
+
+name: Newsletter Approval Integration
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/newsletter-*.ts"
+      - "app/api/commissioner/newsletters/**"
+      - ".github/workflows/newsletter-approval-integration.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  pull_request:
+    paths:
+      - "lib/newsletter-*.ts"
+      - "app/api/commissioner/newsletters/**"
+      - ".github/workflows/newsletter-approval-integration.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  approval-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://ci-placeholder.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test approval evidence and authorization
+        shell: bash
+        run: |
+          cat > newsletter-approval-fixture.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            buildStoredNewsletterEvidence,
+          } from "./lib/newsletter-stored-execution-evidence";
+
+          import {
+            evaluateNewsletterPublicationReadiness,
+          } from "./lib/newsletter-publication-readiness";
+
+          import {
+            newsletterDeliveryKey,
+            type NewsletterDeliveryIdentity,
+          } from "./lib/newsletter-delivery-identity";
+
+          import {
+            getNewsletterDraftRevision,
+          } from "./lib/newsletter-draft-revision";
+
+          import {
+            approveAndPublishNewsletter,
+          } from "./lib/newsletter-approval-service";
+
+          import type {
+            NewsletterExecutionRecord,
+          } from "./lib/newsletter-execution-store";
+
+          import type {
+            SupabaseClient,
+          } from "@supabase/supabase-js";
+
+          const draft = {
+            id: "00000000-0000-4000-8000-000000000001",
+            status: "draft",
+            updated_at: "2026-11-25T15:00:00Z",
+            sections: [
+              {
+                id: "intro",
+                title: "Synthetic fixture",
+                body: "Synthetic test content",
+              },
+            ],
+            history: [],
+          };
+
+          const identity: NewsletterDeliveryIdentity = {
+            year: 2026,
+            week: 12,
+            draftId: draft.id,
+            revision:
+              getNewsletterDraftRevision(draft),
+          };
+
+          const commissionerId =
+            "synthetic-commissioner";
+
+          const record: NewsletterExecutionRecord = {
+            season: identity.year,
+            week: identity.week,
+            draft_id: identity.draftId,
+            revision: identity.revision,
+            source_reference: "synthetic-source",
+            source_verified: true,
+            scoring_final: true,
+            article_validated: true,
+            delivery_key:
+              newsletterDeliveryKey(identity),
+            delivery_status: "delivered",
+            delivery_claimed_at:
+              "2026-11-25T15:01:00Z",
+            provider_message_id:
+              "synthetic-message",
+            provider_accepted_at:
+              "2026-11-25T15:02:00Z",
+            delivered_at:
+              "2026-11-25T15:03:00Z",
+            approved_at:
+              "2026-11-25T15:04:00Z",
+            approved_by: commissionerId,
+          };
+
+          function evaluate(
+            changes: Partial<NewsletterExecutionRecord> = {},
+            current = identity,
+            authenticated = true,
+            approver = commissionerId,
+            authorized = true
+          ) {
+            const evidence =
+              buildStoredNewsletterEvidence({
+                currentDraft: current,
+                record: {
+                  ...record,
+                  ...changes,
+                },
+                commissionerAuthenticated:
+                  authenticated,
+                commissionerId: approver,
+                deliveryAuthorized: authorized,
+                publicationAuthorized: authorized,
+              });
+
+            return evaluateNewsletterPublicationReadiness(
+              evidence
+            );
+          }
+
+          async function main() {
+
+            const complete = evaluate();
+
+            assert.equal(
+              complete.deliveryReady,
+              true
+            );
+
+            assert.equal(
+              complete.approvalReady,
+              true
+            );
+
+            assert.equal(
+              complete.publicationReady,
+              true
+            );
+
+            console.log(
+              "PASS: Complete synthetic approval evidence"
+            );
+
+            assert.equal(
+              evaluate({
+                approved_at: null,
+                approved_by: null,
+              }).publicationReady,
+              false
+            );
+
+            console.log(
+              "PASS: Missing approval blocks publication"
+            );
+
+            assert.equal(
+              evaluate({
+                delivery_status: "accepted",
+                delivered_at: null,
+              }).approvalReady,
+              false
+            );
+
+            console.log(
+              "PASS: Provider acceptance alone is insufficient"
+            );
+
+            assert.equal(
+              evaluate({
+                delivery_status: "uncertain",
+              }).publicationReady,
+              false
+            );
+
+            console.log(
+              "PASS: Uncertain delivery blocks publication"
+            );
+
+            assert.equal(
+              evaluate({
+                source_verified: false,
+              }).publicationReady,
+              false
+            );
+
+            assert.equal(
+              evaluate({
+                source_reference: "",
+              }).publicationReady,
+              false
+            );
+
+            console.log(
+              "PASS: Source provenance is required"
+            );
+
+            assert.equal(
+              evaluate({
+                scoring_final: false,
+              }).publicationReady,
+              false
+            );
+
+            assert.equal(
+              evaluate({
+                article_validated: false,
+              }).publicationReady,
+              false
+            );
+
+            console.log(
+              "PASS: Scoring and article validation required"
+            );
+
+            assert.equal(
+              evaluate(
+                {},
+                identity,
+                false
+              ).publicationReady,
+              false
+            );
+
+            assert.equal(
+              evaluate(
+                {},
+                identity,
+                true,
+                "different-commissioner"
+              ).publicationReady,
+              false
+            );
+
+            console.log(
+              "PASS: Commissioner identity is required"
+            );
+
+            assert.equal(
+              evaluate({
+                approved_at:
+                  "2026-11-25T15:02:30Z",
+              }).publicationReady,
+              false
+            );
+
+            console.log(
+              "PASS: Approval cannot precede delivery"
+            );
+
+            assert.equal(
+              evaluate({
+                delivered_at:
+                  "2026-11-25T15:01:30Z",
+              }).publicationReady,
+              false
+            );
+
+            console.log(
+              "PASS: Delivery chronology enforced"
+            );
+
+            assert.equal(
+              evaluate({
+                delivery_key:
+                  "incorrect-delivery-key",
+              }).publicationReady,
+              false
+            );
+
+            console.log(
+              "PASS: Delivery key must match revision"
+            );
+
+            const edited = {
+              ...draft,
+              sections: [
+                {
+                  ...draft.sections[0],
+                  body: "Edited synthetic content",
+                },
+              ],
+            };
+
+            const editedIdentity = {
+              ...identity,
+              revision:
+                getNewsletterDraftRevision(edited),
+            };
+
+            assert.notEqual(
+              editedIdentity.revision,
+              identity.revision
+            );
+
+            assert.equal(
+              evaluate(
+                {},
+                editedIdentity
+              ).publicationReady,
+              false
+            );
+
+            console.log(
+              "PASS: Editing invalidates previous approval"
+            );
+
+            assert.equal(
+              evaluate(
+                {},
+                identity,
+                true,
+                commissionerId,
+                false
+              ).publicationReady,
+              false
+            );
+
+            console.log(
+              "PASS: Authorization remains mandatory"
+            );
+
+            let databaseOperations = 0;
+
+            const client = new Proxy(
+              {},
+              {
+                get() {
+                  databaseOperations++;
+
+                  throw new Error(
+                    "Blocked execution accessed database"
+                  );
+                },
+              }
+            ) as SupabaseClient;
+
+            const result =
+              await approveAndPublishNewsletter(
+                client,
+                {
+                  identity,
+                  commissionerId,
+                  commissionerAuthenticated: true,
+                }
+              );
+
+            assert.equal(
+              result.status,
+              "blocked"
+            );
+
+            assert.equal(
+              result.approvalRecorded,
+              false
+            );
+
+            assert.equal(
+              result.published,
+              false
+            );
+
+            assert.equal(
+              result.preservePreviousPublishedEdition,
+              true
+            );
+
+            assert.equal(
+              databaseOperations,
+              0
+            );
+
+            console.log(
+              "PASS: Production approval remains disabled"
+            );
+
+            console.log(
+              "All approval evidence tests passed."
+            );
+
+            console.log(
+              "Production database operations: 0"
+            );
+
+            console.log(
+              "Published newsletters: 0"
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          trap 'rm -f newsletter-approval-fixture.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            newsletter-approval-fixture.ts
+
+      - name: Verify production build
+        run: npm run build
