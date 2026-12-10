@@ -9,7 +9,7 @@ import {
 
 import {
   refreshBltiNflPerformance,
-} from "@/lib/blti-nfl-performance-refresh";
+} from "../../../../lib/blti-nfl-performance-refresh";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
