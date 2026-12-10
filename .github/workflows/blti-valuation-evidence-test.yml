@@ -1,0 +1,230 @@
+name: BLTI Valuation Evidence Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  valuation-evidence:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Verify valuation evidence
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-valuation-evidence-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            buildBltiPerformanceEvidence,
+          } from "../lib/blti-performance-evidence";
+
+          import type {
+            StoredPerformancePlayer,
+          } from "../lib/blti-nfl-performance-validation";
+
+          const players: StoredPerformancePlayer[] = [
+            {
+              id: "101",
+              playerId: "101",
+              name: "Test Running Back",
+              position: "RB",
+              team: "DET",
+              gsisId: "00-1234567",
+              active: true,
+              identityVerified: true,
+              actualPointsPerGame: 24.5,
+              projectedPointsPerGame: null,
+              projectionsVerified: false,
+              grade: null,
+            },
+            {
+              id: "102",
+              playerId: "102",
+              name: "Test Wide Receiver",
+              position: "WR",
+              team: "DAL",
+              gsisId: "00-1234568",
+              active: true,
+              identityVerified: true,
+              actualPointsPerGame: 21.8,
+              projectedPointsPerGame: null,
+              projectionsVerified: false,
+              grade: null,
+            },
+            {
+              id: "103",
+              playerId: "103",
+              name: "Test Tight End",
+              position: "TE",
+              team: "LV",
+              gsisId: "00-1234569",
+              active: true,
+              identityVerified: true,
+              actualPointsPerGame: 19.4,
+              projectedPointsPerGame: null,
+              projectionsVerified: false,
+              grade: null,
+            },
+          ];
+
+          const evidence =
+            buildBltiPerformanceEvidence(
+              players,
+              2026,
+              13
+            );
+
+          assert.equal(
+            evidence.playerCount,
+            3
+          );
+
+          assert.equal(
+            evidence.players[0]
+              .actualPointsPerGame,
+            24.5
+          );
+
+          assert.equal(
+            evidence.players[1]
+              .actualPointsPerGame,
+            21.8
+          );
+
+          assert.equal(
+            evidence.players[2]
+              .actualPointsPerGame,
+            19.4
+          );
+
+          assert.equal(
+            evidence.yahooConnectionRequired,
+            false
+          );
+
+          assert.equal(
+            evidence.officialRulingsEnabled,
+            false
+          );
+
+          for (const player of evidence.players) {
+            assert.equal(
+              player.projectedPointsPerGame,
+              null
+            );
+
+            assert.equal(
+              player.projectionsVerified,
+              false
+            );
+
+            assert.equal(
+              player.participationVerified,
+              false
+            );
+
+            assert.equal(
+              player.currentSeasonEligibilityVerified,
+              false
+            );
+          }
+
+          assert.throws(() =>
+            buildBltiPerformanceEvidence(
+              [...players, players[0]],
+              2026,
+              13
+            )
+          );
+
+          assert.throws(() =>
+            buildBltiPerformanceEvidence(
+              [
+                ...players,
+                {
+                  ...players[0],
+                  id: "104",
+                  playerId: "104",
+                },
+              ],
+              2026,
+              13
+            )
+          );
+
+          assert.throws(() =>
+            buildBltiPerformanceEvidence(
+              [{
+                ...players[0],
+                actualPointsPerGame: NaN,
+              }],
+              2026,
+              13
+            )
+          );
+
+          assert.throws(() =>
+            buildBltiPerformanceEvidence(
+              players,
+              2026,
+              19
+            )
+          );
+
+          console.log(
+            "PASS: Performance evidence integration"
+          );
+
+          console.log(
+            "PASS: Actual production preserved"
+          );
+
+          console.log(
+            "PASS: Duplicate identity protection"
+          );
+
+          console.log(
+            "PASS: Invalid statistics protection"
+          );
+
+          console.log(
+            "PASS: Unverified projection protection"
+          );
+
+          console.log(
+            "PASS: Independent Yahoo-free evidence"
+          );
+
+          console.log(
+            "BLTI VALUATION EVIDENCE TEST PASSED"
+          );
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-blti-valuation-evidence-ci.ts
