@@ -1,0 +1,406 @@
+
+name: BLTI Production Integration
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "supabase/migrations/**"
+      - ".github/workflows/blti-production-integration.yml"
+
+  pull_request:
+    paths:
+      - "lib/blti-*.ts"
+      - "supabase/migrations/**"
+      - ".github/workflows/blti-production-integration.yml"
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://ci-placeholder.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test valuation integration
+        shell: bash
+        run: |
+          cat > blti-production-fixture.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            medianBltiRank,
+            buildBltiMarketConsensus,
+            type BltiMarketObservation,
+          } from "./lib/blti-market-consensus";
+
+          import {
+            auditBltiPlayerCoverage,
+            type BltiCoverageInput,
+          } from "./lib/blti-player-coverage-audit";
+
+          import {
+            validBltiExecutionIdentity,
+            finalizeBltiSnapshot,
+          } from "./lib/blti-atomic-refresh-store";
+
+          import type {
+            BltiProvider,
+          } from "./lib/blti-provider-registry";
+
+          import type {
+            BltiUnifiedSnapshot,
+          } from "./lib/blti-unified-snapshot";
+
+          import type {
+            SupabaseClient,
+          } from "@supabase/supabase-js";
+
+          async function main() {
+
+            const now = Date.parse(
+              "2026-12-10T16:00:00Z"
+            );
+
+            assert.equal(
+              medianBltiRank([5, 1, 3]),
+              3
+            );
+
+            assert.equal(
+              medianBltiRank([2, 8]),
+              5
+            );
+
+            assert.equal(
+              medianBltiRank([]),
+              null
+            );
+
+            assert.equal(
+              medianBltiRank([1, NaN]),
+              null
+            );
+
+            const registry: BltiProvider[] =
+              ["a", "b", "c"].map(id => ({
+                id,
+                name: `Synthetic ${id}`,
+                independenceGroup:
+                  id === "c" ? "a" : id,
+                categories: ["market"],
+                accessAuthorized: true,
+                retentionAuthorized: true,
+                publicationAuthorized: true,
+                authorizationReference:
+                  "synthetic-testing-only",
+              }));
+
+            const observation:
+              BltiMarketObservation = {
+                playerId: "synthetic-player",
+                season: 2026,
+                source: "a",
+                independenceGroup: "a",
+                observedAt:
+                  "2026-12-10T15:00:00Z",
+                format: "redraft",
+                receptionPoints: 1,
+                passingTouchdownPoints: 6,
+                leagueSize: 10,
+                rank: 4,
+              };
+
+            const second = {
+              ...observation,
+              source: "b",
+              independenceGroup: "b",
+              rank: 8,
+            };
+
+            const consensus =
+              buildBltiMarketConsensus(
+                observation.playerId,
+                2026,
+                [observation, second],
+                registry,
+                now
+              );
+
+            assert.equal(consensus.rank, 6);
+
+            assert.equal(
+              consensus.independentSources,
+              2
+            );
+
+            assert.equal(
+              consensus.confidence,
+              "corroborated"
+            );
+
+            console.log(
+              "PASS: Independent market median"
+            );
+
+            const shared =
+              buildBltiMarketConsensus(
+                observation.playerId,
+                2026,
+                [
+                  observation,
+                  {
+                    ...observation,
+                    source: "c",
+                  },
+                ],
+                registry,
+                now
+              );
+
+            assert.equal(
+              shared.independentSources,
+              1
+            );
+
+            assert.equal(shared.rank, null);
+
+            console.log(
+              "PASS: Shared provider groups cannot inflate confidence"
+            );
+
+            for (const invalid of [
+              {
+                ...second,
+                format: "dynasty" as const,
+              },
+              {
+                ...second,
+                passingTouchdownPoints: 4,
+              },
+              {
+                ...second,
+                receptionPoints: 0.5,
+              },
+              {
+                ...second,
+                leagueSize: 12,
+              },
+              {
+                ...second,
+                observedAt:
+                  "2026-12-07T15:00:00Z",
+              },
+              {
+                ...second,
+                observedAt:
+                  "2026-12-11T15:00:00Z",
+              },
+            ]) {
+
+              assert.equal(
+                buildBltiMarketConsensus(
+                  observation.playerId,
+                  2026,
+                  [observation, invalid],
+                  registry,
+                  now
+                ).rank,
+                null
+              );
+            }
+
+            console.log(
+              "PASS: Stale and incompatible rankings rejected"
+            );
+
+            assert.equal(
+              buildBltiMarketConsensus(
+                observation.playerId,
+                2026,
+                [observation, second],
+                [],
+                now
+              ).rank,
+              null
+            );
+
+            console.log(
+              "PASS: Unauthorized providers rejected"
+            );
+
+            const coverage: BltiCoverageInput = {
+              season: 2026,
+              eligiblePlayerIds: ["p1", "p2"],
+              rosteredPlayerIds: ["p1"],
+              availablePlayerIds: ["p2"],
+              eligiblePoolVerified: true,
+              rosterOwnershipVerified: true,
+              waiverPoolVerified: true,
+              players: [
+                {
+                  id: "p1",
+                  season: 2026,
+                  position: "RB",
+                  grade: 80,
+                  confidence: "corroborated",
+                },
+                {
+                  id: "p2",
+                  season: 2026,
+                  position: "WR",
+                  grade: 25,
+                  confidence: "corroborated",
+                },
+              ],
+            };
+
+            assert.equal(
+              auditBltiPlayerCoverage(
+                coverage
+              ).valuationComplete,
+              true
+            );
+
+            assert.equal(
+              auditBltiPlayerCoverage({
+                ...coverage,
+                players: coverage.players.slice(0, 1),
+              }).catalogComplete,
+              false
+            );
+
+            assert.equal(
+              auditBltiPlayerCoverage({
+                ...coverage,
+                availablePlayerIds: ["p1", "p2"],
+              }).catalogComplete,
+              false
+            );
+
+            assert.equal(
+              auditBltiPlayerCoverage({
+                ...coverage,
+                players: [
+                  coverage.players[0],
+                  {
+                    ...coverage.players[1],
+                    grade: null,
+                    confidence: "unavailable",
+                  },
+                ],
+              }).valuationComplete,
+              false
+            );
+
+            console.log(
+              "PASS: Full roster and waiver coverage audit"
+            );
+
+            const token =
+              "00000000-0000-4000-8000-000000000001";
+
+            assert.equal(
+              validBltiExecutionIdentity(
+                "blti-2026-2026-12-10",
+                token,
+                2026
+              ),
+              true
+            );
+
+            assert.equal(
+              validBltiExecutionIdentity(
+                "blti-2025-2026-12-10",
+                token,
+                2026
+              ),
+              false
+            );
+
+            let databaseOperations = 0;
+
+            const client = new Proxy({}, {
+              get() {
+                databaseOperations++;
+                throw new Error(
+                  "Unexpected database operation"
+                );
+              },
+            }) as SupabaseClient;
+
+            const result =
+              await finalizeBltiSnapshot(
+                client,
+                "blti-2026-2026-12-10",
+                token,
+                {} as BltiUnifiedSnapshot,
+                now
+              );
+
+            assert.equal(
+              result.status,
+              "blocked"
+            );
+
+            assert.equal(
+              databaseOperations,
+              0
+            );
+
+            assert.equal(
+              result.officialRulingsEnabled,
+              false
+            );
+
+            console.log(
+              "PASS: Unauthorized atomic storage blocked"
+            );
+
+            console.log(
+              "All BLTI integration fixtures passed."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          trap 'rm -f blti-production-fixture.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            blti-production-fixture.ts
+
+      - name: Verify production build
+        run: npm run build
