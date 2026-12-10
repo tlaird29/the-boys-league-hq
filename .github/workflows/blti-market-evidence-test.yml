@@ -1,0 +1,355 @@
+name: BLTI Market Evidence Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-market-evidence.ts"
+      - "lib/blti-combined-evidence-service.ts"
+      - "lib/fantasycalc-market-source.ts"
+      - ".github/workflows/blti-market-evidence-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  market-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Verify live market evidence
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-market-evidence-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            fetchFantasyCalcMarketValues,
+          } from "../lib/fantasycalc-market-source";
+
+          import {
+            loadSleeperPlayerCatalog,
+          } from "../lib/blti-sleeper-player-source";
+
+          import {
+            loadPlayerCrosswalk,
+            enrichPlayerCatalog,
+          } from "../lib/blti-nfl-player-crosswalk";
+
+          import {
+            loadCompletedNflWeek,
+          } from "../lib/blti-nfl-completed-week";
+
+          import {
+            fetchNflversePlayerWeeks,
+          } from "../lib/nflverse-player-source";
+
+          import {
+            matchNflPerformanceIdentities,
+          } from "../lib/blti-nfl-identity-matching";
+
+          import {
+            buildNflPerformanceProfiles,
+          } from "../lib/nflverse-performance";
+
+          import {
+            buildBltiPerformanceEvidence,
+          } from "../lib/blti-performance-evidence";
+
+          import {
+            buildBltiMarketEvidence,
+          } from "../lib/blti-market-evidence";
+
+          async function main() {
+            const period =
+              await loadCompletedNflWeek();
+
+            if (period.status !== "ready") {
+              throw new Error(period.reason);
+            }
+
+            const [
+              market,
+              catalog,
+              crosswalk,
+              statistics,
+            ] = await Promise.all([
+              fetchFantasyCalcMarketValues(),
+              loadSleeperPlayerCatalog(),
+              loadPlayerCrosswalk(),
+              fetchNflversePlayerWeeks(
+                period.season
+              ),
+            ]);
+
+            console.log(
+              "Market source:",
+              market.source
+            );
+
+            console.log(
+              "Market players:",
+              market.players.length
+            );
+
+            console.log(
+              "Market players with Sleeper IDs:",
+              market.players.filter(
+                player => player.sleeperId
+              ).length
+            );
+
+            assert.ok(
+              market.players.length >= 100,
+              "Insufficient market coverage."
+            );
+
+            const enriched =
+              enrichPlayerCatalog(
+                catalog.players,
+                crosswalk.entries
+              );
+
+            const records =
+              statistics.players.filter(
+                player =>
+                  player.seasonType === "REG" &&
+                  player.season === period.season &&
+                  player.week <= period.throughWeek
+              );
+
+            const identity =
+              matchNflPerformanceIdentities(
+                enriched.players,
+                records
+              );
+
+            assert.ok(
+              identity.identityCoveragePercent >= 90
+            );
+
+            const profiles =
+              buildNflPerformanceProfiles(
+                identity.matched.map(
+                  item => ({
+                    ...item.record,
+                    playerId:
+                      item.catalogPlayerId,
+                  })
+                ),
+                period.season,
+                period.throughWeek
+              );
+
+            const index = new Map(
+              enriched.players.map(
+                player => [
+                  player.id,
+                  player,
+                ]
+              )
+            );
+
+            const stored =
+              profiles.players.map(
+                profile => {
+                  const player =
+                    index.get(
+                      profile.playerId
+                    )!;
+
+                  if (!player.gsisId) {
+                    throw new Error(
+                      "Missing matched GSIS ID."
+                    );
+                  }
+
+                  return {
+                    ...profile,
+
+                    id: player.id,
+
+                    name: player.name,
+
+                    team: player.team,
+
+                    gsisId: player.gsisId,
+
+                    active: player.active,
+
+                    identityVerified:
+                      true as const,
+
+                    actualPointsPerGame:
+                      profile.seasonAverage,
+
+                    projectedPointsPerGame:
+                      null,
+
+                    projectionsVerified:
+                      false as const,
+
+                    grade: null,
+                  };
+                }
+              );
+
+            const evidence =
+              buildBltiPerformanceEvidence(
+                stored,
+                period.season,
+                period.throughWeek
+              );
+
+            const combined =
+              buildBltiMarketEvidence(
+                evidence.players,
+                market
+              );
+
+            console.log(
+              "Performance profiles:",
+              combined.playerCount
+            );
+
+            console.log(
+              "Market identity matches:",
+              combined.matchedPlayerCount
+            );
+
+            console.log(
+              "Market coverage:",
+              combined.marketCoveragePercent
+            );
+
+            assert.ok(
+              combined.matchedPlayerCount >= 100,
+              "Insufficient verified market matches."
+            );
+
+            for (const player of combined.players) {
+              assert.equal(
+                player.grade,
+                null
+              );
+
+              assert.equal(
+                player.officialRulingsEnabled,
+                false
+              );
+
+              if (
+                player.normalizedMarketEvidence !== null
+              ) {
+                assert.ok(
+                  player.normalizedMarketEvidence >= 0 &&
+                  player.normalizedMarketEvidence <= 100
+                );
+              }
+            }
+
+            const matched =
+              combined.players.find(
+                player =>
+                  player.marketIdentityVerified
+              )!;
+
+            const duplicate =
+              market.players.find(
+                player =>
+                  player.sleeperId === matched.id
+              )!;
+
+            const ambiguous =
+              buildBltiMarketEvidence(
+                evidence.players,
+                {
+                  ...market,
+                  players: [
+                    ...market.players,
+                    duplicate,
+                  ],
+                }
+              );
+
+            assert.equal(
+              ambiguous.players.find(
+                player =>
+                  player.id === matched.id
+              )?.marketIdentityVerified,
+              false
+            );
+
+            assert.throws(() =>
+              buildBltiMarketEvidence(
+                evidence.players,
+                market,
+                Date.parse(
+                  market.retrievedAt
+                ) + 49 * 3600000
+              )
+            );
+
+            console.log(
+              "PASS: Live market retrieval"
+            );
+
+            console.log(
+              "PASS: Exact player identity matching"
+            );
+
+            console.log(
+              "PASS: Market normalization"
+            );
+
+            console.log(
+              "PASS: Duplicate identity protection"
+            );
+
+            console.log(
+              "PASS: Stale market protection"
+            );
+
+            console.log(
+              "PASS: Official valuation protection"
+            );
+
+            console.log(
+              "BLTI MARKET EVIDENCE TEST PASSED"
+            );
+
+            console.log(
+              "No Yahoo requests or database writes."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-blti-market-evidence-ci.ts
