@@ -1,0 +1,191 @@
+name: BLTI NFL Performance Test
+
+"on":
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  nfl-performance-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test NFL performance scoring
+        shell: bash
+        run: |
+          cat > blti-performance-fixture.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            calculateNflFantasyPoints,
+            type NflPerformanceStats,
+          } from "./lib/blti-nfl-performance-scoring";
+
+          import {
+            aggregateNflPerformance,
+            type NflWeeklyPerformance,
+          } from "./lib/blti-nfl-performance-aggregation";
+
+          const empty: NflPerformanceStats = {
+            passingYards: 0,
+            passingTouchdowns: 0,
+            interceptions: 0,
+            rushingYards: 0,
+            rushingTouchdowns: 0,
+            receptions: 0,
+            receivingYards: 0,
+            receivingTouchdowns: 0,
+            fumblesLost: 0,
+            twoPointConversions: 0,
+          };
+
+          assert.equal(
+            calculateNflFantasyPoints({
+              ...empty,
+              passingYards: 300,
+              passingTouchdowns: 3,
+              interceptions: 1,
+            }),
+            28
+          );
+
+          assert.equal(
+            calculateNflFantasyPoints({
+              ...empty,
+              rushingYards: 100,
+              rushingTouchdowns: 1,
+              receptions: 5,
+              receivingYards: 40,
+            }),
+            25
+          );
+
+          assert.equal(
+            calculateNflFantasyPoints({
+              ...empty,
+              receptions: 8,
+              receivingYards: 100,
+              receivingTouchdowns: 1,
+            }),
+            24
+          );
+
+          assert.equal(
+            calculateNflFantasyPoints({
+              ...empty,
+              fumblesLost: 1,
+            }),
+            -2
+          );
+
+          assert.throws(() =>
+            calculateNflFantasyPoints({
+              ...empty,
+              receptions: -1,
+            })
+          );
+
+          const rows: NflWeeklyPerformance[] = [
+            {
+              playerId: "test-rb",
+              season: 2026,
+              week: 1,
+              position: "RB",
+              participated: true,
+              stats: {
+                ...empty,
+                rushingYards: 100,
+                rushingTouchdowns: 1,
+              },
+            },
+            {
+              playerId: "test-rb",
+              season: 2026,
+              week: 2,
+              position: "RB",
+              participated: false,
+              stats: empty,
+            },
+            {
+              playerId: "test-rb",
+              season: 2026,
+              week: 3,
+              position: "RB",
+              participated: true,
+              stats: {
+                ...empty,
+                rushingYards: 80,
+              },
+            },
+          ];
+
+          const result = aggregateNflPerformance(
+            rows,
+            2026,
+            3
+          )[0];
+
+          assert.equal(result.gamesPlayed, 2);
+          assert.equal(result.totalFantasyPoints, 24);
+          assert.equal(result.actualPointsPerGame, 12);
+          assert.equal(result.recentPointsPerGame, 12);
+          assert.equal(result.projectionsVerified, false);
+          assert.equal(result.officialRulingsEnabled, false);
+
+          assert.throws(() =>
+            aggregateNflPerformance(
+              [...rows, rows[0]],
+              2026,
+              3
+            )
+          );
+
+          console.log(
+            "PASS: Six-point passing touchdowns"
+          );
+
+          console.log(
+            "PASS: Full PPR scoring"
+          );
+
+          console.log(
+            "PASS: Missed games excluded from PPG"
+          );
+
+          console.log(
+            "PASS: Duplicate performance protection"
+          );
+
+          console.log(
+            "All NFL performance tests passed."
+          );
+          TS
+
+          trap 'rm -f blti-performance-fixture.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            blti-performance-fixture.ts
