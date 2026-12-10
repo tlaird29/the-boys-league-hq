@@ -1,0 +1,239 @@
+name: BLTI Expanded Evidence Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/autodrafters-market-source.ts"
+      - "lib/blti-availability-evidence.ts"
+      - "lib/blti-performance-forecast.ts"
+      - "lib/blti-expanded-valuation-evidence.ts"
+      - ".github/workflows/blti-expanded-evidence-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  expanded-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Expanded evidence tests
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-expanded-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            fetchAutoDraftersValues,
+          } from "../lib/autodrafters-market-source";
+
+          import {
+            fetchFantasyCalcMarketValues,
+          } from "../lib/fantasycalc-market-source";
+
+          import {
+            fetchStatsGuyMarketValues,
+          } from "../lib/stats-guy-market-source";
+
+          import {
+            loadSleeperPlayerCatalog,
+          } from "../lib/blti-sleeper-player-source";
+
+          import {
+            buildExpandedValuationEvidence,
+          } from "../lib/blti-expanded-valuation-evidence";
+
+          import {
+            forecastBltiPerformance,
+          } from "../lib/blti-performance-forecast";
+
+          import type {
+            BltiPerformanceEvidence,
+          } from "../lib/blti-performance-evidence";
+
+          async function main() {
+            const [
+              autoDrafters,
+              fantasyCalc,
+              statsGuy,
+              catalog,
+            ] = await Promise.all([
+              fetchAutoDraftersValues(),
+              fetchFantasyCalcMarketValues(),
+              fetchStatsGuyMarketValues(),
+              loadSleeperPlayerCatalog(),
+            ]);
+
+            const performance:
+              BltiPerformanceEvidence[] = [];
+
+            for (const player of catalog.players) {
+              if (
+                player.position !== "QB" &&
+                player.position !== "RB" &&
+                player.position !== "WR" &&
+                player.position !== "TE"
+              ) continue;
+
+              performance.push({
+                id: player.id,
+                name: player.name,
+                position: player.position,
+                team: player.team,
+                gsisId:
+                  player.gsisId ??
+                  `fixture-${player.id}`,
+                season: 2026,
+                throughWeek: 13,
+                actualPointsPerGame: 0,
+                identityVerified: true,
+                catalogActive: player.active,
+                projectedPointsPerGame: null,
+                projectionsVerified: false,
+                currentSeasonEligibilityVerified: false,
+                participationVerified: false,
+                officialRulingsEnabled: false,
+              });
+            }
+
+            // Synthetic forecast fixtures.
+            const forecasts = performance.map(
+              player => ({
+                playerId: player.id,
+                seasonAverage: 15,
+                recentAverage: 20,
+                recordedGames: 10,
+                recentRecordedGames: 3,
+              })
+            );
+
+            const result =
+              buildExpandedValuationEvidence({
+                performance,
+                fantasyCalc,
+                statsGuy,
+                autoDrafters,
+                catalog: catalog.players,
+                forecasts,
+              });
+
+            console.log(
+              "FantasyCalc matches:",
+              result.fantasyCalcMatches
+            );
+
+            console.log(
+              "Stats Guy matches:",
+              result.statsGuyMatches
+            );
+
+            console.log(
+              "AutoDrafters matches:",
+              result.autoDraftersMatches
+            );
+
+            console.log(
+              "Three-source matches:",
+              result.threeSourceMatches
+            );
+
+            assert.ok(
+              result.autoDraftersMatches >= 50
+            );
+
+            assert.ok(
+              result.threeSourceMatches >= 30
+            );
+
+            const forecast =
+              forecastBltiPerformance({
+                playerId: "fixture",
+                seasonAverage: 15,
+                recentAverage: 20,
+                recordedGames: 10,
+                recentRecordedGames: 3,
+              });
+
+            assert.equal(
+              forecast.estimatedPointsPerGame,
+              17.25
+            );
+
+            const insufficient =
+              forecastBltiPerformance({
+                playerId: "fixture",
+                seasonAverage: 15,
+                recentAverage: null,
+                recordedGames: 1,
+                recentRecordedGames: 1,
+              });
+
+            assert.equal(
+              insufficient.estimatedPointsPerGame,
+              null
+            );
+
+            assert.equal(
+              result.valuationsReady,
+              false
+            );
+
+            for (const player of result.players) {
+              assert.equal(player.grade, null);
+
+              assert.equal(
+                player.officialRulingsEnabled,
+                false
+              );
+            }
+
+            console.log(
+              "PASS: Third valuation source"
+            );
+
+            console.log(
+              "PASS: Three-source matching"
+            );
+
+            console.log(
+              "PASS: Forecast calculations"
+            );
+
+            console.log(
+              "PASS: Insufficient data protection"
+            );
+
+            console.log(
+              "BLTI EXPANDED EVIDENCE TEST PASSED"
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-blti-expanded-ci.ts
