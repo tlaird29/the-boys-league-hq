@@ -1,0 +1,205 @@
+name: BLTI NFL Identity Matching
+
+"on":
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  identity-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test NFL player identity matching
+        shell: bash
+        run: |
+          cat > blti-identity-fixture.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            matchNflPerformanceIdentities,
+          } from "./lib/blti-nfl-identity-matching";
+
+          import type {
+            StandalonePlayer,
+          } from "./lib/blti-sleeper-player-source";
+
+          import type {
+            NflPlayerWeek,
+          } from "./lib/nflverse-player-source";
+
+          const player: StandalonePlayer = {
+            id: "sleeper-101",
+            name: "Synthetic Runner",
+            position: "RB",
+            team: "DET",
+            active: true,
+            injuryStatus: null,
+            status: "Active",
+            depthChartOrder: 1,
+            gsisId: "00-0000101",
+            yahooId: null,
+            source: "sleeper",
+          };
+
+          const record: NflPlayerWeek = {
+            playerId: "00-0000101",
+            playerName: "Synthetic Runner",
+            position: "RB",
+            team: "DET",
+            season: 2026,
+            week: 1,
+            seasonType: "REG",
+            passingYards: 0,
+            passingTouchdowns: 0,
+            interceptions: 0,
+            passingAttempts: 0,
+            passingTwoPointConversions: 0,
+            rushingYards: 100,
+            rushingTouchdowns: 1,
+            carries: 20,
+            rushingTwoPointConversions: 0,
+            receptions: 5,
+            targets: 6,
+            receivingYards: 40,
+            receivingTouchdowns: 0,
+            receivingTwoPointConversions: 0,
+            fumblesLost: 0,
+          };
+
+          const result =
+            matchNflPerformanceIdentities(
+              [player],
+              [record]
+            );
+
+          assert.equal(
+            result.matchedPlayerCount, 1
+          );
+
+          assert.equal(
+            result.identityCoveragePercent, 100
+          );
+
+          assert.equal(
+            result.matched[0].catalogPlayerId,
+            player.id
+          );
+
+          assert.equal(
+            result.officialRulingsEnabled, false
+          );
+
+          const transferred =
+            matchNflPerformanceIdentities(
+              [player],
+              [{ ...record, team: "PHI" }]
+            );
+
+          assert.equal(
+            transferred.matchedPlayerCount, 1
+          );
+
+          const unmatched =
+            matchNflPerformanceIdentities(
+              [player],
+              [{
+                ...record,
+                playerId: "unknown",
+              }]
+            );
+
+          assert.equal(
+            unmatched.matchedPlayerCount, 0
+          );
+
+          assert.equal(
+            unmatched.unmatchedPlayerIds.length, 1
+          );
+
+          const ambiguous =
+            matchNflPerformanceIdentities(
+              [
+                player,
+                {
+                  ...player,
+                  id: "duplicate",
+                },
+              ],
+              [record]
+            );
+
+          assert.equal(
+            ambiguous.ambiguousPlayerIds.length, 1
+          );
+
+          assert.equal(
+            ambiguous.matchedPlayerCount, 0
+          );
+
+          const conflict =
+            matchNflPerformanceIdentities(
+              [player],
+              [{
+                ...record,
+                position: "WR",
+              }]
+            );
+
+          assert.equal(
+            conflict.positionConflictIds.length, 1
+          );
+
+          assert.equal(
+            conflict.matchedPlayerCount, 0
+          );
+
+          console.log(
+            "PASS: Exact GSIS identity matching"
+          );
+
+          console.log(
+            "PASS: NFL team transfer handling"
+          );
+
+          console.log(
+            "PASS: Unmatched identity protection"
+          );
+
+          console.log(
+            "PASS: Ambiguous identity protection"
+          );
+
+          console.log(
+            "PASS: Position conflict protection"
+          );
+          TS
+
+          trap 'rm -f blti-identity-fixture.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            blti-identity-fixture.ts
