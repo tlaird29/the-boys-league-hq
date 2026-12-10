@@ -1,0 +1,297 @@
+name: BLTI Multi Market Test
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/stats-guy-market-source.ts"
+      - "lib/blti-multi-market-evidence.ts"
+      - "lib/fantasycalc-market-source.ts"
+      - ".github/workflows/blti-multi-market-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  multi-market:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Verify independent market sources
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-multi-market-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            fetchFantasyCalcMarketValues,
+          } from "../lib/fantasycalc-market-source";
+
+          import {
+            fetchStatsGuyMarketValues,
+          } from "../lib/stats-guy-market-source";
+
+          import {
+            loadSleeperPlayerCatalog,
+          } from "../lib/blti-sleeper-player-source";
+
+          import {
+            buildBltiMultiMarketEvidence,
+          } from "../lib/blti-multi-market-evidence";
+
+          import type {
+            BltiPerformanceEvidence,
+          } from "../lib/blti-performance-evidence";
+
+          async function main() {
+            const [
+              fantasyCalc,
+              statsGuy,
+              catalog,
+            ] = await Promise.all([
+              fetchFantasyCalcMarketValues(),
+              fetchStatsGuyMarketValues(),
+              loadSleeperPlayerCatalog(),
+            ]);
+
+            console.log(
+              "FantasyCalc players:",
+              fantasyCalc.players.length
+            );
+
+            console.log(
+              "Stats Guy players:",
+              statsGuy.playerCount
+            );
+
+            console.log(
+              "Stats Guy market timestamp:",
+              statsGuy.asOf
+            );
+
+            assert.equal(
+              statsGuy.settings.format,
+              "non_sf_redraft"
+            );
+
+            assert.equal(
+              statsGuy.settings.passTd,
+              "6pt"
+            );
+
+            assert.equal(
+              statsGuy.settings.tep,
+              "std"
+            );
+
+            const fixture:
+              BltiPerformanceEvidence[] = [];
+
+            for (const player of catalog.players) {
+              if (
+                player.position !== "QB" &&
+                player.position !== "RB" &&
+                player.position !== "WR" &&
+                player.position !== "TE"
+              ) {
+                continue;
+              }
+
+              fixture.push({
+                id: player.id,
+                name: player.name,
+                position: player.position,
+                team: player.team,
+
+                // Synthetic performance fixture.
+                // This test checks market matching,
+                // not actual NFL performance.
+                gsisId: `fixture-${player.id}`,
+                season: 2026,
+                throughWeek: 13,
+                actualPointsPerGame: 0,
+
+                identityVerified: true,
+                catalogActive: player.active,
+                projectedPointsPerGame: null,
+                projectionsVerified: false,
+                currentSeasonEligibilityVerified: false,
+                participationVerified: false,
+                officialRulingsEnabled: false,
+              });
+            }
+
+            const combined =
+              buildBltiMultiMarketEvidence(
+                fixture,
+                fantasyCalc,
+                statsGuy
+              );
+
+            console.log(
+              "FantasyCalc matches:",
+              combined.fantasyCalcMatches
+            );
+
+            console.log(
+              "Stats Guy matches:",
+              combined.statsGuyMatches
+            );
+
+            console.log(
+              "Two-source matches:",
+              combined.twoSourceMatches
+            );
+
+            console.log(
+              "Total unique market matches:",
+              combined.anySourceMatches
+            );
+
+            assert.ok(
+              combined.fantasyCalcMatches >= 100
+            );
+
+            assert.ok(
+              combined.statsGuyMatches >= 100
+            );
+
+            assert.ok(
+              combined.twoSourceMatches >= 75,
+              "Insufficient shared market coverage."
+            );
+
+            assert.equal(
+              combined.independentMarketSources,
+              2
+            );
+
+            assert.equal(
+              combined.valuationsReady,
+              false
+            );
+
+            for (const player of combined.players) {
+              assert.equal(
+                player.grade,
+                null
+              );
+
+              assert.equal(
+                player.officialRulingsEnabled,
+                false
+              );
+
+              if (
+                player.preliminaryMarketEvidence !== null
+              ) {
+                assert.ok(
+                  player.preliminaryMarketEvidence >= 0 &&
+                  player.preliminaryMarketEvidence <= 100
+                );
+              }
+            }
+
+            const sample =
+              combined.players.find(
+                player =>
+                  player.statsGuyIdentityVerified
+              )!;
+
+            const duplicate =
+              statsGuy.players.find(
+                player =>
+                  player.id === sample.id
+              )!;
+
+            const ambiguous =
+              buildBltiMultiMarketEvidence(
+                fixture,
+                fantasyCalc,
+                {
+                  ...statsGuy,
+                  players: [
+                    ...statsGuy.players,
+                    duplicate,
+                  ],
+                }
+              );
+
+            assert.equal(
+              ambiguous.players.find(
+                player =>
+                  player.id === sample.id
+              )?.statsGuyIdentityVerified,
+              false
+            );
+
+            assert.throws(() =>
+              buildBltiMultiMarketEvidence(
+                fixture,
+                fantasyCalc,
+                {
+                  ...statsGuy,
+                  asOf: "2020-01-01T00:00:00Z",
+                }
+              )
+            );
+
+            console.log(
+              "PASS: Two live market sources"
+            );
+
+            console.log(
+              "PASS: Six-point passing TD selection"
+            );
+
+            console.log(
+              "PASS: Single-QB redraft selection"
+            );
+
+            console.log(
+              "PASS: Duplicate identity protection"
+            );
+
+            console.log(
+              "PASS: Stale market protection"
+            );
+
+            console.log(
+              "BLTI MULTI MARKET TEST PASSED"
+            );
+
+            console.log(
+              "No Yahoo requests or database writes."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-blti-multi-market-ci.ts
