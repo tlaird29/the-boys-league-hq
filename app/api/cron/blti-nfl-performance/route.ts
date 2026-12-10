@@ -11,9 +11,13 @@ import {
   refreshBltiNflPerformance,
 } from "../../../../lib/blti-nfl-performance-refresh";
 
+import {
+  loadCompletedNflWeek,
+} from "../../../../lib/blti-nfl-completed-week";
+
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 function authorized(
   request: NextRequest
@@ -51,37 +55,55 @@ export async function GET(
     );
   }
 
-  const season = Number(
-    process.env.BLTI_NFL_SEASON
-  );
+  const period =
+    await loadCompletedNflWeek();
 
-  const throughWeek = Number(
-    process.env.BLTI_NFL_THROUGH_WEEK
-  );
-
-  if (
-    !Number.isInteger(season) ||
-    season < 2020 ||
-    !Number.isInteger(throughWeek) ||
-    throughWeek < 1 ||
-    throughWeek > (season === 2020 ? 17 : 18)
-  ) {
-    return NextResponse.json({
-      status: "awaiting-period-configuration",
+  if (period.status !== "ready") {
+    const result = {
+      status: "awaiting-completed-week",
+      reason: period.reason,
+      season: period.season,
       databaseWrites: 0,
+      previousSnapshotPreserved: true,
       officialRulingsEnabled: false,
-    });
+    };
+
+    console.info(
+      "[BLTI NFL Performance]",
+      result
+    );
+
+    return NextResponse.json(
+      result,
+      { status: 503 }
+    );
   }
 
   const result =
     await refreshBltiNflPerformance(
-      season,
-      throughWeek
+      period.season,
+      period.throughWeek
     );
+
+  const report = {
+    ...result,
+    automaticPeriodDiscovery: true,
+    season: period.season,
+    throughWeek: period.throughWeek,
+    completedGames:
+      period.completedGames,
+    scheduledGames:
+      period.scheduledGames,
+    regularSeasonComplete:
+      period.regularSeasonComplete,
+    scheduleCoverageVerified: true,
+    statisticsCoverageVerified: false,
+    officialRulingsEnabled: false,
+  };
 
   console.info(
     "[BLTI NFL Performance]",
-    result
+    report
   );
 
   const success = [
@@ -91,7 +113,7 @@ export async function GET(
   ].includes(result.status);
 
   return NextResponse.json(
-    result,
+    report,
     {
       status: success ? 200 : 503,
     }

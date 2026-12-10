@@ -1,0 +1,241 @@
+name: BLTI NFL Completed Week Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  completed-week:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Completed week tests
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-nfl-completed-week-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            determineNflSeason,
+            determineCompletedNflWeek,
+            parseNflSchedule,
+            type NflScheduleGame,
+          } from "../lib/blti-nfl-completed-week";
+
+          const teams = Array.from(
+            { length: 32 },
+            (_, i) => `T${i + 1}`
+          );
+
+          const games: NflScheduleGame[] = [];
+
+          for (let week = 1; week <= 18; week++) {
+            for (let i = 0; i < 32; i += 2) {
+              const byeWeek =
+                Math.floor(i / 2) + 1;
+
+              if (week === byeWeek) {
+                continue;
+              }
+
+              games.push({
+                gameId: `2026_${week}_${i}`,
+                season: 2026,
+                week,
+                gameType: "REG",
+                homeTeam: teams[i],
+                awayTeam: teams[i + 1],
+                homeScore: week <= 13 ? 24 : null,
+                awayScore: week <= 13 ? 17 : null,
+              });
+            }
+          }
+
+          assert.equal(games.length, 272);
+
+          const completed =
+            determineCompletedNflWeek(
+              games,
+              2026
+            );
+
+          assert.equal(
+            completed.status,
+            "ready"
+          );
+
+          if (completed.status !== "ready") {
+            throw new Error(
+              "Expected completed week."
+            );
+          }
+
+          assert.equal(
+            completed.throughWeek,
+            13
+          );
+
+          const incomplete = games.map(
+            game =>
+              game.week === 13
+                ? {
+                    ...game,
+                    homeScore: null,
+                    awayScore: null,
+                  }
+                : game
+          );
+
+          const previous =
+            determineCompletedNflWeek(
+              incomplete,
+              2026
+            );
+
+          assert.equal(
+            previous.status,
+            "ready"
+          );
+
+          if (previous.status === "ready") {
+            assert.equal(
+              previous.throughWeek,
+              12
+            );
+          }
+
+          const finished =
+            determineCompletedNflWeek(
+              games.map(game => ({
+                ...game,
+                homeScore: 21,
+                awayScore: 14,
+              })),
+              2026
+            );
+
+          assert.equal(
+            finished.status,
+            "ready"
+          );
+
+          if (finished.status === "ready") {
+            assert.equal(
+              finished.throughWeek,
+              18
+            );
+
+            assert.equal(
+              finished.regularSeasonComplete,
+              true
+            );
+          }
+
+          assert.equal(
+            determineCompletedNflWeek(
+              games.slice(1),
+              2026
+            ).status,
+            "unavailable"
+          );
+
+          const duplicate = [
+            ...games.slice(0, -1),
+            games[0],
+          ];
+
+          assert.equal(
+            determineCompletedNflWeek(
+              duplicate,
+              2026
+            ).status,
+            "unavailable"
+          );
+
+          assert.equal(
+            determineNflSeason(
+              new Date("2027-01-15T12:00:00Z")
+            ),
+            2026
+          );
+
+          assert.equal(
+            determineNflSeason(
+              new Date("2027-09-15T12:00:00Z")
+            ),
+            2027
+          );
+
+          const csv = [
+            "game_id,season,week,game_type,home_team,away_team,home_score,away_score",
+            "game1,2026,1,REG,BUF,DAL,24,17",
+            "game2,2026,2,REG,DAL,BUF,,",
+          ].join("\n");
+
+          const parsed =
+            parseNflSchedule(csv);
+
+          assert.equal(parsed.length, 2);
+          assert.equal(parsed[0].homeScore, 24);
+          assert.equal(parsed[1].homeScore, null);
+
+          console.log(
+            "PASS: Completed week detection"
+          );
+
+          console.log(
+            "PASS: Incomplete week protection"
+          );
+
+          console.log(
+            "PASS: Season completion detection"
+          );
+
+          console.log(
+            "PASS: Schedule coverage validation"
+          );
+
+          console.log(
+            "PASS: Duplicate game protection"
+          );
+
+          console.log(
+            "PASS: Automatic season rollover"
+          );
+
+          console.log(
+            "PASS: NFL schedule CSV parsing"
+          );
+
+          console.log(
+            "ALL NFL COMPLETED WEEK TESTS PASSED"
+          );
+          TS
+
+          npx --yes tsx@4.19.3 scripts/test-blti-nfl-completed-week-ci.ts
