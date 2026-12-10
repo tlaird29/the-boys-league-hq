@@ -1,0 +1,404 @@
+
+name: Newsletter Weekly Automation
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/newsletter-*.ts"
+      - "app/api/cron/weekly-update/**"
+      - "supabase/migrations/**"
+      - ".github/workflows/newsletter-weekly-automation.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  pull_request:
+    paths:
+      - "lib/newsletter-*.ts"
+      - "app/api/cron/weekly-update/**"
+      - "supabase/migrations/**"
+      - ".github/workflows/newsletter-weekly-automation.yml"
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  weekly-automation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://ci-placeholder.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test combined newsletter automation
+        shell: bash
+        run: |
+          cat > newsletter-weekly-fixture.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            newsletterLocalDate,
+            newsletterDeliveryWindow,
+            selectScheduledNewsletter,
+            type ScheduledNewsletterCandidate,
+          } from "./lib/newsletter-scheduled-selection";
+
+          import {
+            validNewsletterRegistration,
+            registerVerifiedNewsletter,
+          } from "./lib/newsletter-schedule-registration";
+
+          import {
+            runWeeklyNewsletterAutomation,
+          } from "./lib/newsletter-weekly-automation";
+
+          import {
+            getNewsletterGenerationReadiness,
+          } from "./lib/newsletter-generation-service";
+
+          import type {
+            SupabaseClient,
+          } from "@supabase/supabase-js";
+
+          const winter =
+            new Date("2026-12-09T16:00:00Z");
+
+          const summer =
+            new Date("2026-07-08T16:00:00Z");
+
+          const candidate: ScheduledNewsletterCandidate = {
+            identity: {
+              year: 2026,
+              week: 13,
+              draftId:
+                "00000000-0000-4000-8000-000000000001",
+              revision: "a".repeat(64),
+            },
+            deliveryDate: "2026-12-09",
+            sourceVerified: true,
+            scoringFinal: true,
+            articleValidated: true,
+            deliveryStatus: "pending",
+          };
+
+          async function main() {
+
+            assert.equal(
+              newsletterDeliveryWindow(winter),
+              true
+            );
+
+            assert.equal(
+              newsletterDeliveryWindow(summer),
+              true
+            );
+
+            assert.equal(
+              newsletterLocalDate(winter),
+              "2026-12-09"
+            );
+
+            console.log(
+              "PASS: Mountain Time winter and summer scheduling"
+            );
+
+            for (const invalid of [
+              "2026-12-09T15:59:00Z",
+              "2026-12-09T18:00:00Z",
+              "2026-12-10T16:00:00Z",
+              "2026-07-08T17:00:00Z",
+            ]) {
+              assert.equal(
+                newsletterDeliveryWindow(
+                  new Date(invalid)
+                ),
+                false
+              );
+            }
+
+            assert.equal(
+              newsletterDeliveryWindow(
+                new Date("invalid")
+              ),
+              false
+            );
+
+            console.log(
+              "PASS: Incorrect delivery windows rejected"
+            );
+
+            assert.deepEqual(
+              selectScheduledNewsletter(
+                [candidate],
+                winter
+              ),
+              {
+                status: "ready",
+                identity: candidate.identity,
+              }
+            );
+
+            assert.equal(
+              selectScheduledNewsletter(
+                [],
+                winter
+              ).status,
+              "no-candidate"
+            );
+
+            assert.equal(
+              selectScheduledNewsletter(
+                [candidate, candidate],
+                winter
+              ).status,
+              "ambiguous"
+            );
+
+            console.log(
+              "PASS: Exact edition selection and duplicate rejection"
+            );
+
+            assert.equal(
+              selectScheduledNewsletter(
+                [{
+                  ...candidate,
+                  deliveryDate: "2026-12-02",
+                }],
+                winter
+              ).status,
+              "no-candidate"
+            );
+
+            console.log(
+              "PASS: Previous editions cannot be selected"
+            );
+
+            for (const change of [
+              { sourceVerified: false },
+              { scoringFinal: false },
+              { articleValidated: false },
+              { deliveryStatus: "claimed" },
+              { deliveryStatus: "accepted" },
+              { deliveryStatus: "delivered" },
+              { deliveryStatus: "uncertain" },
+            ]) {
+
+              assert.equal(
+                selectScheduledNewsletter(
+                  [{
+                    ...candidate,
+                    ...change,
+                  }],
+                  winter
+                ).status,
+                "ineligible"
+              );
+            }
+
+            console.log(
+              "PASS: Unverified and previously processed editions rejected"
+            );
+
+            const registration = {
+              identity: candidate.identity,
+              sourceReference:
+                "synthetic-verification",
+              sourceVerified: true,
+              scoringFinal: true,
+              articleValidated: true,
+              deliveryDate:
+                candidate.deliveryDate,
+            };
+
+            assert.equal(
+              validNewsletterRegistration(
+                registration,
+                winter
+              ),
+              true
+            );
+
+            assert.equal(
+              validNewsletterRegistration(
+                {
+                  ...registration,
+                  deliveryDate: "2026-12-16",
+                },
+                winter
+              ),
+              true
+            );
+
+            for (const invalid of [
+              { sourceReference: "" },
+              { sourceVerified: false },
+              { scoringFinal: false },
+              { articleValidated: false },
+              { deliveryDate: "2026-12-02" },
+              { deliveryDate: "2026-12-10" },
+              { deliveryDate: "2026-12-23" },
+              { deliveryDate: "2026-02-30" },
+            ]) {
+
+              assert.equal(
+                validNewsletterRegistration(
+                  {
+                    ...registration,
+                    ...invalid,
+                  },
+                  winter
+                ),
+                false
+              );
+            }
+
+            console.log(
+              "PASS: Registration verification and date restrictions"
+            );
+
+            let databaseOperations = 0;
+
+            const client = new Proxy(
+              {},
+              {
+                get() {
+                  databaseOperations++;
+
+                  throw new Error(
+                    "Unauthorized database access"
+                  );
+                },
+              }
+            ) as SupabaseClient;
+
+            const registered =
+              await registerVerifiedNewsletter(
+                client,
+                registration
+              );
+
+            assert.equal(
+              registered.status,
+              "blocked"
+            );
+
+            assert.equal(
+              registered.registered,
+              false
+            );
+
+            assert.equal(
+              databaseOperations,
+              0
+            );
+
+            console.log(
+              "PASS: Unauthorized registration performs no database operations"
+            );
+
+            const automation =
+              await runWeeklyNewsletterAutomation(
+                winter
+              );
+
+            assert.equal(
+              automation.status,
+              "blocked"
+            );
+
+            assert.equal(
+              automation.providerRequests,
+              0
+            );
+
+            assert.equal(
+              automation.emailsAccepted,
+              0
+            );
+
+            assert.equal(
+              automation.automaticPublicationPerformed,
+              false
+            );
+
+            assert.equal(
+              automation.commissionerApprovalRequired,
+              true
+            );
+
+            console.log(
+              "PASS: Scheduled delivery remains authorization gated"
+            );
+
+            const generation =
+              getNewsletterGenerationReadiness();
+
+            assert.equal(
+              generation.ready,
+              false
+            );
+
+            assert.equal(
+              generation.independentFactualReviewRequired,
+              true
+            );
+
+            assert.equal(
+              generation.automaticPublicationEnabled,
+              false
+            );
+
+            console.log(
+              "PASS: Generation authorization remains enforced"
+            );
+
+            console.log(
+              "All combined newsletter automation tests passed."
+            );
+
+            console.log("Real emails sent: 0");
+            console.log("Real AI requests: 0");
+            console.log("Production database writes: 0");
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          trap 'rm -f newsletter-weekly-fixture.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            newsletter-weekly-fixture.ts
+
+      - name: Verify production build
+        run: npm run build
