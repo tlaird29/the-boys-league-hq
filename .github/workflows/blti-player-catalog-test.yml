@@ -1,0 +1,40 @@
+name: BLTI Player Catalog Test
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  player-catalog-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Compile catalog tests
+        run: |
+          npx tsc \
+            scripts/test-blti-player-catalog.ts \
+            --outDir .catalog-tests \
+            --module commonjs \
+            --target ES2022 \
+            --esModuleInterop \
+            --skipLibCheck
+
+      - name: Run catalog tests
+        run: node .catalog-tests/scripts/test-blti-player-catalog.js
