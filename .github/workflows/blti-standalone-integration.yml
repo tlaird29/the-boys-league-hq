@@ -1,0 +1,310 @@
+
+name: BLTI Standalone Integration
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-standalone-*.ts"
+      - "lib/blti-sleeper-player-source.ts"
+      - "lib/blti-positional-dominance.ts"
+      - ".github/workflows/blti-standalone-integration.yml"
+
+  pull_request:
+    paths:
+      - "lib/blti-standalone-*.ts"
+      - "lib/blti-sleeper-player-source.ts"
+      - "lib/blti-positional-dominance.ts"
+      - ".github/workflows/blti-standalone-integration.yml"
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://ci-placeholder.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test standalone BLTI
+        shell: bash
+        run: |
+          cat > blti-standalone-fixture.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            getStandaloneSourceReadiness,
+            BLTI_STANDALONE_REQUIREMENTS,
+          } from "./lib/blti-standalone-sources";
+
+          import {
+            normalizeSleeperPlayers,
+          } from "./lib/blti-sleeper-player-source";
+
+          import {
+            calculatePositionalDominance,
+            type PositionalPerformance,
+          } from "./lib/blti-positional-dominance";
+
+          import {
+            evaluateStandalonePackage,
+          } from "./lib/blti-standalone-package";
+
+          const readiness =
+            getStandaloneSourceReadiness();
+
+          assert.equal(readiness.ready, false);
+
+          assert.equal(
+            BLTI_STANDALONE_REQUIREMENTS
+              .requiresYahooConnection,
+            false
+          );
+
+          assert.equal(
+            BLTI_STANDALONE_REQUIREMENTS
+              .minimumIndependentMarketSources,
+            3
+          );
+
+          console.log(
+            "PASS: Standalone source requirements"
+          );
+
+          const catalog = normalizeSleeperPlayers({
+            "101": {
+              player_id: "101",
+              first_name: "Synthetic",
+              last_name: "Runner",
+              position: "RB",
+              team: "DET",
+              active: true,
+              injury_status: "Questionable",
+              depth_chart_order: 1,
+            },
+            "DET": {
+              player_id: "DET",
+              position: "DEF",
+              team: "DET",
+            },
+            "999": {
+              player_id: "999",
+              position: "OL",
+            },
+          });
+
+          assert.equal(catalog.length, 2);
+
+          assert.equal(
+            catalog.find(p => p.id === "101")
+              ?.injuryStatus,
+            "Questionable"
+          );
+
+          assert.equal(
+            catalog.find(p => p.id === "DET")
+              ?.position,
+            "DEF"
+          );
+
+          assert.throws(() =>
+            normalizeSleeperPlayers(null)
+          );
+
+          console.log(
+            "PASS: Player catalog normalization"
+          );
+
+          const players: PositionalPerformance[] = [];
+
+          for (let i = 0; i < 25; i++) {
+            const wr = Math.max(
+              5,
+              23 - i * 0.65
+            );
+
+            const te =
+              i === 0
+                ? 22
+                : Math.max(3, 13 - i * 0.8);
+
+            players.push({
+              id: `wr-${i + 1}`,
+              position: "WR",
+              actualPointsPerGame: wr,
+              projectedPointsPerGame: wr,
+              gamesPlayed: 12,
+            });
+
+            players.push({
+              id: `te-${i + 1}`,
+              position: "TE",
+              actualPointsPerGame: te,
+              projectedPointsPerGame: te,
+              gamesPlayed: 12,
+            });
+          }
+
+          const dominance =
+            calculatePositionalDominance(players);
+
+          const wr1 = dominance.find(
+            p => p.id === "wr-1"
+          )!;
+
+          const te1 = dominance.find(
+            p => p.id === "te-1"
+          )!;
+
+          const wr10 = dominance.find(
+            p => p.id === "wr-10"
+          )!;
+
+          const te10 = dominance.find(
+            p => p.id === "te-10"
+          )!;
+
+          assert.equal(te1.positionalRank, 1);
+
+          assert.ok(
+            te1.eliteProductionAdvantage! >
+            wr1.eliteProductionAdvantage!
+          );
+
+          assert.ok(
+            wr10.positionalScore! >
+            te10.positionalScore!
+          );
+
+          console.log(
+            "PASS: Elite TE dominance and WR positional depth"
+          );
+
+          const gibbs = {
+            id: "gibbs",
+            name: "Jahmyr Gibbs",
+            grade: 96,
+          };
+
+          const lamb = {
+            id: "lamb",
+            name: "CeeDee Lamb",
+            grade: 88,
+          };
+
+          const bowers = {
+            id: "bowers",
+            name: "Brock Bowers",
+            grade: 45,
+          };
+
+          const trade =
+            evaluateStandalonePackage(
+              [gibbs],
+              [lamb, bowers]
+            );
+
+          assert.equal(
+            trade.assessment?.withinThreshold,
+            true
+          );
+
+          assert.equal(
+            trade.assessment?.gap,
+            23.5
+          );
+
+          assert.equal(
+            trade.assessment?.waiverAdditionValueA,
+            0
+          );
+
+          assert.equal(
+            trade.assessment?.waiverAdditionValueB,
+            0
+          );
+
+          const reverse =
+            evaluateStandalonePackage(
+              [lamb, bowers],
+              [gibbs]
+            );
+
+          assert.equal(
+            reverse.assessment?.gap,
+            trade.assessment?.gap
+          );
+
+          const rejected =
+            evaluateStandalonePackage(
+              [gibbs],
+              [{
+                id: "depth",
+                name: "Synthetic depth player",
+                grade: 15,
+              }]
+            );
+
+          assert.equal(
+            rejected.assessment?.withinThreshold,
+            false
+          );
+
+          const duplicate =
+            evaluateStandalonePackage(
+              [gibbs],
+              [gibbs]
+            );
+
+          assert.equal(
+            duplicate.status,
+            "unavailable"
+          );
+
+          assert.equal(
+            trade.officialRulingsEnabled,
+            false
+          );
+
+          console.log(
+            "PASS: Trade calibration benchmark"
+          );
+
+          console.log(
+            "PASS: No waiver addition values"
+          );
+
+          console.log(
+            "All standalone BLTI fixtures passed."
+          );
+          TS
+
+          trap 'rm -f blti-standalone-fixture.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            blti-standalone-fixture.ts
+
+      - name: Verify production build
+        run: npm run build
