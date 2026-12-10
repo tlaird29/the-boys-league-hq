@@ -1,7 +1,4 @@
-
-import type {
-  ReactNode,
-} from "react";
+import type { ReactNode } from "react";
 
 import Link from "next/link";
 
@@ -42,11 +39,7 @@ export default function TradeHubLayout({
             fontSize: 12,
           }}
         >
-          <strong
-            style={{
-              letterSpacing: 1,
-            }}
-          >
+          <strong style={{ letterSpacing: 1 }}>
             THE TRADE HUB
             {" · "}
             BLTI
@@ -65,6 +58,13 @@ export default function TradeHubLayout({
               style={linkStyle}
             >
               TRADE EVALUATOR
+            </Link>
+
+            <Link
+              href="/trade-hub/players"
+              style={linkStyle}
+            >
+              NFL PLAYER DATABASE
             </Link>
 
             <a
@@ -86,14 +86,14 @@ export default function TradeHubLayout({
             color: "#253027",
           }}
         >
-          <strong>
-            PRE-PRODUCTION MODE:
-          </strong>
+          <strong>PRE-PRODUCTION MODE:</strong>
           {" "}
           Official trade rulings remain disabled.
           The public evaluator requires verified
           current-season valuations and league
-          roster information.
+          roster information. The standalone NFL
+          player database does not require Yahoo
+          connectivity.
         </div>
       </nav>
 
