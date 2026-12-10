@@ -1,0 +1,240 @@
+name: BLTI Identity Diagnostic
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/blti-identity-diagnostic.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  identity-diagnostic:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Diagnose player identities
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/blti-identity-diagnostic-ci.ts <<'TS'
+          import {
+            loadCompletedNflWeek,
+          } from "../lib/blti-nfl-completed-week";
+
+          import {
+            fetchNflversePlayerWeeks,
+          } from "../lib/nflverse-player-source";
+
+          import {
+            normalizeSleeperPlayers,
+          } from "../lib/blti-sleeper-player-source";
+
+          import {
+            matchNflPerformanceIdentities,
+          } from "../lib/blti-nfl-identity-matching";
+
+          async function main() {
+            const period =
+              await loadCompletedNflWeek();
+
+            if (period.status !== "ready") {
+              throw new Error(period.reason);
+            }
+
+            const source =
+              await fetchNflversePlayerWeeks(
+                period.season
+              );
+
+            const records =
+              source.players.filter(
+                player =>
+                  player.seasonType === "REG" &&
+                  player.week <= period.throughWeek
+              );
+
+            const response = await fetch(
+              "https://api.sleeper.app/v1/players/nfl",
+              {
+                signal: AbortSignal.timeout(30000),
+              }
+            );
+
+            if (!response.ok) {
+              throw new Error(
+                `Sleeper HTTP ${response.status}`
+              );
+            }
+
+            const raw = await response.json();
+
+            const catalog =
+              normalizeSleeperPlayers(raw);
+
+            const identity =
+              matchNflPerformanceIdentities(
+                catalog,
+                records
+              );
+
+            console.log("IDENTITY SUMMARY", {
+              season: period.season,
+              throughWeek: period.throughWeek,
+              sourcePlayers:
+                identity.sourcePlayerCount,
+              matchedPlayers:
+                identity.matchedPlayerCount,
+              unmatchedPlayers:
+                identity.unmatchedPlayerIds.length,
+              ambiguousPlayers:
+                identity.ambiguousPlayerIds.length,
+              positionConflicts:
+                identity.positionConflictIds.length,
+              coverage:
+                identity.identityCoveragePercent,
+              catalogPlayers: catalog.length,
+              catalogWithGsis:
+                catalog.filter(
+                  player => player.gsisId
+                ).length,
+            });
+
+            const offensive = catalog.filter(
+              player =>
+                ["QB", "RB", "WR", "TE"]
+                  .includes(player.position)
+            );
+
+            console.log(
+              "OFFENSIVE PLAYER COVERAGE",
+              {
+                total: offensive.length,
+                withGsis: offensive.filter(
+                  player => player.gsisId
+                ).length,
+                activeWithGsis: offensive.filter(
+                  player =>
+                    player.active &&
+                    player.gsisId
+                ).length,
+              }
+            );
+
+            const fields = [
+              "gsis_id",
+              "gsis_it_id",
+              "sportradar_id",
+              "espn_id",
+              "yahoo_id",
+              "fantasy_data_id",
+              "rotowire_id",
+              "pfr_id",
+            ];
+
+            const rows = Object.values(raw) as
+              Record<string, unknown>[];
+
+            for (const field of fields) {
+              console.log(
+                "EXTERNAL ID COVERAGE",
+                field,
+                rows.filter(
+                  row =>
+                    row &&
+                    row[field] !== null &&
+                    row[field] !== undefined &&
+                    row[field] !== ""
+                ).length
+              );
+            }
+
+            const unmatched = new Set(
+              identity.unmatchedPlayerIds
+            );
+
+            const seen = new Set<string>();
+
+            for (const record of records) {
+              if (
+                !unmatched.has(record.playerId) ||
+                seen.has(record.playerId)
+              ) {
+                continue;
+              }
+
+              seen.add(record.playerId);
+
+              const candidates = offensive.filter(
+                player =>
+                  player.name.toLowerCase() ===
+                    record.playerName.toLowerCase()
+              );
+
+              console.log(
+                "UNMATCHED PLAYER SAMPLE",
+                {
+                  nflverseId: record.playerId,
+                  name: record.playerName,
+                  position: record.position,
+                  team: record.team,
+                  sleeperCandidates:
+                    candidates.map(player => ({
+                      id: player.id,
+                      name: player.name,
+                      gsisId: player.gsisId,
+                      position: player.position,
+                      team: player.team,
+                    })),
+                }
+              );
+
+              if (seen.size >= 30) break;
+            }
+
+            console.log(
+              "MATCHED PLAYER SAMPLES",
+              identity.matched.slice(0, 10).map(
+                item => ({
+                  sleeperId: item.catalogPlayerId,
+                  gsisId: item.gsisId,
+                  name: item.record.playerName,
+                })
+              )
+            );
+
+            console.log(
+              "DIAGNOSTIC COMPLETE"
+            );
+
+            console.log(
+              "No database writes or Yahoo requests."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/blti-identity-diagnostic-ci.ts
