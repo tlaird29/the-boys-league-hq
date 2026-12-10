@@ -1,0 +1,542 @@
+
+name: Newsletter Delivery Adapter
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/newsletter-*.ts"
+      - ".github/workflows/newsletter-delivery-adapter.yml"
+
+  pull_request:
+    paths:
+      - "lib/newsletter-*.ts"
+      - ".github/workflows/newsletter-delivery-adapter.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  delivery-adapter:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://ci-placeholder.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        shell: bash
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Test execution adapter
+        shell: bash
+        run: |
+          cat > newsletter-adapter-fixture.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            executeNewsletterDelivery,
+            type NewsletterDeliveryAdapterInput,
+          } from "./lib/newsletter-delivery-adapter";
+
+          import {
+            newsletterDeliveryKey,
+            type NewsletterDeliveryIdentity,
+          } from "./lib/newsletter-delivery-identity";
+
+          import type {
+            NewsletterExecutionRecord,
+          } from "./lib/newsletter-execution-store";
+
+          import type {
+            ArticleSection,
+          } from "./lib/newsletter-article-generation";
+
+          import {
+            getNewsletterDeliveryServiceReadiness,
+            runNewsletterDeliveryService,
+          } from "./lib/newsletter-delivery-service";
+
+          const identity: NewsletterDeliveryIdentity = {
+            year: 2026,
+            week: 12,
+            draftId: "00000000-0000-4000-8000-000000000001",
+            revision: "a".repeat(64),
+          };
+
+          const sectionIds = [
+            "intro",
+            "matchup1",
+            "matchup2",
+            "matchup3",
+            "matchup4",
+            "matchup5",
+            "awards",
+            "closing",
+          ];
+
+          const sections = sectionIds.map(
+            (id, index) => ({
+              id,
+              title: index === 0
+                ? "THE BOYS LEAGUE HQ • WEEKLY EDITION"
+                : "",
+              body:
+                "This synthetic article section exists only to verify the isolated newsletter delivery workflow. " +
+                (id === "closing"
+                  ? "ICE TF UP! 🏈"
+                  : ""),
+            })
+          ) as unknown as ArticleSection[];
+
+          function fixture() {
+
+            let loads = 0;
+            let sends = 0;
+            let claims = 0;
+
+            const record: NewsletterExecutionRecord = {
+              season: identity.year,
+              week: identity.week,
+              draft_id: identity.draftId,
+              revision: identity.revision,
+              source_reference: "synthetic-fixture",
+              source_verified: true,
+              scoring_final: true,
+              article_validated: true,
+              delivery_key: null,
+              delivery_status: "pending",
+              delivery_claimed_at: null,
+              provider_message_id: null,
+              provider_accepted_at: null,
+              delivered_at: null,
+              approved_at: null,
+              approved_by: null,
+            };
+
+            const input: NewsletterDeliveryAdapterInput = {
+
+              authorized: true,
+
+              executionEnabled: true,
+
+              loadDraft: async () => {
+                loads++;
+
+                return {
+                  identity: { ...identity },
+                  sections,
+                };
+              },
+
+              store: {
+
+                load: async () => ({
+                  status: "ready",
+                  record: { ...record },
+                }),
+
+                claim: async (_, key) => {
+
+                  claims++;
+
+                  if (
+                    record.delivery_status !== "pending"
+                  ) {
+                    return { status: "unchanged" };
+                  }
+
+                  record.delivery_status = "claimed";
+                  record.delivery_key = key;
+                  record.delivery_claimed_at =
+                    new Date().toISOString();
+
+                  return { status: "recorded" };
+                },
+
+                recordAcceptance: async (_, key, receipt) => {
+
+                  assert.equal(
+                    key,
+                    newsletterDeliveryKey(identity)
+                  );
+
+                  record.delivery_status = "accepted";
+                  record.provider_message_id =
+                    receipt.messageId;
+
+                  record.provider_accepted_at =
+                    receipt.acceptedAt;
+
+                  return { status: "recorded" };
+                },
+
+                markUncertain: async () => {
+                  record.delivery_status = "uncertain";
+
+                  return { status: "recorded" };
+                },
+              },
+
+              provider: async email => {
+
+                sends++;
+
+                assert.equal(
+                  email.idempotencyKey,
+                  newsletterDeliveryKey(identity)
+                );
+
+                return {
+                  messageId: "synthetic-email-receipt",
+                  acceptedAt: new Date().toISOString(),
+                };
+              },
+            };
+
+            return {
+              input,
+              record,
+              counters: () => ({
+                loads,
+                sends,
+                claims,
+              }),
+            };
+          }
+
+          async function main() {
+
+            {
+              const f = fixture();
+
+              f.input.authorized = false;
+
+              const result =
+                await executeNewsletterDelivery(f.input);
+
+              assert.equal(result.status, "blocked");
+
+              assert.deepEqual(
+                f.counters(),
+                { loads: 0, sends: 0, claims: 0 }
+              );
+
+              console.log(
+                "PASS: Unauthorized execution performs no operations"
+              );
+            }
+
+            {
+              const f = fixture();
+
+              f.input.executionEnabled = false;
+
+              const result =
+                await executeNewsletterDelivery(f.input);
+
+              assert.equal(result.status, "blocked");
+              assert.equal(f.counters().sends, 0);
+
+              console.log(
+                "PASS: Disabled execution remains blocked"
+              );
+            }
+
+            {
+              const f = fixture();
+
+              f.input.loadDraft = async () => null;
+
+              const result =
+                await executeNewsletterDelivery(f.input);
+
+              assert.equal(result.status, "no-candidate");
+              assert.equal(f.counters().sends, 0);
+
+              console.log("PASS: Missing draft is not sent");
+            }
+
+            {
+              const f = fixture();
+
+              f.record.source_verified = false;
+
+              const result =
+                await executeNewsletterDelivery(f.input);
+
+              assert.equal(result.status, "ineligible");
+              assert.equal(f.counters().sends, 0);
+              assert.equal(f.counters().claims, 0);
+
+              console.log(
+                "PASS: Unverified source is rejected"
+              );
+            }
+
+            {
+              const f = fixture();
+
+              f.record.scoring_final = false;
+
+              const result =
+                await executeNewsletterDelivery(f.input);
+
+              assert.equal(result.status, "ineligible");
+              assert.equal(f.counters().sends, 0);
+
+              console.log(
+                "PASS: Unfinalized scoring is rejected"
+              );
+            }
+
+            {
+              const f = fixture();
+
+              f.record.article_validated = false;
+
+              const result =
+                await executeNewsletterDelivery(f.input);
+
+              assert.equal(result.status, "ineligible");
+              assert.equal(f.counters().sends, 0);
+
+              console.log(
+                "PASS: Invalid article is rejected"
+              );
+            }
+
+            {
+              const f = fixture();
+
+              const result =
+                await executeNewsletterDelivery(f.input);
+
+              assert.equal(result.status, "accepted");
+              assert.equal(result.providerRequests, 1);
+              assert.equal(result.emailsAccepted, 1);
+              assert.equal(result.receiptRecorded, true);
+              assert.equal(result.deliveryConfirmed, false);
+              assert.equal(result.published, false);
+
+              assert.equal(
+                f.record.delivery_status,
+                "accepted"
+              );
+
+              assert.equal(f.counters().sends, 1);
+
+              console.log(
+                "PASS: Verified draft is sent and receipt recorded"
+              );
+
+              const repeated =
+                await executeNewsletterDelivery(f.input);
+
+              assert.equal(
+                repeated.status,
+                "no-candidate"
+              );
+
+              assert.equal(f.counters().sends, 1);
+
+              console.log(
+                "PASS: Accepted delivery cannot be sent twice"
+              );
+            }
+
+            {
+              const f = fixture();
+
+              let calls = 0;
+
+              f.input.loadDraft = async () => ({
+                identity: {
+                  ...identity,
+                  revision:
+                    calls++ === 0
+                      ? identity.revision
+                      : "b".repeat(64),
+                },
+                sections,
+              });
+
+              const result =
+                await executeNewsletterDelivery(f.input);
+
+              assert.equal(result.status, "stale");
+              assert.equal(f.counters().sends, 0);
+
+              assert.equal(
+                f.record.delivery_status,
+                "uncertain"
+              );
+
+              console.log(
+                "PASS: Edited revision is not sent"
+              );
+            }
+
+            {
+              const f = fixture();
+
+              f.input.store.claim = async () => ({
+                status: "unchanged",
+              });
+
+              const result =
+                await executeNewsletterDelivery(f.input);
+
+              assert.equal(
+                result.status,
+                "already-claimed"
+              );
+
+              assert.equal(f.counters().sends, 0);
+
+              console.log(
+                "PASS: Concurrent claim prevents duplicate delivery"
+              );
+            }
+
+            {
+              const f = fixture();
+
+              f.input.provider = async () => {
+                throw new Error(
+                  "Synthetic provider timeout"
+                );
+              };
+
+              const result =
+                await executeNewsletterDelivery(f.input);
+
+              assert.equal(result.status, "uncertain");
+
+              assert.equal(
+                f.record.delivery_status,
+                "uncertain"
+              );
+
+              const repeated =
+                await executeNewsletterDelivery(f.input);
+
+              assert.equal(
+                repeated.status,
+                "no-candidate"
+              );
+
+              console.log(
+                "PASS: Uncertain provider outcome is not retried"
+              );
+            }
+
+            {
+              const f = fixture();
+
+              f.input.store.recordAcceptance =
+                async () => ({
+                  status: "failed",
+                });
+
+              const result =
+                await executeNewsletterDelivery(f.input);
+
+              assert.equal(result.status, "uncertain");
+              assert.equal(result.emailsAccepted, 1);
+              assert.equal(result.receiptRecorded, false);
+
+              assert.equal(
+                f.record.delivery_status,
+                "uncertain"
+              );
+
+              console.log(
+                "PASS: Failed receipt storage prevents blind retry"
+              );
+            }
+
+            {
+              const readiness =
+                getNewsletterDeliveryServiceReadiness();
+
+              assert.equal(
+                readiness.adapterImplemented,
+                true
+              );
+
+              assert.equal(
+                readiness.liveIntegrationVerified,
+                false
+              );
+
+              assert.equal(readiness.ready, false);
+
+              let loaderCalls = 0;
+
+              const result =
+                await runNewsletterDeliveryService(
+                  async () => {
+                    loaderCalls++;
+                    return null;
+                  }
+                );
+
+              assert.equal(result.status, "blocked");
+              assert.equal(loaderCalls, 0);
+              assert.equal(
+                result.publicationPerformed,
+                false
+              );
+
+              console.log(
+                "PASS: Production service remains authorization gated"
+              );
+            }
+
+            console.log(
+              "All newsletter delivery adapter tests passed."
+            );
+
+            console.log("Real provider requests: 0");
+            console.log("Real emails sent: 0");
+            console.log("Production database writes: 0");
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          trap 'rm -f newsletter-adapter-fixture.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            newsletter-adapter-fixture.ts
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify production build
+        run: npm run build
