@@ -60,7 +60,7 @@ jobs:
             medianBltiRank,
             buildBltiMarketConsensus,
             type BltiMarketObservation,
-          } from "./lib/blti-market-consensus";
+          } from "./lib/blti-authorized-market-consensus";
 
           import {
             auditBltiPlayerCoverage,
