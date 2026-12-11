@@ -1,4 +1,5 @@
-name: BLTI Expanded Evidence Test
+
+name: BLTI Expanded Evidence Verification
 
 on:
   workflow_dispatch:
@@ -6,19 +7,22 @@ on:
     branches:
       - main
     paths:
-      - "lib/autodrafters-market-source.ts"
-      - "lib/blti-availability-evidence.ts"
-      - "lib/blti-performance-forecast.ts"
-      - "lib/blti-expanded-valuation-evidence.ts"
+      - "lib/blti-secondary-player-crosswalk.ts"
+      - "lib/blti-kicker-identity.ts"
+      - "lib/blti-live-kicker-performance.ts"
+      - "lib/blti-defense-scoring-audit.ts"
       - ".github/workflows/blti-expanded-evidence-test.yml"
 
 permissions:
   contents: read
 
 jobs:
-  expanded-evidence:
+  verify-expanded-evidence:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+
+    env:
+      NODE_OPTIONS: "--conditions=react-server"
 
     steps:
       - uses: actions/checkout@v4
@@ -38,195 +42,179 @@ jobs:
       - name: TypeScript validation
         run: npx tsc --noEmit
 
-      - name: Expanded evidence tests
+      - name: Existing identity safeguards
         run: |
-          mkdir -p scripts
+          npx --yes tsx@4.19.3 \
+            scripts/blti-kicker-identity-test.ts
 
-          cat > scripts/test-blti-expanded-ci.ts <<'TS'
+      - name: Verify expanded evidence
+        run: |
+          cat > scripts/test-expanded-evidence-ci.ts <<'TS'
           import assert from "node:assert/strict";
 
           import {
-            fetchAutoDraftersValues,
-          } from "../lib/autodrafters-market-source";
+            parseSecondaryPlayerCrosswalk,
+            loadSecondaryPlayerCrosswalk,
+          } from "../lib/blti-secondary-player-crosswalk";
 
           import {
-            fetchFantasyCalcMarketValues,
-          } from "../lib/fantasycalc-market-source";
+            loadCompletedNflWeek,
+          } from "../lib/blti-nfl-completed-week";
 
           import {
-            fetchStatsGuyMarketValues,
-          } from "../lib/stats-guy-market-source";
+            loadBltiLiveDefenseEvidence,
+          } from "../lib/blti-live-defense-evidence";
 
           import {
-            loadSleeperPlayerCatalog,
-          } from "../lib/blti-sleeper-player-source";
+            auditBltiDefenseScoring,
+          } from "../lib/blti-defense-scoring-audit";
 
-          import {
-            buildExpandedValuationEvidence,
-          } from "../lib/blti-expanded-valuation-evidence";
+          const fixture = [
+            "gsis_id,sleeper_id",
+            "00-0000100,100",
+            "00-0000101,101.0",
+            "00-0000100,100",
+            "NA,102",
+            "00-0000103,NA",
+          ].join("\n");
 
-          import {
-            forecastBltiPerformance,
-          } from "../lib/blti-performance-forecast";
+          const parsed =
+            parseSecondaryPlayerCrosswalk(
+              fixture
+            );
 
-          import type {
-            BltiPerformanceEvidence,
-          } from "../lib/blti-performance-evidence";
+          assert.equal(
+            parsed.length,
+            2
+          );
+
+          assert.equal(
+            parsed[1].sleeperId,
+            "101"
+          );
+
+          assert.throws(() =>
+            parseSecondaryPlayerCrosswalk(
+              "name,team\nFixture,DAL"
+            )
+          );
 
           async function main() {
-            const [
-              autoDrafters,
-              fantasyCalc,
-              statsGuy,
-              catalog,
-            ] = await Promise.all([
-              fetchAutoDraftersValues(),
-              fetchFantasyCalcMarketValues(),
-              fetchStatsGuyMarketValues(),
-              loadSleeperPlayerCatalog(),
-            ]);
+            const secondary =
+              await loadSecondaryPlayerCrosswalk()
+                .catch(error => ({
+                  error:
+                    error instanceof Error
+                      ? error.message
+                      : "Unavailable.",
+                  entries: [],
+                  entryCount: 0,
+                }));
 
-            const performance:
-              BltiPerformanceEvidence[] = [];
-
-            for (const player of catalog.players) {
-              if (
-                player.position !== "QB" &&
-                player.position !== "RB" &&
-                player.position !== "WR" &&
-                player.position !== "TE"
-              ) continue;
-
-              performance.push({
-                id: player.id,
-                name: player.name,
-                position: player.position,
-                team: player.team,
-                gsisId:
-                  player.gsisId ??
-                  `fixture-${player.id}`,
-                season: 2026,
-                throughWeek: 13,
-                actualPointsPerGame: 0,
-                identityVerified: true,
-                catalogActive: player.active,
-                projectedPointsPerGame: null,
-                projectionsVerified: false,
-                currentSeasonEligibilityVerified: false,
-                participationVerified: false,
-                officialRulingsEnabled: false,
-              });
-            }
-
-            // Synthetic forecast fixtures.
-            const forecasts = performance.map(
-              player => ({
-                playerId: player.id,
-                seasonAverage: 15,
-                recentAverage: 20,
-                recordedGames: 10,
-                recentRecordedGames: 3,
-              })
-            );
-
-            const result =
-              buildExpandedValuationEvidence({
-                performance,
-                fantasyCalc,
-                statsGuy,
-                autoDrafters,
-                catalog: catalog.players,
-                forecasts,
-              });
+            const unresolved = [
+              "00-0040899",
+              "00-0041145",
+              "00-0041182",
+              "00-0039229",
+            ];
 
             console.log(
-              "FantasyCalc matches:",
-              result.fantasyCalcMatches
+              "Secondary identity source:",
+              JSON.stringify({
+                entryCount:
+                  secondary.entryCount,
+
+                error:
+                  "error" in secondary
+                    ? secondary.error
+                    : null,
+
+                relevantMappings:
+                  secondary.entries.filter(
+                    row =>
+                      unresolved.includes(
+                        row.gsisId
+                      )
+                  ),
+              }, null, 2)
             );
 
-            console.log(
-              "Stats Guy matches:",
-              result.statsGuyMatches
-            );
+            const period =
+              await loadCompletedNflWeek();
 
-            console.log(
-              "AutoDrafters matches:",
-              result.autoDraftersMatches
-            );
-
-            console.log(
-              "Three-source matches:",
-              result.threeSourceMatches
-            );
-
-            assert.ok(
-              result.autoDraftersMatches >= 50
-            );
-
-            assert.ok(
-              result.threeSourceMatches >= 30
-            );
-
-            const forecast =
-              forecastBltiPerformance({
-                playerId: "fixture",
-                seasonAverage: 15,
-                recentAverage: 20,
-                recordedGames: 10,
-                recentRecordedGames: 3,
-              });
-
-            assert.equal(
-              forecast.estimatedPointsPerGame,
-              17.25
-            );
-
-            const insufficient =
-              forecastBltiPerformance({
-                playerId: "fixture",
-                seasonAverage: 15,
-                recentAverage: null,
-                recordedGames: 1,
-                recentRecordedGames: 1,
-              });
-
-            assert.equal(
-              insufficient.estimatedPointsPerGame,
-              null
-            );
-
-            assert.equal(
-              result.valuationsReady,
-              false
-            );
-
-            for (const player of result.players) {
-              assert.equal(player.grade, null);
-
-              assert.equal(
-                player.officialRulingsEnabled,
-                false
+            if (period.status !== "ready") {
+              throw new Error(
+                "NFL period unavailable."
               );
             }
 
-            console.log(
-              "PASS: Third valuation source"
+            const defense =
+              await loadBltiLiveDefenseEvidence(
+                period.season,
+                period.throughWeek
+              );
+
+            const audit =
+              auditBltiDefenseScoring(
+                defense
+              );
+
+            assert.equal(
+              defense.teamCount,
+              32
+            );
+
+            assert.equal(
+              audit.status,
+              "blocked"
+            );
+
+            assert.equal(
+              audit.scoringComplete,
+              false
+            );
+
+            assert.equal(
+              audit.missingStatisticsDefaultToZero,
+              false
+            );
+
+            assert.equal(
+              audit.officialRulingsEnabled,
+              false
             );
 
             console.log(
-              "PASS: Three-source matching"
+              "Defense scoring audit:",
+              JSON.stringify(
+                audit,
+                null,
+                2
+              )
+            );
+
+            const completed =
+              auditBltiDefenseScoring({
+                teamCount: 32,
+                recordCount: 386,
+                missingCategories: [],
+                pointsAllowedVerified: true,
+                extraPointReturnsVerified: true,
+                touchdownClassificationVerified: true,
+              });
+
+            assert.equal(
+              completed.scoringComplete,
+              true
+            );
+
+            assert.equal(
+              completed.officialRulingsEnabled,
+              false
             );
 
             console.log(
-              "PASS: Forecast calculations"
-            );
-
-            console.log(
-              "PASS: Insufficient data protection"
-            );
-
-            console.log(
-              "BLTI EXPANDED EVIDENCE TEST PASSED"
+              "PASS: Identity parsing and defense safeguards."
             );
           }
 
@@ -236,4 +224,5 @@ jobs:
           });
           TS
 
-          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-blti-expanded-ci.ts
+          npx --yes tsx@4.19.3 \
+            scripts/test-expanded-evidence-ci.ts

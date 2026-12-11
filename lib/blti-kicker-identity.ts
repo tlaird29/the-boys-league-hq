@@ -10,12 +10,27 @@ import {
 
 export function resolveBltiKickerIdentities(
   catalog: readonly StandalonePlayer[],
-  entries: readonly PlayerCrosswalkEntry[]
+  entries: readonly PlayerCrosswalkEntry[],
+  secondaryEntries:
+    readonly PlayerCrosswalkEntry[] = []
 ) {
+  const combined =
+    new Map<string, PlayerCrosswalkEntry>();
+
+  for (const entry of [
+    ...entries,
+    ...secondaryEntries,
+  ]) {
+    combined.set(
+      `${entry.sleeperId}:${entry.gsisId}`,
+      entry
+    );
+  }
+
   const enriched =
     enrichPlayerCatalog(
       catalog,
-      entries
+      [...combined.values()]
     );
 
   const candidates =
@@ -85,6 +100,15 @@ export function resolveBltiKickerIdentities(
 
     crosswalkAmbiguousCount:
       enriched.ambiguousCount,
+
+    primaryEntryCount:
+      entries.length,
+
+    secondaryEntryCount:
+      secondaryEntries.length,
+
+    combinedEntryCount:
+      combined.size,
 
     officialRulingsEnabled: false,
   };

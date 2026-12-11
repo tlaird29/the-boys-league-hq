@@ -8,6 +8,10 @@ import {
 } from "./blti-nfl-player-crosswalk";
 
 import {
+  loadSecondaryPlayerCrosswalk,
+} from "./blti-secondary-player-crosswalk";
+
+import {
   resolveBltiKickerIdentities,
 } from "./blti-kicker-identity";
 
@@ -45,6 +49,7 @@ export async function loadBltiLiveKickerPerformance(
   const [
     source,
     crosswalk,
+    secondary,
   ] = await Promise.all([
     loadExtendedSpecialStatistics(
       season,
@@ -53,12 +58,25 @@ export async function loadBltiLiveKickerPerformance(
     ),
 
     loadPlayerCrosswalk(),
+
+    loadSecondaryPlayerCrosswalk()
+      .catch(error => {
+        console.warn(
+          "Secondary identity source:",
+          error instanceof Error
+            ? error.message
+            : "Unavailable."
+        );
+
+        return null;
+      }),
   ]);
 
   const identity =
     resolveBltiKickerIdentities(
       catalog,
-      crosswalk.entries
+      crosswalk.entries,
+      secondary?.entries ?? []
     );
 
   const rows: BltiSpecialTeamsWeek[] = [];
@@ -170,6 +188,15 @@ export async function loadBltiLiveKickerPerformance(
 
     crosswalkEntryCount:
       crosswalk.entryCount,
+
+    secondarySource:
+      secondary?.source ?? null,
+
+    secondaryEntryCount:
+      secondary?.entryCount ?? 0,
+
+    combinedEntryCount:
+      identity.combinedEntryCount,
 
     enrichedKickerCount:
       identity.enrichedKickerCount,
