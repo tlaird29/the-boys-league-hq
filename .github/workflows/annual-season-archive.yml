@@ -1,0 +1,265 @@
+name: Annual Season Archive Verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/annual-*.ts"
+      - "lib/season-award*.ts"
+      - "app/seasons/**"
+      - "app/season-recaps.ts"
+      - ".github/workflows/annual-season-archive.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-season-archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify award evidence
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/annual-award-evidence-validation-test.ts
+
+      - name: Verify award approval
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/annual-award-review-test.ts
+
+      - name: Verify documentary and archive preparation
+        run: |
+          cat > annual-archive-test.ts <<'EOF'
+          import assert from "node:assert/strict";
+
+          import {
+            SEASON_AWARD_DEFINITIONS,
+            type SeasonAward,
+          } from "./lib/season-award-types";
+
+          import type {
+            AnnualAwardReview,
+          } from "./lib/annual-award-review";
+
+          import {
+            prepareAnnualDocumentary,
+            approveAnnualDocumentary,
+          } from "./lib/annual-season-documentary";
+
+          import {
+            evaluateAnnualSeasonArchive,
+          } from "./lib/annual-season-archive-readiness";
+
+          const season = 2025;
+
+          const awards: SeasonAward[] =
+            SEASON_AWARD_DEFINITIONS.map(
+              definition => ({
+                ...definition,
+                season,
+                status:
+                  definition.method === "automatic"
+                    ? "calculated"
+                    : "approved",
+                recipients: [{
+                  managerId: "fixture-manager",
+                  managerName: "Fixture Manager",
+                  teamName: "Fixture Team",
+                  value: 4,
+                  unit:
+                    definition.id === "goat-of-year" ||
+                    definition.id === "bum-of-year"
+                      ? "trophies"
+                      : "points",
+                  evidence: "Synthetic test evidence.",
+                }],
+                explanation: "Synthetic test award.",
+              })
+            );
+
+          const review: AnnualAwardReview = {
+            season,
+            revision: 2,
+            status: "approved",
+            awards,
+            eligibleManagerIds: ["fixture-manager"],
+            issues: [],
+            approvedAt: "2026-01-15T12:00:00Z",
+            approvedBy: "fixture-commissioner",
+            publicationEnabled: false,
+          };
+
+          const authorization = {
+            historicalCoverageVerified: true,
+            publicationAuthorized: true,
+          };
+
+          const draft = prepareAnnualDocumentary(
+            review,
+            authorization
+          );
+
+          assert.equal(draft.status, "awaiting-review");
+          assert.equal(draft.durationSeconds, 120);
+          assert.equal(draft.scenes.length, 7);
+          assert.equal(draft.renderingEnabled, false);
+          assert.equal(draft.publicationEnabled, false);
+
+          assert.equal(
+            new Set(
+              draft.scenes.flatMap(
+                scene => scene.evidenceAwardIds
+              )
+            ).size,
+            14
+          );
+
+          const request = {
+            season,
+            revision: draft.revision,
+            awardRevision: review.revision,
+            commissionerId: "fixture-commissioner",
+            commissionerAuthorized: true,
+          };
+
+          const approved = approveAnnualDocumentary(
+            draft,
+            request
+          );
+
+          assert.equal(approved.status, "approved");
+
+          assert.equal(
+            approveAnnualDocumentary(
+              draft,
+              {
+                ...request,
+                commissionerAuthorized: false,
+              }
+            ).status,
+            "awaiting-review"
+          );
+
+          assert.equal(
+            approveAnnualDocumentary(
+              draft,
+              {
+                ...request,
+                awardRevision: 1,
+              }
+            ).status,
+            "awaiting-review"
+          );
+
+          assert.equal(
+            prepareAnnualDocumentary(
+              review,
+              {
+                ...authorization,
+                publicationAuthorized: false,
+              }
+            ).status,
+            "blocked"
+          );
+
+          const archive = {
+            season,
+            seasonComplete: true,
+            ...authorization,
+            awards: review,
+            documentary: approved,
+            documentaryAssetVerified: true,
+          };
+
+          assert.equal(
+            evaluateAnnualSeasonArchive(
+              archive
+            ).archiveReady,
+            true
+          );
+
+          assert.equal(
+            evaluateAnnualSeasonArchive({
+              ...archive,
+              documentaryAssetVerified: false,
+            }).archiveReady,
+            false
+          );
+
+          assert.equal(
+            evaluateAnnualSeasonArchive({
+              ...archive,
+              seasonComplete: false,
+            }).archiveReady,
+            false
+          );
+
+          assert.equal(
+            evaluateAnnualSeasonArchive({
+              ...archive,
+              awards: {
+                ...review,
+                revision: 3,
+              },
+            }).archiveReady,
+            false
+          );
+
+          assert.equal(
+            evaluateAnnualSeasonArchive({
+              ...archive,
+              season: 2026,
+            }).archiveReady,
+            false
+          );
+
+          assert.equal(
+            evaluateAnnualSeasonArchive(
+              archive
+            ).automaticPublicationEnabled,
+            false
+          );
+
+          console.log(
+            "Annual documentary and archive tests passed."
+          );
+          EOF
+
+          npx --yes tsx@4.19.3 annual-archive-test.ts
+
+          rm annual-archive-test.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Annual Season Archive" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Two-minute documentary outline: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- All 14 annual award categories: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commissioner approval: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Stale award revision rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Season isolation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Rendered asset requirement: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Automatic publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Paid rendering: Disabled" >> "$GITHUB_STEP_SUMMARY"
