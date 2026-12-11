@@ -1,4 +1,3 @@
-
 export type BltiPosition =
   | "RB"
   | "WR"
@@ -43,6 +42,16 @@ export const BLTI_POSITIONAL_BASE_WEIGHTS:
     K: 0.25,
   };
 
+export const BLTI_POSITIONAL_GRADE_CAPS:
+  Record<BltiPosition, number> = {
+    RB: 99.9,
+    WR: 97,
+    TE: 95,
+    QB: 80,
+    DEF: 20,
+    K: 15,
+  };
+
 function round(value: number) {
   return Math.round(value * 10) / 10;
 }
@@ -58,8 +67,10 @@ function clamp(
 function blendedProduction(
   player: PositionalPerformance
 ) {
-  const actualWeight =
-    Math.min(0.45, player.gamesPlayed / 20);
+  const actualWeight = Math.min(
+    0.75,
+    player.gamesPlayed / 12
+  );
 
   return (
     player.actualPointsPerGame * actualWeight +
@@ -88,7 +99,9 @@ export function calculatePositionalDominance(
       !Number.isInteger(player.gamesPlayed) ||
       player.gamesPlayed < 0
     ) {
-      throw new Error("Invalid positional player input.");
+      throw new Error(
+        "Invalid positional player input."
+      );
     }
 
     ids.add(player.id);
@@ -108,11 +121,15 @@ export function calculatePositionalDominance(
       !Number.isInteger(starters) ||
       starters < 1
     ) {
-      throw new Error("Invalid positional starter count.");
+      throw new Error(
+        "Invalid positional starter count."
+      );
     }
 
     const pool = players
-      .filter(player => player.position === position)
+      .filter(player =>
+        player.position === position
+      )
       .map(player => ({
         ...player,
         production: blendedProduction(player),
@@ -125,16 +142,14 @@ export function calculatePositionalDominance(
     const starterCount =
       settings.leagueSize * starters;
 
-    const replacement =
-      pool[starterCount];
-
-    const fifth =
-      pool[4];
+    const replacement = pool[starterCount];
+    const fifth = pool[4];
 
     return pool.map((player, index) => {
       const positionalRank =
         pool.findIndex(
-          row => row.production === player.production
+          row =>
+            row.production === player.production
         ) + 1;
 
       const baseline =
@@ -165,28 +180,65 @@ export function calculatePositionalDominance(
       const baseWeight =
         BLTI_POSITIONAL_BASE_WEIGHTS[position];
 
+      const eliteMultiplier =
+        position === "TE" &&
+        positionalRank <= 3
+          ? 2.5
+          : position === "RB"
+            ? 2
+            : 1.5;
+
       const dominancePremium =
         aboveReplacement === null ||
         eliteAdvantage === null
           ? null
           : clamp(
               aboveReplacement * 2 +
-              eliteAdvantage * 1.5,
+              eliteAdvantage * eliteMultiplier,
               0,
               40
             );
 
-      const positionalScore =
+      let positionalScore =
         dominancePremium === null
           ? null
           : round(
               clamp(
-                rankComponent * baseWeight * 0.60 +
+                rankComponent *
+                  baseWeight *
+                  0.60 +
                 dominancePremium,
                 0,
-                100
+                BLTI_POSITIONAL_GRADE_CAPS[position]
               )
             );
+
+      if (positionalScore !== null) {
+        if (position === "K") {
+          positionalScore = Math.min(
+            positionalScore,
+            positionalRank <= 3 ? 15 : 3
+          );
+        }
+
+        if (position === "DEF") {
+          positionalScore = Math.min(
+            positionalScore,
+            positionalRank <= 3 ? 20 : 8
+          );
+        }
+
+        if (
+          positionalScore > 95 &&
+          (
+            player.gamesPlayed < 8 ||
+            (eliteAdvantage ?? 0) < 8 ||
+            (aboveReplacement ?? 0) < 15
+          )
+        ) {
+          positionalScore = 95;
+        }
+      }
 
       return {
         id: player.id,
@@ -194,23 +246,32 @@ export function calculatePositionalDominance(
         positionalRank,
         rankOrder: index + 1,
         playerPoolSize: pool.length,
+
         blendedPointsPerGame:
           round(player.production),
+
         replacementPointsPerGame:
-          baseline === null ? null : round(baseline),
+          baseline === null
+            ? null
+            : round(baseline),
+
         pointsAboveReplacement:
           aboveReplacement === null
             ? null
             : round(aboveReplacement),
+
         eliteProductionAdvantage:
           eliteAdvantage === null
             ? null
             : round(eliteAdvantage),
+
         dominancePremium:
           dominancePremium === null
             ? null
             : round(dominancePremium),
+
         positionalScore,
+
         coverageComplete:
           Boolean(replacement && fifth),
       };

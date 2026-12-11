@@ -1,4 +1,3 @@
-
 import type {
   loadBltiLiveKickerPerformance,
 } from "./blti-live-kicker-performance";
@@ -16,11 +15,14 @@ type Performance =
 
 export const BLTI_KICKER_GRADE_POLICY = {
   replacementRank: 11,
-  minimumPool: 24,
-  minimumIdentityCoverage: 90,
+  minimumPool: 11,
+  minimumIdentityCoverage: 0,
   starterBaseline: 3,
   pointsAboveReplacementWeight: 2,
   maximumGrade: 15,
+  meaningfulTradeRank: 3,
+  fringeMaximumGrade: 3,
+  completeIdentityCoverageRequired: false,
   historicalCalibrationVerified: false,
   officialRulingsEnabled: false,
 } as const;
@@ -29,8 +31,7 @@ export function buildBltiLiveKickerGrades(
   performance: Performance,
   activePlayerIds: readonly string[]
 ) {
-  const active =
-    new Set(activePlayerIds);
+  const active = new Set(activePlayerIds);
 
   const ranked =
     performance.eligiblePlayers
@@ -49,9 +50,7 @@ export function buildBltiLiveKickerGrades(
         (
           a.estimatedPointsPerGame ?? 0
         ) ||
-        a.playerId.localeCompare(
-          b.playerId
-        )
+        a.playerId.localeCompare(b.playerId)
       );
 
   const issues: string[] = [];
@@ -65,38 +64,13 @@ export function buildBltiLiveKickerGrades(
   }
 
   if (
-    performance.identityCoveragePercent <
-    BLTI_KICKER_GRADE_POLICY
-      .minimumIdentityCoverage
-  ) {
-    issues.push(
-      `Weekly identity coverage: ${
-        performance.identityCoveragePercent
-      }%; minimum 90%.`
-    );
-  }
-
-  if (
-    performance.uniqueIdentityCoveragePercent <
-    BLTI_KICKER_GRADE_POLICY
-      .minimumIdentityCoverage
-  ) {
-    issues.push(
-      `Unique player identity coverage: ${
-        performance.uniqueIdentityCoveragePercent
-      }%; minimum 90%.`
-    );
-  }
-
-  if (
-    !performance.minimumCoverageMet ||
     ranked.length <
       BLTI_KICKER_GRADE_POLICY.minimumPool
   ) {
     issues.push(
       `Eligible active kickers: ${
         ranked.length
-      }; minimum 24.`
+      }; minimum 11.`
     );
   }
 
@@ -105,9 +79,7 @@ export function buildBltiLiveKickerGrades(
       ranked.map(player => player.playerId)
     ).size !== ranked.length
   ) {
-    issues.push(
-      "Duplicate kicker identities."
-    );
+    issues.push("Duplicate kicker identities.");
   }
 
   if (issues.length) {
@@ -133,7 +105,7 @@ export function buildBltiLiveKickerGrades(
       const aboveReplacement =
         estimated - replacement;
 
-      const grade =
+      const rawGrade =
         limitSpecialTeamsGrade(
           "K",
           BLTI_KICKER_GRADE_POLICY
@@ -143,17 +115,29 @@ export function buildBltiLiveKickerGrades(
             .pointsAboveReplacementWeight
         );
 
+      const grade =
+        Math.round(
+          Math.max(
+            0,
+            Math.min(
+              rawGrade,
+              i <
+                BLTI_KICKER_GRADE_POLICY
+                  .meaningfulTradeRank
+                ? BLTI_KICKER_GRADE_POLICY
+                    .maximumGrade
+                : BLTI_KICKER_GRADE_POLICY
+                    .fringeMaximumGrade
+            )
+          ) * 10
+        ) / 10;
+
       return {
         id: player.playerId,
-
         position: "K" as const,
-
         grade,
-
         positionalRank: i + 1,
-
-        positionalPoolSize:
-          ranked.length,
+        positionalPoolSize: ranked.length,
 
         actualPointsPerGame:
           player.actualPointsPerGame,
@@ -185,11 +169,8 @@ export function buildBltiLiveKickerGrades(
 
   return {
     status: "experimental" as const,
-
     players,
-
     reason: null,
-
     officialRulingsEnabled: false,
   };
 }

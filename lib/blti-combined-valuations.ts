@@ -1,4 +1,3 @@
-
 import type {
   ExperimentalBltiCatalog,
 } from "./blti-experimental-grades";
@@ -12,14 +11,10 @@ import type {
 } from "./blti-live-kicker-grades";
 
 type SupplementalCatalog =
-  ReturnType<
-    typeof buildSupplementalBltiValuations
-  >;
+  ReturnType<typeof buildSupplementalBltiValuations>;
 
 type KickerCatalog =
-  ReturnType<
-    typeof buildBltiLiveKickerGrades
-  >;
+  ReturnType<typeof buildBltiLiveKickerGrades>;
 
 export function combineBltiValuations(
   primary: ExperimentalBltiCatalog,
@@ -65,9 +60,7 @@ export function combineBltiValuations(
       continue;
     }
 
-    if (
-      existing.position !== player.position
-    ) {
+    if (existing.position !== player.position) {
       throw new Error(
         "Conflicting supplemental identity."
       );
@@ -94,8 +87,7 @@ export function combineBltiValuations(
 
   const merged = [...index.values()].map(
     player => {
-      const kicker =
-        kickerIndex.get(player.id);
+      const kicker = kickerIndex.get(player.id);
 
       if (
         !kicker ||
@@ -113,12 +105,11 @@ export function combineBltiValuations(
       return {
         ...player,
 
-        grade:
-          Math.round(
-            kicker.grade *
-            player.injuryMultiplier *
-            10
-          ) / 10,
+        grade: Math.round(
+          kicker.grade *
+          player.injuryMultiplier *
+          10
+        ) / 10,
 
         performanceGrade: kicker.grade,
 
@@ -156,7 +147,109 @@ export function combineBltiValuations(
     }
   );
 
-  const sorted = merged.sort(
+  const eliteKickers = new Set(
+    [...kickerIndex.values()]
+      .filter(player =>
+        player.positionalRank <= 3
+      )
+      .map(player => player.id)
+  );
+
+  const eliteDefenses = new Set(
+    merged
+      .filter(player =>
+        player.position === "DEF" &&
+        player.grade !== null &&
+        player.grade > 0
+      )
+      .sort((a, b) =>
+        (b.grade ?? 0) -
+        (a.grade ?? 0) ||
+        a.id.localeCompare(b.id)
+      )
+      .slice(0, 3)
+      .map(player => player.id)
+  );
+
+  const normalized = merged.map(player => {
+    if (player.grade === null) {
+      return player;
+    }
+
+    if (
+      !Number.isFinite(player.grade) ||
+      player.grade < 0
+    ) {
+      return {
+        ...player,
+        grade: null,
+        valuationReason:
+          "Invalid valuation evidence.",
+        confidence: "unavailable",
+        evidenceConfidence: "unavailable",
+      };
+    }
+
+    let maximum = 99.9;
+
+    switch (player.position) {
+      case "K":
+        maximum =
+          eliteKickers.has(player.id)
+            ? 15
+            : 3;
+        break;
+
+      case "DEF":
+        maximum =
+          eliteDefenses.has(player.id)
+            ? 20
+            : 8;
+        break;
+
+      case "QB":
+        maximum = 80;
+        break;
+
+      case "TE":
+        maximum = 95;
+        break;
+
+      case "WR":
+        maximum = 97;
+        break;
+    }
+
+    if (
+      player.position === "RB" ||
+      player.position === "WR"
+    ) {
+      const exceptionalProduction =
+        player.positionalRank === 1 &&
+        "recordedGames" in player &&
+        (player.recordedGames ?? 0) >= 8 &&
+        (player.pointsAboveReplacement ?? 0) >= 15 &&
+        (player.dominancePremium ?? 0) >= 40 &&
+        player.externalSourceCount >= 2;
+
+      if (!exceptionalProduction) {
+        maximum = Math.min(maximum, 95);
+      }
+    }
+
+    const grade =
+      Math.round(
+        Math.min(maximum, player.grade) * 10
+      ) / 10;
+
+    return {
+      ...player,
+      grade,
+      officialRulingsEnabled: false,
+    };
+  });
+
+  const sorted = normalized.sort(
     (a, b) =>
       (b.grade ?? -1) -
       (a.grade ?? -1) ||
@@ -170,8 +263,7 @@ export function combineBltiValuations(
       player.grade === null
         ? null
         : sorted.findIndex(
-            row =>
-              row.grade === player.grade
+            row => row.grade === player.grade
           ) + 1,
   }));
 
@@ -186,8 +278,7 @@ export function combineBltiValuations(
   for (const player of players) {
     if (player.grade !== null) continue;
 
-    const reason =
-      player.valuationReason;
+    const reason = player.valuationReason;
 
     unresolvedReasons.set(
       reason,
@@ -271,11 +362,13 @@ export function combineBltiValuations(
     sourceCoverage:
       [0, 1, 2, 3].map(sourceCount => ({
         sourceCount,
+
         total: players.filter(
           player =>
             player.externalSourceCount ===
             sourceCount
         ).length,
+
         valued: players.filter(
           player =>
             player.externalSourceCount ===
@@ -296,17 +389,17 @@ export function combineBltiValuations(
       ["QB", "RB", "WR", "TE", "DEF", "K"]
         .map(position => ({
           position,
-          total:
-            players.filter(
-              player =>
-                player.position === position
-            ).length,
-          valued:
-            players.filter(
-              player =>
-                player.position === position &&
-                player.grade !== null
-            ).length,
+
+          total: players.filter(
+            player =>
+              player.position === position
+          ).length,
+
+          valued: players.filter(
+            player =>
+              player.position === position &&
+              player.grade !== null
+          ).length,
         })),
 
     historicalCalibrationVerified: false,
