@@ -4,9 +4,12 @@ import {
   getSeasonRecaps,
 } from "../season-recaps";
 
-import AnnualAwardsCollection, {
-  type AnnualAwardsEdition,
-} from "../components/annual-awards-collection";
+import AnnualAwardsCollection
+  from "../components/annual-awards-collection";
+
+import {
+  readPublishedAnnualAwards,
+} from "../../lib/annual-award-database-service";
 
 import {
   SEASON_AWARD_DEFINITIONS,
@@ -14,11 +17,11 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const authorizedEditions:
-  readonly AnnualAwardsEdition[] = [];
-
-export default function AwardsPage() {
+export default async function AwardsPage() {
   const recaps = getSeasonRecaps();
+
+  const authorizedEditions =
+    await readPublishedAnnualAwards();
 
   const automaticCount =
     SEASON_AWARD_DEFINITIONS.filter(

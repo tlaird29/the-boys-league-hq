@@ -1,0 +1,257 @@
+name: Annual Award Database Integration
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/annual-*.ts"
+      - "lib/historical-access-policy.ts"
+      - "app/awards/**"
+      - "supabase/migrations/**"
+      - ".github/workflows/annual-award-database.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-annual-award-database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify existing award evidence
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/annual-award-evidence-validation-test.ts
+
+      - name: Verify commissioner approval
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/annual-award-review-test.ts
+
+      - name: Verify annual database records
+        run: |
+          cat > annual-database-test.ts <<'EOF'
+          import assert from "node:assert/strict";
+
+          import {
+            SEASON_AWARD_DEFINITIONS,
+            type SeasonAward,
+          } from "./lib/season-award-types";
+
+          import {
+            verifyAnnualAwardDatabaseRecord,
+            type AnnualAwardDatabaseRecord,
+          } from "./lib/annual-award-database-record";
+
+          const season = 2025;
+
+          const awards: SeasonAward[] =
+            SEASON_AWARD_DEFINITIONS.map(
+              definition => ({
+                ...definition,
+                season,
+                status:
+                  definition.method === "automatic"
+                    ? "calculated"
+                    : "approved",
+                recipients: [{
+                  managerId: "fixture-manager",
+                  managerName: "Fixture Manager",
+                  teamName: "Fixture Team",
+                  value: 4,
+                  unit:
+                    definition.id === "goat-of-year" ||
+                    definition.id === "bum-of-year"
+                      ? "trophies"
+                      : "points",
+                  evidence: "Synthetic evidence.",
+                }],
+                explanation: "Synthetic fixture.",
+              })
+            );
+
+          const reference =
+            "fixture-authorization";
+
+          const approvedAt =
+            "2026-01-15T12:00:00Z";
+
+          const record: AnnualAwardDatabaseRecord = {
+            season,
+            revision: 2,
+            status: "published",
+            source: "yahoo",
+            authorization_reference: reference,
+            historical_coverage_verified: true,
+            season_complete: true,
+            approved_by: "fixture-commissioner",
+            approved_at: approvedAt,
+            published_at: "2026-01-16T12:00:00Z",
+
+            review_payload: {
+              season,
+              revision: 2,
+              status: "approved",
+              awards,
+              eligibleManagerIds: ["fixture-manager"],
+              issues: [],
+              approvedAt,
+              approvedBy: "fixture-commissioner",
+              publicationEnabled: false,
+            },
+          };
+
+          assert.ok(
+            verifyAnnualAwardDatabaseRecord(
+              record,
+              reference
+            )
+          );
+
+          assert.equal(
+            verifyAnnualAwardDatabaseRecord(
+              record,
+              "incorrect-reference"
+            ),
+            null
+          );
+
+          assert.equal(
+            verifyAnnualAwardDatabaseRecord(
+              {
+                ...record,
+                status: "approved",
+              },
+              reference
+            ),
+            null
+          );
+
+          assert.equal(
+            verifyAnnualAwardDatabaseRecord(
+              {
+                ...record,
+                season: 2026,
+              },
+              reference
+            ),
+            null
+          );
+
+          assert.equal(
+            verifyAnnualAwardDatabaseRecord(
+              {
+                ...record,
+                revision: 3,
+              },
+              reference
+            ),
+            null
+          );
+
+          assert.equal(
+            verifyAnnualAwardDatabaseRecord(
+              {
+                ...record,
+                approved_by: null,
+              },
+              reference
+            ),
+            null
+          );
+
+          assert.equal(
+            verifyAnnualAwardDatabaseRecord(
+              {
+                ...record,
+                historical_coverage_verified: false,
+              },
+              reference
+            ),
+            null
+          );
+
+          assert.equal(
+            verifyAnnualAwardDatabaseRecord(
+              {
+                ...record,
+                published_at: "2026-01-01T12:00:00Z",
+              },
+              reference
+            ),
+            null
+          );
+
+          assert.equal(
+            verifyAnnualAwardDatabaseRecord(
+              {
+                ...record,
+                review_payload: {
+                  ...record.review_payload,
+                  awards: awards.slice(0, 13),
+                },
+              },
+              reference
+            ),
+            null
+          );
+
+          assert.equal(
+            verifyAnnualAwardDatabaseRecord(
+              null,
+              reference
+            ),
+            null
+          );
+
+          console.log(
+            "Annual award database validation passed."
+          );
+          EOF
+
+          npx --yes tsx@4.19.3 \
+            annual-database-test.ts
+
+          rm annual-database-test.ts
+
+      - name: Verify website database integration
+        run: |
+          grep -q "readPublishedAnnualAwards" \
+            app/awards/page.tsx
+
+          grep -q "enable row level security" \
+            supabase/migrations/202612110001_annual_award_editions.sql
+
+      - name: Verification summary
+        run: |
+          echo "## Annual Award Database Integration" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Database migration present: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- RLS declaration present: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Published record validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Authorization reference validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commissioner approval validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Awards page reader reference: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Automatic writes: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live database migration execution: Not performed" >> "$GITHUB_STEP_SUMMARY"
