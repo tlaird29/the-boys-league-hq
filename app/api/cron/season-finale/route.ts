@@ -15,6 +15,14 @@ import {
   getDocumentaryCoordinatorStatus,
 } from "../../../../lib/documentary-coordinator";
 
+import {
+  getAnnualFinaleIntegrationStatus,
+} from "../../../../lib/annual-season-finale-service";
+
+import {
+  getAnnualAwardDatabaseAccess,
+} from "../../../../lib/annual-award-database-service";
+
 export const runtime = "nodejs";
 
 export const dynamic = "force-dynamic";
@@ -85,6 +93,12 @@ export async function GET(
     const documentaries =
       getDocumentaryCoordinatorStatus();
 
+    const annualFinale =
+      getAnnualFinaleIntegrationStatus();
+
+    const awardAccess =
+      getAnnualAwardDatabaseAccess();
+
     return NextResponse.json(
       {
         job: "season-finale",
@@ -93,6 +107,25 @@ export async function GET(
           "readiness-check-only",
 
         ...status,
+
+        annualAwards: {
+          databaseReaderImplemented: true,
+
+          authorizedReadsEnabled:
+            awardAccess.readAllowed,
+
+          authorizedWritesEnabled:
+            awardAccess.writeAllowed,
+
+          commissionerApprovalRequired: true,
+
+          automaticPublicationEnabled: false,
+
+          databaseWrites: 0,
+          emailsSent: 0,
+        },
+
+        annualFinale,
 
         documentaries: {
           status: documentaries.status,
