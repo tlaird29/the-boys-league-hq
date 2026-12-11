@@ -1,3 +1,4 @@
+
 import "server-only";
 
 import {
@@ -52,6 +53,18 @@ import {
   combineBltiValuations,
 } from "./blti-combined-valuations";
 
+import {
+  loadBltiLiveKickerPerformance,
+} from "./blti-live-kicker-performance";
+
+import {
+  buildBltiLiveKickerGrades,
+} from "./blti-live-kicker-grades";
+
+import {
+  loadBltiLiveDefenseEvidence,
+} from "./blti-live-defense-evidence";
+
 const BLTI_FANTASY_SEASON_POLICY = {
   championshipWeek: 17,
   championshipWeekVerified: false,
@@ -82,15 +95,25 @@ export async function loadExperimentalBltiCatalog() {
       fantasyCalc,
       statsGuy,
       autoDrafters,
+      defenseEvidence,
     ] = await Promise.all([
       readBltiNflPerformance(
         period.season,
         period.throughWeek
       ),
+
       readBltiPlayerCatalog(),
+
       fetchFantasyCalcMarketValues(),
+
       fetchStatsGuyMarketValues(),
+
       fetchAutoDraftersValues(),
+
+      loadBltiLiveDefenseEvidence(
+        period.season,
+        period.throughWeek
+      ).catch(() => null),
     ]);
 
     if (
@@ -106,6 +129,36 @@ export async function loadExperimentalBltiCatalog() {
         "Current player catalog unavailable."
       );
     }
+
+    const kickerPerformance =
+      await loadBltiLiveKickerPerformance(
+        catalog.players,
+        period.season,
+        period.throughWeek
+      ).catch(error => {
+        console.error(
+          "BLTI kicker evidence:",
+          error instanceof Error
+            ? error.message
+            : "Unknown error."
+        );
+
+        return null;
+      });
+
+    const kickerGrades =
+      kickerPerformance
+        ? buildBltiLiveKickerGrades(
+            kickerPerformance,
+            catalog.players
+              .filter(player =>
+                player.position === "K" &&
+                player.active &&
+                player.team !== null
+              )
+              .map(player => player.id)
+          )
+        : undefined;
 
     const forecasts =
       buildLiveForecastInputs(
@@ -162,7 +215,8 @@ export async function loadExperimentalBltiCatalog() {
     const valuations =
       combineBltiValuations(
         primary,
-        supplemental
+        supplemental,
+        kickerGrades
       );
 
     if (
@@ -203,14 +257,71 @@ export async function loadExperimentalBltiCatalog() {
       primaryValuedPlayerCount:
         primary.valuedPlayerCount,
 
-      supplementalValuationEnabled:
-        true,
+      supplementalValuationEnabled: true,
+
+      kickerValuationEnabled:
+        kickerGrades?.status ===
+        "experimental",
+
+      kickerEvidence: {
+        status:
+          kickerGrades?.status ??
+          "unavailable",
+
+        eligiblePlayers:
+          kickerPerformance
+            ?.eligiblePlayers.length ?? 0,
+
+        identityCoveragePercent:
+          kickerPerformance
+            ?.identityCoveragePercent ?? 0,
+
+        rejectedPlayers:
+          kickerPerformance
+            ?.rejectedMappingPlayers ?? 0,
+
+        retrievedAt:
+          kickerPerformance
+            ?.retrievedAt ?? null,
+
+        reason:
+          kickerGrades?.reason ??
+          (
+            kickerGrades
+              ? null
+              : "Kicker evidence unavailable."
+          ),
+      },
+
+      defenseEvidence: {
+        status:
+          defenseEvidence?.status ??
+          "unavailable",
+
+        teamCount:
+          defenseEvidence?.teamCount ?? 0,
+
+        recordCount:
+          defenseEvidence?.recordCount ?? 0,
+
+        missingCategories:
+          defenseEvidence
+            ?.missingCategories ?? [],
+
+        pointsAllowedVerified: false,
+
+        extraPointReturnsVerified: false,
+
+        touchdownClassificationVerified:
+          false,
+
+        valuationEnabled: false,
+      },
 
       injuryTimelineCount:
         injuryContext.timelines.length,
 
-      injuryAdjustmentEngineEnabled:
-        true,
+      injuryAdjustmentEngineEnabled: true,
 
       automaticInjuryTimelineSourceVerified:
         false,

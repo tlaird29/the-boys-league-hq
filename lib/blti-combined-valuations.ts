@@ -1,3 +1,4 @@
+
 import type {
   ExperimentalBltiCatalog,
 } from "./blti-experimental-grades";
@@ -6,14 +7,24 @@ import type {
   buildSupplementalBltiValuations,
 } from "./blti-supplemental-valuations";
 
+import type {
+  buildBltiLiveKickerGrades,
+} from "./blti-live-kicker-grades";
+
 type SupplementalCatalog =
   ReturnType<
     typeof buildSupplementalBltiValuations
   >;
 
+type KickerCatalog =
+  ReturnType<
+    typeof buildBltiLiveKickerGrades
+  >;
+
 export function combineBltiValuations(
   primary: ExperimentalBltiCatalog,
-  supplemental: SupplementalCatalog
+  supplemental: SupplementalCatalog,
+  kickers?: KickerCatalog
 ) {
   type PrimaryPlayer =
     ExperimentalBltiCatalog["players"][number];
@@ -42,8 +53,7 @@ export function combineBltiValuations(
   let supplementalResolvedCount = 0;
 
   for (const player of supplemental.players) {
-    const existing =
-      index.get(player.id);
+    const existing = index.get(player.id);
 
     if (!existing) {
       index.set(player.id, player);
@@ -59,7 +69,7 @@ export function combineBltiValuations(
       existing.position !== player.position
     ) {
       throw new Error(
-        "Conflicting supplemental player identity."
+        "Conflicting supplemental identity."
       );
     }
 
@@ -68,18 +78,90 @@ export function combineBltiValuations(
       player.grade !== null
     ) {
       index.set(player.id, player);
-
       supplementalResolvedCount++;
     }
   }
 
-  const sorted =
-    [...index.values()].sort(
-      (a, b) =>
-        (b.grade ?? -1) -
-        (a.grade ?? -1) ||
-        a.name.localeCompare(b.name)
-    );
+  const kickerIndex = new Map(
+    (
+      kickers?.status === "experimental"
+        ? kickers.players
+        : []
+    ).map(player => [player.id, player])
+  );
+
+  let kickerResolvedCount = 0;
+
+  const merged = [...index.values()].map(
+    player => {
+      const kicker =
+        kickerIndex.get(player.id);
+
+      if (
+        !kicker ||
+        player.position !== "K" ||
+        player.injuryMultiplier === null ||
+        player.injuryMultiplier === 0
+      ) {
+        return player;
+      }
+
+      if (player.grade === null) {
+        kickerResolvedCount++;
+      }
+
+      return {
+        ...player,
+
+        grade:
+          Math.round(
+            kicker.grade *
+            player.injuryMultiplier *
+            10
+          ) / 10,
+
+        performanceGrade: kicker.grade,
+
+        positionalRank:
+          kicker.positionalRank,
+
+        positionalPoolSize:
+          kicker.positionalPoolSize,
+
+        pointsAboveReplacement:
+          kicker.pointsAboveReplacement,
+
+        actualPointsPerGame:
+          kicker.actualPointsPerGame,
+
+        estimatedPointsPerGame:
+          kicker.estimatedPointsPerGame,
+
+        recordedGames:
+          kicker.recordedGames,
+
+        valuationReason:
+          "Experimental league-specific kicker performance.",
+
+        valuationMethod:
+          "special-teams-performance",
+
+        confidence: "experimental",
+
+        evidenceConfidence:
+          "performance-only",
+
+        officialRulingsEnabled: false,
+      };
+    }
+  );
+
+  const sorted = merged.sort(
+    (a, b) =>
+      (b.grade ?? -1) -
+      (a.grade ?? -1) ||
+      a.name.localeCompare(b.name)
+  );
 
   const players = sorted.map(player => ({
     ...player,
@@ -98,13 +180,27 @@ export function combineBltiValuations(
       player => player.grade !== null
     ).length;
 
+  const unresolvedReasons =
+    new Map<string, number>();
+
+  for (const player of players) {
+    if (player.grade !== null) continue;
+
+    const reason =
+      player.valuationReason;
+
+    unresolvedReasons.set(
+      reason,
+      (unresolvedReasons.get(reason) ?? 0) + 1
+    );
+  }
+
   return {
     ...primary,
 
     players,
 
-    playerCount:
-      players.length,
+    playerCount: players.length,
 
     valuedPlayerCount,
 
@@ -126,10 +222,14 @@ export function combineBltiValuations(
     limitedEvidencePlayerCount:
       players.filter(
         player =>
-          player.evidenceConfidence ===
-            "limited" ||
-          player.evidenceConfidence ===
-            "market-only"
+          player.grade !== null &&
+          [
+            "limited",
+            "market-only",
+            "performance-only",
+          ].includes(
+            player.evidenceConfidence
+          )
       ).length,
 
     injuryAdjustedPlayerCount:
@@ -150,6 +250,8 @@ export function combineBltiValuations(
 
     supplementalResolvedCount,
 
+    kickerResolvedCount,
+
     marketOnlyValuedPlayerCount:
       players.filter(
         player =>
@@ -158,17 +260,47 @@ export function combineBltiValuations(
             "market-only"
       ).length,
 
+    performanceOnlyValuedPlayerCount:
+      players.filter(
+        player =>
+          player.grade !== null &&
+          player.evidenceConfidence ===
+            "performance-only"
+      ).length,
+
+    sourceCoverage:
+      [0, 1, 2, 3].map(sourceCount => ({
+        sourceCount,
+        total: players.filter(
+          player =>
+            player.externalSourceCount ===
+            sourceCount
+        ).length,
+        valued: players.filter(
+          player =>
+            player.externalSourceCount ===
+              sourceCount &&
+            player.grade !== null
+        ).length,
+      })),
+
+    unresolvedReasons:
+      [...unresolvedReasons.entries()]
+        .map(([reason, count]) => ({
+          reason,
+          count,
+        }))
+        .sort((a, b) => b.count - a.count),
+
     positionCoverage:
       ["QB", "RB", "WR", "TE", "DEF", "K"]
         .map(position => ({
           position,
-
           total:
             players.filter(
               player =>
                 player.position === position
             ).length,
-
           valued:
             players.filter(
               player =>
