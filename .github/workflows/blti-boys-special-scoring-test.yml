@@ -1,0 +1,267 @@
+
+name: BLTI Boys League Special Teams Scoring
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-special-teams-scoring.ts"
+      - "lib/blti-boys-special-teams-settings.ts"
+      - ".github/workflows/blti-boys-special-scoring-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-league-scoring:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Verify Boys League scoring
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-boys-special-scoring-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            calculateBltiKickerPoints,
+            calculateBltiDefensePoints,
+            validateSpecialScoring,
+            type BltiKickerStats,
+            type BltiDefenseStats,
+          } from "../lib/blti-special-teams-scoring";
+
+          import {
+            getBoysSpecialScoringSettings,
+          } from "../lib/blti-boys-special-teams-settings";
+
+          const settings =
+            getBoysSpecialScoringSettings(
+              2026,
+              "boys-league-test"
+            );
+
+          assert.equal(
+            validateSpecialScoring(
+              settings,
+              2026,
+              "boys-league-test"
+            ),
+            true
+          );
+
+          const kicker: BltiKickerStats = {
+            extraPointsMade: 3,
+            extraPointsMissed: 0,
+
+            fieldGoalsMade0to19: 0,
+            fieldGoalsMade20to29: 0,
+            fieldGoalsMade30to39: 1,
+            fieldGoalsMade40to49: 0,
+            fieldGoalsMade50Plus: 1,
+
+            fieldGoalsMissed0to19: 0,
+            fieldGoalsMissed20to29: 0,
+            fieldGoalsMissed30to39: 0,
+            fieldGoalsMissed40to49: 0,
+            fieldGoalsMissed50Plus: 0,
+
+            fieldGoalsTotalYards: 89,
+          };
+
+          assert.equal(
+            calculateBltiKickerPoints(
+              kicker,
+              settings
+            ),
+            11.9
+          );
+
+          assert.equal(
+            calculateBltiKickerPoints(
+              {
+                ...kicker,
+                extraPointsMissed: 1,
+              },
+              settings
+            ),
+            10.9
+          );
+
+          assert.equal(
+            calculateBltiKickerPoints(
+              {
+                ...kicker,
+                fieldGoalsMissed50Plus: 2,
+              },
+              settings
+            ),
+            11.9
+          );
+
+          assert.throws(() =>
+            calculateBltiKickerPoints(
+              {
+                ...kicker,
+                fieldGoalsTotalYards: undefined,
+              },
+              settings
+            )
+          );
+
+          const defense: BltiDefenseStats = {
+            sacks: 4,
+            interceptions: 2,
+            fumbleRecoveries: 1,
+
+            defensiveTouchdowns: 1,
+            specialTeamsTouchdowns: 0,
+
+            safeties: 0,
+            blockedKicks: 0,
+
+            tacklesForLoss: 6,
+            extraPointsReturned: 0,
+
+            pointsAllowed0: 0,
+            pointsAllowed1to6: 0,
+            pointsAllowed7to13: 1,
+            pointsAllowed14to20: 0,
+            pointsAllowed21to27: 0,
+            pointsAllowed28to34: 0,
+            pointsAllowed35Plus: 0,
+
+            yardsAllowed0to99: 0,
+            yardsAllowed100to199: 0,
+            yardsAllowed200to299: 1,
+            yardsAllowed300to399: 0,
+            yardsAllowed400to499: 0,
+            yardsAllowed500Plus: 0,
+          };
+
+          assert.equal(
+            calculateBltiDefensePoints(
+              defense,
+              settings
+            ),
+            26
+          );
+
+          assert.equal(
+            calculateBltiDefensePoints(
+              {
+                ...defense,
+                extraPointsReturned: 1,
+              },
+              settings
+            ),
+            28
+          );
+
+          assert.equal(
+            calculateBltiDefensePoints(
+              {
+                ...defense,
+                specialTeamsTouchdowns: 1,
+              },
+              settings
+            ),
+            32
+          );
+
+          assert.equal(
+            calculateBltiDefensePoints(
+              {
+                ...defense,
+                pointsAllowed7to13: 0,
+                pointsAllowed35Plus: 1,
+              },
+              settings
+            ),
+            18
+          );
+
+          assert.throws(() =>
+            calculateBltiDefensePoints(
+              {
+                ...defense,
+                tacklesForLoss: undefined,
+              },
+              settings
+            )
+          );
+
+          assert.throws(() =>
+            calculateBltiDefensePoints(
+              {
+                ...defense,
+                extraPointsReturned: undefined,
+              },
+              settings
+            )
+          );
+
+          assert.equal(
+            validateSpecialScoring(
+              getBoysSpecialScoringSettings(
+                2027,
+                "boys-league-test"
+              ),
+              2027,
+              "boys-league-test"
+            ),
+            false
+          );
+
+          console.log(
+            "PASS: Fractional field goal yardage"
+          );
+
+          console.log(
+            "PASS: PAT scoring and missed kick rules"
+          );
+
+          console.log(
+            "PASS: Tackles for loss scoring"
+          );
+
+          console.log(
+            "PASS: Defensive extra point returns"
+          );
+
+          console.log(
+            "PASS: Defensive points allowed"
+          );
+
+          console.log(
+            "PASS: Missing statistics rejected"
+          );
+
+          console.log(
+            "PASS: Future season verification required"
+          );
+          TS
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-boys-special-scoring-ci.ts
