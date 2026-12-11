@@ -40,6 +40,16 @@ import {
   calculateExperimentalBltiGrades,
 } from "./blti-experimental-grades";
 
+import {
+  buildBltiInjuryContext,
+} from "./blti-injury-timeline";
+
+const BLTI_FANTASY_SEASON_POLICY = {
+  championshipWeek: 17,
+  championshipWeekVerified: false,
+  officialRulingsEnabled: false,
+} as const;
+
 export async function loadExperimentalBltiCatalog() {
   const unavailable = (
     reason: string
@@ -117,10 +127,19 @@ export async function loadExperimentalBltiCatalog() {
         forecasts,
       });
 
+    const injuryContext =
+      buildBltiInjuryContext(
+        period.season,
+        period.throughWeek,
+        BLTI_FANTASY_SEASON_POLICY
+          .championshipWeek
+      );
+
     const valuations =
       calculateExperimentalBltiGrades(
         expanded,
-        forecasts
+        forecasts,
+        injuryContext
       );
 
     if (
@@ -130,6 +149,16 @@ export async function loadExperimentalBltiCatalog() {
         "Insufficient player valuation coverage."
       );
     }
+
+    const coveragePercent =
+      valuations.playerCount > 0
+        ? Math.round(
+            (
+              valuations.valuedPlayerCount /
+              valuations.playerCount
+            ) * 1000
+          ) / 10
+        : 0;
 
     return {
       ...valuations,
@@ -145,6 +174,32 @@ export async function loadExperimentalBltiCatalog() {
 
       threeSourceMatches:
         expanded.threeSourceMatches,
+
+      coveragePercent,
+
+      injuryTimelineCount:
+        injuryContext.timelines.length,
+
+      injuryAdjustmentEngineEnabled:
+        true,
+
+      automaticInjuryTimelineSourceVerified:
+        false,
+
+      fantasyChampionshipWeek:
+        BLTI_FANTASY_SEASON_POLICY
+          .championshipWeek,
+
+      fantasyChampionshipWeekVerified:
+        false,
+
+      remainingFantasyWeeks:
+        Math.max(
+          0,
+          BLTI_FANTASY_SEASON_POLICY
+            .championshipWeek -
+            period.throughWeek
+        ),
 
       sourceAttribution: [
         "FantasyCalc",

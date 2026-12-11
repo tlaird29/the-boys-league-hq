@@ -54,35 +54,150 @@ export async function GET() {
   const players = data.players.map(
     (player: Record<string, unknown>) => ({
       id: player.id,
+
       name: player.name,
+
       position: player.position,
+
       team: player.team,
+
       grade: player.grade,
-      positionalRank: player.positionalRank,
-      overallRank: player.overallRank,
+
+      performanceGrade:
+        player.performanceGrade ?? null,
+
+      positionalRank:
+        player.positionalRank,
+
+      overallRank:
+        player.overallRank,
+
       estimatedPointsPerGame:
         player.estimatedPointsPerGame,
+
       externalSourceCount:
         player.externalSourceCount,
-      availability: player.availability,
-      injuryStatus: player.injuryStatus,
+
+      availability:
+        player.availability,
+
+      injuryStatus:
+        player.injuryStatus,
+
+      injuryMultiplier:
+        player.injuryMultiplier ?? null,
+
+      injuryTimelineVerified:
+        player.injuryTimelineVerified === true,
+
+      expectedWeeksMissed:
+        player.expectedWeeksMissed ?? null,
+
+      valuationReason:
+        player.valuationReason ?? null,
+
+      evidenceConfidence:
+        player.evidenceConfidence ??
+        "unclassified",
+
       officialRulingsEnabled: false,
     })
   );
 
+  const valuedPlayerCount =
+    players.filter(
+      player =>
+        typeof player.grade === "number" &&
+        Number.isFinite(player.grade)
+    ).length;
+
+  const positiveValuePlayerCount =
+    players.filter(
+      player =>
+        typeof player.grade === "number" &&
+        player.grade > 0
+    ).length;
+
+  const zeroValuePlayerCount =
+    players.filter(
+      player => player.grade === 0
+    ).length;
+
+  const unresolvedPlayerCount =
+    players.length - valuedPlayerCount;
+
+  const injuryAdjustedPlayerCount =
+    players.filter(
+      player =>
+        typeof player.grade === "number" &&
+        typeof player.injuryMultiplier ===
+          "number" &&
+        player.injuryMultiplier < 1
+    ).length;
+
+  const coveragePercent =
+    players.length > 0
+      ? Math.round(
+          (
+            valuedPlayerCount /
+            players.length
+          ) * 1000
+        ) / 10
+      : 0;
+
   return NextResponse.json(
     {
       status: "experimental",
+
       season: data.season,
+
       throughWeek: data.throughWeek,
+
       calculatedAt: data.calculatedAt,
-      playerCount: data.playerCount,
-      valuedPlayerCount:
-        data.valuedPlayerCount,
+
+      playerCount: players.length,
+
+      valuedPlayerCount,
+
+      positiveValuePlayerCount,
+
+      zeroValuePlayerCount,
+
+      unresolvedPlayerCount,
+
+      injuryAdjustedPlayerCount,
+
+      coveragePercent,
+
+      injuryTimelineCount:
+        data.injuryTimelineCount ?? 0,
+
+      injuryAdjustmentEngineEnabled:
+        data.injuryAdjustmentEngineEnabled ===
+        true,
+
+      automaticInjuryTimelineSourceVerified:
+        data.automaticInjuryTimelineSourceVerified ===
+        true,
+
+      fantasyChampionshipWeek:
+        data.fantasyChampionshipWeek ?? null,
+
+      fantasyChampionshipWeekVerified:
+        data.fantasyChampionshipWeekVerified ===
+        true,
+
+      remainingFantasyWeeks:
+        data.remainingFantasyWeeks ?? null,
+
       deliverySource: "stored-snapshot",
+
       players,
+
       historicalCalibrationVerified: false,
+
       projectionsVerified: false,
+
       officialRulingsEnabled: false,
     },
     { headers }
