@@ -1,0 +1,184 @@
+
+name: BLTI Kicker Statistics Mapping
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-nflverse-kicker-mapping.ts"
+      - "lib/blti-special-teams-scoring.ts"
+      - "lib/blti-boys-special-teams-settings.ts"
+      - ".github/workflows/blti-kicker-mapping-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-kicker-mapping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Verify kicker mapping
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-kicker-mapping-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            mapBltiNflverseKickerStats,
+          } from "../lib/blti-nflverse-kicker-mapping";
+
+          import {
+            calculateBltiKickerPoints,
+          } from "../lib/blti-special-teams-scoring";
+
+          import {
+            getBoysSpecialScoringSettings,
+          } from "../lib/blti-boys-special-teams-settings";
+
+          const fixture = {
+            fg_made: 2,
+            fg_made_distance: 89,
+
+            fg_made_0_19: 0,
+            fg_made_20_29: 0,
+            fg_made_30_39: 1,
+            fg_made_40_49: 0,
+            fg_made_50_59: 1,
+            fg_made_60_: 0,
+
+            fg_missed_0_19: 0,
+            fg_missed_20_29: 0,
+            fg_missed_30_39: 0,
+            fg_missed_40_49: 0,
+            fg_missed_50_59: 0,
+            fg_missed_60_: 0,
+
+            pat_att: 3,
+            pat_made: 3,
+            pat_missed: 0,
+            pat_blocked: 0,
+          };
+
+          const settings =
+            getBoysSpecialScoringSettings(
+              2026,
+              "boys-league-test"
+            );
+
+          const mapped =
+            mapBltiNflverseKickerStats(
+              fixture
+            );
+
+          assert.equal(
+            mapped.fieldGoalsTotalYards,
+            89
+          );
+
+          assert.equal(
+            calculateBltiKickerPoints(
+              mapped,
+              settings
+            ),
+            11.9
+          );
+
+          const missed =
+            mapBltiNflverseKickerStats({
+              ...fixture,
+              pat_att: 4,
+              pat_missed: 1,
+            });
+
+          assert.equal(
+            calculateBltiKickerPoints(
+              missed,
+              settings
+            ),
+            10.9
+          );
+
+          const blocked =
+            mapBltiNflverseKickerStats({
+              ...fixture,
+              pat_att: 4,
+              pat_blocked: 1,
+            });
+
+          assert.equal(
+            calculateBltiKickerPoints(
+              blocked,
+              settings
+            ),
+            10.9
+          );
+
+          assert.throws(() =>
+            mapBltiNflverseKickerStats({
+              ...fixture,
+              fg_made: 3,
+            })
+          );
+
+          assert.throws(() =>
+            mapBltiNflverseKickerStats({
+              ...fixture,
+              fg_made_distance: NaN,
+            })
+          );
+
+          assert.throws(() =>
+            mapBltiNflverseKickerStats({
+              ...fixture,
+              pat_att: 5,
+            })
+          );
+
+          assert.throws(() =>
+            mapBltiNflverseKickerStats({
+              ...fixture,
+              fg_made_distance: 0,
+            })
+          );
+
+          console.log(
+            "PASS: Exact field goal yardage"
+          );
+
+          console.log(
+            "PASS: League-specific kicker scoring"
+          );
+
+          console.log(
+            "PASS: Extra point reconciliation"
+          );
+
+          console.log(
+            "PASS: Invalid statistics rejected"
+          );
+          TS
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-kicker-mapping-ci.ts
