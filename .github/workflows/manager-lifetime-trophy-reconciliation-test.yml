@@ -1,0 +1,189 @@
+name: Manager Lifetime Trophy Reconciliation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/manager-trophy*.ts"
+      - "lib/manager-lifetime-trophy-reconciliation.ts"
+      - "lib/season-award*.ts"
+      - "lib/season-trophy-edition-adapter.ts"
+      - ".github/workflows/manager-lifetime-trophy-reconciliation-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  trophy-reconciliation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Existing trophy case tests
+        run: |
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-manager-trophy-case.ts
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-manager-trophy-case-adapter.ts
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-manager-trophy-case-coverage.ts
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-manager-trophy-source-provider.ts
+
+      - name: Lifetime trophy reconciliation
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-lifetime-reconciliation-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            getLifetimeManagerTrophies,
+          } from "../lib/manager-trophy-case-adapter";
+
+          import {
+            reconcileLifetimeManagerTrophies,
+          } from "../lib/manager-lifetime-trophy-reconciliation";
+
+          import {
+            prepareManagerSeasonTrophies,
+          } from "../lib/manager-trophy-season-preparation";
+
+          const profile =
+            getLifetimeManagerTrophies(
+              null,
+              "unverified-manager"
+            );
+
+          const unavailable =
+            reconcileLifetimeManagerTrophies(
+              profile
+            );
+
+          assert.equal(
+            unavailable.verified,
+            true
+          );
+
+          assert.equal(
+            unavailable.complete,
+            false
+          );
+
+          assert.equal(
+            unavailable.lifetimeTotal,
+            null
+          );
+
+          const invalid =
+            reconcileLifetimeManagerTrophies({
+              ...profile,
+              total: 10,
+            });
+
+          assert.equal(
+            invalid.verified,
+            false
+          );
+
+          const invalidComplete =
+            reconcileLifetimeManagerTrophies({
+              ...profile,
+              complete: true,
+            });
+
+          assert.equal(
+            invalidComplete.verified,
+            false
+          );
+
+          const input = {
+            season: 2026,
+            games: [],
+            finalSeason: null,
+            historicalCoverageVerified: false,
+            startWeek: 1,
+            regularSeasonEndWeek: 14,
+          };
+
+          const unauthorized =
+            prepareManagerSeasonTrophies(
+              input,
+              [],
+              false
+            );
+
+          assert.equal(
+            unauthorized.status,
+            "blocked"
+          );
+
+          assert.equal(
+            unauthorized.annual.complete,
+            false
+          );
+
+          assert.equal(
+            unauthorized.weekly.complete,
+            false
+          );
+
+          const incomplete =
+            prepareManagerSeasonTrophies(
+              input,
+              [],
+              true
+            );
+
+          assert.equal(
+            incomplete.status,
+            "blocked"
+          );
+
+          assert.equal(
+            incomplete.databaseWrites,
+            0
+          );
+
+          assert.equal(
+            incomplete.automaticPublicationEnabled,
+            false
+          );
+
+          console.log(
+            "PASS: Unavailable lifetime totals"
+          );
+
+          console.log(
+            "PASS: Invalid trophy total protection"
+          );
+
+          console.log(
+            "PASS: Completeness validation"
+          );
+
+          console.log(
+            "PASS: Publication authorization"
+          );
+
+          console.log(
+            "PASS: Incomplete season protection"
+          );
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-lifetime-reconciliation-ci.ts
