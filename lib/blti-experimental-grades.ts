@@ -16,6 +16,10 @@ import {
   type BltiInjuryContext,
 } from "./blti-injury-valuation";
 
+import {
+  calculateBltiPerformanceFallback,
+} from "./blti-performance-fallback";
+
 export const BLTI_EXPERIMENTAL_POLICY = {
   marketWeight: 0.45,
   modelWeight: 0.15,
@@ -23,6 +27,7 @@ export const BLTI_EXPERIMENTAL_POLICY = {
   minimumExternalSources: 1,
   preferredExternalSources: 2,
   maximumGrade: 99.9,
+  performanceFallbackEnabled: true,
   historicalCalibrationVerified: false,
   officialRulingsEnabled: false,
 } as const;
@@ -93,6 +98,9 @@ export function calculateExperimentalBltiGrades(
       const positional =
         positionalIndex.get(player.id);
 
+      const forecast =
+        forecastIndex.get(player.id);
+
       const market =
         player.preliminaryMarketEvidence;
 
@@ -105,6 +113,9 @@ export function calculateExperimentalBltiGrades(
           injuryContext
         );
 
+      const externalSourceCount =
+        player.externalValuationSourceCount;
+
       let grade: number | null = null;
 
       let performanceGrade:
@@ -113,8 +124,8 @@ export function calculateExperimentalBltiGrades(
       let valuationReason =
         "Insufficient valuation evidence.";
 
-      const externalSourceCount =
-        player.externalValuationSourceCount;
+      let valuationMethod =
+        "unavailable";
 
       if (
         positional &&
@@ -185,27 +196,23 @@ export function calculateExperimentalBltiGrades(
           ) {
             grade = performanceGrade;
 
+            valuationMethod =
+              "market-performance";
+
             valuationReason =
               externalSourceCount >= 2
                 ? "Performance and external valuation evidence."
                 : "Limited external valuation evidence.";
           } else {
-            /*
-             * External market grades may already
-             * include injury discounts.
-             *
-             * Use positional performance as the
-             * provisional injury-neutral baseline
-             * instead of discounting the blended
-             * market grade a second time.
-             */
-
             const positionalScore =
               positional.positionalScore;
 
             if (
-              typeof positionalScore === "number" &&
-              Number.isFinite(positionalScore)
+              typeof positionalScore ===
+                "number" &&
+              Number.isFinite(
+                positionalScore
+              )
             ) {
               const positionalBaseline =
                 Math.min(
@@ -223,11 +230,12 @@ export function calculateExperimentalBltiGrades(
                   injury.multiplier
                 );
 
+              valuationMethod =
+                "injury-adjusted-performance";
+
               valuationReason =
                 injury.reason;
             } else {
-              grade = null;
-
               valuationReason =
                 "Insufficient positional evidence for injury adjustment.";
             }
@@ -236,9 +244,55 @@ export function calculateExperimentalBltiGrades(
       }
 
       /*
-       * Confirmed indefinite IR and season-ending
-       * injuries receive zero remaining-season
-       * value, even without a performance grade.
+       * Performance-only fallback.
+       * Existing market-supported grades
+       * are preserved.
+       */
+
+      if (
+        grade === null &&
+        positional &&
+        forecast &&
+        player.identityVerified
+      ) {
+        const fallback =
+          calculateBltiPerformanceFallback({
+            identityVerified:
+              player.identityVerified,
+
+            recordedGames:
+              forecast.recordedGames,
+
+            positionalScore:
+              positional.positionalScore,
+
+            injuryMultiplier:
+              injury.multiplier,
+
+            injuryTimelineVerified:
+              injury.timelineVerified,
+          });
+
+        if (fallback.grade !== null) {
+          grade = fallback.grade;
+
+          performanceGrade =
+            fallback.baselineGrade;
+
+          valuationReason =
+            fallback.reason;
+
+          valuationMethod =
+            fallback.method;
+        } else {
+          valuationReason =
+            fallback.reason;
+        }
+      }
+
+      /*
+       * Confirmed season-ending or indefinite
+       * IR receives zero remaining-season value.
        */
 
       if (
@@ -250,6 +304,22 @@ export function calculateExperimentalBltiGrades(
 
         valuationReason =
           injury.reason;
+
+        valuationMethod =
+          "confirmed-unavailable";
+      }
+
+      if (grade === null) {
+        if (injury.multiplier === null) {
+          valuationReason =
+            injury.reason;
+        } else if (!forecast) {
+          valuationReason =
+            "Insufficient recorded games for forecasting.";
+        } else if (!positional) {
+          valuationReason =
+            "Player not eligible for positional comparison.";
+        }
       }
 
       return {
@@ -262,7 +332,12 @@ export function calculateExperimentalBltiGrades(
 
         performanceGrade,
 
+        valuationMethod,
+
         valuationReason,
+
+        recordedGames:
+          forecast?.recordedGames ?? null,
 
         injuryMultiplier:
           injury.multiplier,
@@ -313,12 +388,15 @@ export function calculateExperimentalBltiGrades(
         evidenceConfidence:
           grade === null
             ? "unavailable"
-            : injury.timelineVerified &&
-                grade === 0
+            : valuationMethod ===
+                "confirmed-unavailable"
               ? "confirmed-unavailable"
-              : externalSourceCount >= 2
-                ? "multiple-sources"
-                : "limited",
+              : valuationMethod ===
+                  "performance-only"
+                ? "performance-only"
+                : externalSourceCount >= 2
+                  ? "multiple-sources"
+                  : "limited",
 
         officialRulingsEnabled: false,
       };
@@ -345,6 +423,41 @@ export function calculateExperimentalBltiGrades(
             ) + 1,
     })
   );
+
+  const sourceCoverage =
+    [0, 1, 2, 3].map(sourceCount => ({
+      sourceCount,
+
+      total:
+        ranked.filter(
+          player =>
+            player.externalSourceCount ===
+            sourceCount
+        ).length,
+
+      valued:
+        ranked.filter(
+          player =>
+            player.externalSourceCount ===
+              sourceCount &&
+            player.grade !== null
+        ).length,
+    }));
+
+  const unresolvedReasons:
+    Record<string, number> = {};
+
+  for (const player of ranked) {
+    if (player.grade !== null) {
+      continue;
+    }
+
+    const reason =
+      player.valuationReason;
+
+    unresolvedReasons[reason] =
+      (unresolvedReasons[reason] ?? 0) + 1;
+  }
 
   return {
     calculatedAt:
@@ -378,7 +491,18 @@ export function calculateExperimentalBltiGrades(
     limitedEvidencePlayerCount:
       ranked.filter(
         player =>
-          player.evidenceConfidence === "limited"
+          player.evidenceConfidence ===
+            "limited" ||
+          player.evidenceConfidence ===
+            "performance-only"
+      ).length,
+
+    performanceOnlyValuedPlayerCount:
+      ranked.filter(
+        player =>
+          player.grade !== null &&
+          player.valuationMethod ===
+            "performance-only"
       ).length,
 
     injuryAdjustedPlayerCount:
@@ -394,6 +518,10 @@ export function calculateExperimentalBltiGrades(
         player =>
           player.injuryMultiplier === null
       ).length,
+
+    sourceCoverage,
+
+    unresolvedReasons,
 
     players: ranked,
 

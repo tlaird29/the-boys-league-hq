@@ -1,0 +1,192 @@
+name: BLTI Performance Fallback
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-performance-fallback.ts"
+      - "lib/blti-experimental-grades.ts"
+      - ".github/workflows/blti-performance-fallback-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  performance-fallback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Performance fallback tests
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-performance-fallback-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            calculateBltiPerformanceFallback,
+          } from "../lib/blti-performance-fallback";
+
+          const base = {
+            identityVerified: true,
+            recordedGames: 10,
+            positionalScore: 80,
+            injuryMultiplier: 1,
+            injuryTimelineVerified: false,
+          };
+
+          const healthy =
+            calculateBltiPerformanceFallback(
+              base
+            );
+
+          assert.equal(
+            healthy.grade,
+            68
+          );
+
+          assert.equal(
+            healthy.method,
+            "performance-only"
+          );
+
+          const injured =
+            calculateBltiPerformanceFallback({
+              ...base,
+              injuryMultiplier: 0.5,
+              injuryTimelineVerified: true,
+            });
+
+          assert.equal(
+            injured.grade,
+            34
+          );
+
+          const seasonEnding =
+            calculateBltiPerformanceFallback({
+              ...base,
+              recordedGames: 0,
+              positionalScore: null,
+              injuryMultiplier: 0,
+              injuryTimelineVerified: true,
+            });
+
+          assert.equal(
+            seasonEnding.grade,
+            0
+          );
+
+          assert.equal(
+            seasonEnding.method,
+            "confirmed-unavailable"
+          );
+
+          const unresolved =
+            calculateBltiPerformanceFallback({
+              ...base,
+              injuryMultiplier: null,
+            });
+
+          assert.equal(
+            unresolved.grade,
+            null
+          );
+
+          const limitedHistory =
+            calculateBltiPerformanceFallback({
+              ...base,
+              recordedGames: 2,
+            });
+
+          assert.equal(
+            limitedHistory.grade,
+            null
+          );
+
+          const missingIdentity =
+            calculateBltiPerformanceFallback({
+              ...base,
+              identityVerified: false,
+            });
+
+          assert.equal(
+            missingIdentity.grade,
+            null
+          );
+
+          const missingPosition =
+            calculateBltiPerformanceFallback({
+              ...base,
+              positionalScore: null,
+            });
+
+          assert.equal(
+            missingPosition.grade,
+            null
+          );
+
+          for (const invalid of [
+            -1,
+            101,
+            NaN,
+            Infinity,
+          ]) {
+            const result =
+              calculateBltiPerformanceFallback({
+                ...base,
+                positionalScore: invalid,
+              });
+
+            assert.equal(
+              result.grade,
+              null
+            );
+          }
+
+          assert.equal(
+            healthy.officialRulingsEnabled,
+            false
+          );
+
+          console.log(
+            "PASS: Performance-only player valuation"
+          );
+
+          console.log(
+            "PASS: Temporary injury adjustment"
+          );
+
+          console.log(
+            "PASS: Confirmed season-ending zero value"
+          );
+
+          console.log(
+            "PASS: Missing evidence safeguards"
+          );
+
+          console.log(
+            "PASS: Official rulings remain disabled"
+          );
+          TS
+
+          npx --yes tsx@4.19.3 scripts/test-blti-performance-fallback-ci.ts
