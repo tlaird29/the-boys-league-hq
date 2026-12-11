@@ -1,0 +1,177 @@
+name: BLTI Defense Play-by-Play Verification
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "lib/blti-defense-play-by-play.ts"
+      - "lib/blti-defense-event-classification.ts"
+      - ".github/workflows/blti-defense-play-by-play.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-defense-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      NODE_OPTIONS: --conditions=react-server --max-old-space-size=4096
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Verify defense event classification
+        run: |
+          cat > scripts/blti-defense-pbp-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            loadDefensePlayByPlay,
+          } from "../lib/blti-defense-play-by-play";
+
+          import type {
+            DefensePlay,
+          } from "../lib/blti-defense-play-by-play";
+
+          import {
+            classifyDefenseEvents,
+          } from "../lib/blti-defense-event-classification";
+
+          import {
+            loadCompletedNflWeek,
+          } from "../lib/blti-nfl-completed-week";
+
+          import {
+            loadSecondaryPlayerCrosswalk,
+          } from "../lib/blti-secondary-player-crosswalk";
+
+          const fixture: DefensePlay = {
+            gameId: "fixture",
+            playId: "1",
+            week: 1,
+            possessionTeam: "DAL",
+            defenseTeam: "PHI",
+            touchdownTeam: "PHI",
+            touchdown: true,
+            returnTouchdown: true,
+            interception: true,
+            fumbleLost: false,
+            defensiveTwoPointConversion: false,
+            defensiveExtraPoint: false,
+            playType: "pass",
+          };
+
+          const result = classifyDefenseEvents([
+            fixture,
+            {
+              ...fixture,
+              playId: "2",
+              playType: "punt",
+              interception: false,
+            },
+            {
+              ...fixture,
+              playId: "3",
+              touchdown: false,
+              defensiveTwoPointConversion: true,
+            },
+            {
+              ...fixture,
+              playId: "4",
+              touchdownTeam: "",
+            },
+          ]);
+
+          assert.equal(result.defensiveTouchdowns, 1);
+          assert.equal(result.specialTeamsTouchdowns, 1);
+          assert.equal(result.defensiveConversionCandidates, 1);
+          assert.equal(result.unresolvedCount, 1);
+          assert.equal(result.officialRulingsEnabled, false);
+          assert.equal(result.scoringComplete, false);
+
+          console.log("PASS: Defense classification safeguards.");
+
+          async function main() {
+            const period = await loadCompletedNflWeek();
+
+            if (period.status !== "ready") {
+              throw new Error("NFL period unavailable.");
+            }
+
+            const source = await loadDefensePlayByPlay(
+              period.season,
+              period.throughWeek
+            );
+
+            const evidence = classifyDefenseEvents(
+              source.plays
+            );
+
+            assert.ok(source.gameCount > 0);
+            assert.ok(source.playCount > 0);
+
+            const identity =
+              await loadSecondaryPlayerCrosswalk();
+
+            const targets = [
+              "00-0040899",
+              "00-0041145",
+              "00-0041182",
+              "00-0039229",
+            ];
+
+            const resolved = targets.filter(
+              id => identity.entries.some(
+                row => row.gsisId === id
+              )
+            );
+
+            console.log(JSON.stringify({
+              season: period.season,
+              throughWeek: period.throughWeek,
+              gameCount: source.gameCount,
+              playCount: source.playCount,
+              defensiveTouchdowns:
+                evidence.defensiveTouchdowns,
+              specialTeamsTouchdowns:
+                evidence.specialTeamsTouchdowns,
+              defensiveConversionCandidates:
+                evidence.defensiveConversionCandidates,
+              unresolvedCount:
+                evidence.unresolvedCount,
+              unresolvedSample:
+                evidence.unresolved.slice(0, 20),
+              resolvedTargetCount: resolved.length,
+              unresolvedKickerIds: targets.filter(
+                id => !resolved.includes(id)
+              ),
+              scoringComplete: false,
+              officialRulingsEnabled: false,
+            }, null, 2));
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          npx --yes tsx@4.19.3 scripts/blti-defense-pbp-ci.ts
