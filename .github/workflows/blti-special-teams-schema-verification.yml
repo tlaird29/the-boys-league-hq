@@ -1,0 +1,206 @@
+
+name: BLTI Extended Special Teams Schema
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/blti-special-teams-schema-verification.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-extended-statistics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Inspect current NFL statistics
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-special-schema-ci.ts <<'TS'
+          import {
+            parseNflverseCsv,
+            nflversePlayerStatsUrl,
+          } from "../lib/nflverse-player-source";
+
+          import {
+            loadCompletedNflWeek,
+          } from "../lib/blti-nfl-completed-week";
+
+          async function inspect(
+            url: string,
+            position: "K" | "DEF"
+          ) {
+            const response = await fetch(url, {
+              signal: AbortSignal.timeout(30000),
+            });
+
+            if (!response.ok) {
+              throw new Error(
+                `Source HTTP ${response.status}`
+              );
+            }
+
+            const [headers, ...rows] =
+              parseNflverseCsv(
+                await response.text()
+              );
+
+            if (!headers || rows.length === 0) {
+              throw new Error(
+                "Missing NFL statistics."
+              );
+            }
+
+            const index = new Map(
+              headers.map(
+                (name, i) => [name, i]
+              )
+            );
+
+            const relevantColumns =
+              headers.filter(name =>
+                /fg_|pat_|kick|punt|return|def_|tackle|fumble|point|score|touchdown|tds|safet/i
+                  .test(name)
+              );
+
+            const eligibleRows =
+              rows.filter(row =>
+                row[index.get("season_type")!] === "REG" &&
+                (
+                  position === "DEF" ||
+                  row[index.get("position")!] === "K"
+                )
+              );
+
+            const columns =
+              relevantColumns.map(name => {
+                const column = index.get(name)!;
+
+                const values =
+                  eligibleRows.map(
+                    row => row[column]
+                  );
+
+                const populated =
+                  values.filter(value =>
+                    value !== undefined &&
+                    value.trim() !== "" &&
+                    value !== "NA"
+                  );
+
+                const numeric =
+                  populated.filter(value =>
+                    Number.isFinite(Number(value))
+                  );
+
+                return {
+                  name,
+                  populated: populated.length,
+                  numeric: numeric.length,
+                  nonzeroNumeric:
+                    numeric.filter(
+                      value => Number(value) !== 0
+                    ).length,
+                  examples:
+                    [...new Set(populated)]
+                      .slice(0, 5),
+                };
+              });
+
+            return {
+              position,
+              url,
+              totalRows: rows.length,
+              eligibleRows: eligibleRows.length,
+              allHeaders: headers,
+              relevantColumns: columns,
+            };
+          }
+
+          async function main() {
+            const period =
+              await loadCompletedNflWeek();
+
+            if (period.status !== "ready") {
+              throw new Error(
+                "NFL period unavailable."
+              );
+            }
+
+            const season = period.season;
+
+            const [kickers, defenses] =
+              await Promise.all([
+                inspect(
+                  nflversePlayerStatsUrl(season),
+                  "K"
+                ),
+                inspect(
+                  "https://github.com/nflverse/" +
+                  "nflverse-data/releases/download/" +
+                  `stats_team/stats_team_week_${season}.csv`,
+                  "DEF"
+                ),
+              ]);
+
+            const report = {
+              season,
+              throughWeek: period.throughWeek,
+              kickers,
+              defenses,
+              officialRulingsEnabled: false,
+            };
+
+            console.log(
+              JSON.stringify(report, null, 2)
+            );
+
+            const fs =
+              await import("node:fs/promises");
+
+            await fs.writeFile(
+              "special-teams-schema.json",
+              JSON.stringify(report, null, 2)
+            );
+
+            console.log(
+              "PASS: Extended NFL source schema inspected."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            scripts/test-special-schema-ci.ts
+
+      - name: Upload source schema
+        uses: actions/upload-artifact@v4
+        with:
+          name: blti-special-teams-schema
+          path: special-teams-schema.json
+          retention-days: 7
