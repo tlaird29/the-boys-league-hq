@@ -1,0 +1,140 @@
+name: BLTI Integrated Defense Verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*"
+      - ".github/workflows/blti-integrated-defense.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript verification
+        run: npx tsc --noEmit
+
+      - name: Create integration test
+        run: |
+          mkdir -p scripts
+          cat > scripts/blti-integrated-defense-ci.ts <<'EOF'
+          import assert from "node:assert/strict";
+
+          import {
+            loadCompletedNflWeek,
+          } from "../lib/blti-nfl-completed-week";
+
+          import {
+            loadIntegratedDefenseEvidence,
+          } from "../lib/blti-integrated-defense-evidence";
+
+          import {
+            evaluateInjuryValuation,
+          } from "../lib/blti-injury-valuation";
+
+          async function main() {
+            const period = await loadCompletedNflWeek();
+
+            if (period.status !== "ready") {
+              throw new Error("NFL period unavailable.");
+            }
+
+            const evidence =
+              await loadIntegratedDefenseEvidence(
+                period.season,
+                period.throughWeek,
+                {
+                  excludeOpponentDefensiveTouchdowns: true,
+                  excludeOpponentSafeties: true,
+                  excludeOpponentDefensiveConversions: true,
+                  policyVerified: false,
+                }
+              );
+
+            console.log(JSON.stringify({
+              season: evidence.season,
+              throughWeek: evidence.throughWeek,
+              recordCount: evidence.recordCount,
+              teamCount: evidence.teamCount,
+              coverage: evidence.coverage.gameCoverageVerified,
+              finalScores:
+                evidence.coverage.finalScoreReconciliationVerified,
+              finalScoreDiscrepancies:
+                evidence.coverage.finalScoreDiscrepancies,
+              scoringIssues: evidence.scoringIssues,
+              touchdownDiscrepancies:
+                evidence.touchdownDiscrepancies,
+              scoringComplete: evidence.scoringComplete,
+              officialRulingsEnabled:
+                evidence.officialRulingsEnabled,
+            }, null, 2));
+
+            assert.equal(evidence.teamCount, 32);
+            assert.equal(
+              evidence.coverage.gameCoverageVerified,
+              true
+            );
+            assert.equal(
+              evidence.coverage.finalScoreReconciliationVerified,
+              true
+            );
+            assert.equal(
+              evidence.officialRulingsEnabled,
+              false
+            );
+            assert.equal(evidence.scoringComplete, false);
+
+            const injury = evaluateInjuryValuation({
+              baseValue: 80,
+              availability: "out",
+              retrievedAt: new Date().toISOString(),
+              sourceAgreementVerified: true,
+              expectedGamesMissed: 2,
+              remainingFantasyGames: 4,
+            });
+
+            assert.equal(injury.adjustedValue, 40);
+
+            const unverified = evaluateInjuryValuation({
+              baseValue: 80,
+              availability: "out",
+              retrievedAt: new Date().toISOString(),
+              sourceAgreementVerified: false,
+              expectedGamesMissed: 2,
+              remainingFantasyGames: 4,
+            });
+
+            assert.equal(unverified.adjustedValue, 80);
+
+            console.log("Integration safeguards passed.");
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exit(1);
+          });
+          EOF
+
+      - name: Run integration verification
+        run: npx --yes tsx@4.19.3 scripts/blti-integrated-defense-ci.ts
