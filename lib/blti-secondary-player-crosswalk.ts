@@ -8,20 +8,55 @@ import type {
 } from "./blti-nfl-player-crosswalk";
 
 export const BLTI_SECONDARY_IDENTITY_SOURCE = {
-  name: "nflverse-player-registry",
-
+  name: "nflverse-sleeper-identity-reconciliation",
   url:
     "https://github.com/nflverse/" +
     "nflverse-data/releases/download/" +
     "players/players.csv",
-
   maximumBytes: 30 * 1024 * 1024,
-
   officialRulingsEnabled: false,
 } as const;
 
+type SleeperIdentity = {
+  player_id?: string;
+  full_name?: string;
+  birth_date?: string;
+  position?: string;
+  gsis_id?: string | null;
+};
+
+function normalizeName(value: string) {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function identityKey(
+  name: string,
+  birthDate: string,
+  position: string
+) {
+  if (
+    !name.trim() ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(birthDate) ||
+    position !== "K"
+  ) {
+    return null;
+  }
+
+  return [
+    normalizeName(name),
+    birthDate,
+    position,
+  ].join(":");
+}
+
 export function parseSecondaryPlayerCrosswalk(
-  csv: string
+  csv: string,
+  sleeperPlayers:
+    Record<string, SleeperIdentity> = {}
 ): PlayerCrosswalkEntry[] {
   const [headers, ...rows] =
     parseNflverseCsv(csv);
@@ -33,9 +68,8 @@ export function parseSecondaryPlayerCrosswalk(
   }
 
   const normalized =
-    headers.map(
-      value =>
-        value.trim().toLowerCase()
+    headers.map(value =>
+      value.trim().toLowerCase()
     );
 
   const gsisIndex =
@@ -44,64 +78,191 @@ export function parseSecondaryPlayerCrosswalk(
   const sleeperIndex =
     normalized.indexOf("sleeper_id");
 
+  const nameIndex =
+    normalized.indexOf("display_name");
+
+  const birthIndex =
+    normalized.indexOf("birth_date");
+
+  const positionIndex =
+    normalized.indexOf("position");
+
   if (
     gsisIndex < 0 ||
-    sleeperIndex < 0
+    (
+      sleeperIndex < 0 &&
+      (
+        nameIndex < 0 ||
+        birthIndex < 0 ||
+        positionIndex < 0
+      )
+    )
   ) {
     throw new Error(
       "Secondary identity columns unavailable."
     );
   }
 
-  const entries:
-    PlayerCrosswalkEntry[] = [];
+  const sleeperIndexByIdentity =
+    new Map<string, string[]>();
 
-  const seen = new Set<string>();
+  for (const [id, player] of
+    Object.entries(sleeperPlayers)
+  ) {
+    if (!/^\d+$/.test(id)) continue;
+
+    if (
+      player.player_id &&
+      player.player_id !== id
+    ) {
+      continue;
+    }
+
+    const key = identityKey(
+      player.full_name ?? "",
+      player.birth_date ?? "",
+      player.position ?? ""
+    );
+
+    if (!key) continue;
+
+    const matches =
+      sleeperIndexByIdentity.get(key) ?? [];
+
+    matches.push(id);
+
+    sleeperIndexByIdentity.set(
+      key,
+      matches
+    );
+  }
+
+  const registryIdentities =
+    new Map<string, Set<string>>();
+
+  if (
+    nameIndex >= 0 &&
+    birthIndex >= 0 &&
+    positionIndex >= 0
+  ) {
+    for (const row of rows) {
+      const key = identityKey(
+        row[nameIndex] ?? "",
+        row[birthIndex] ?? "",
+        row[positionIndex] ?? ""
+      );
+
+      const gsisId =
+        row[gsisIndex]?.trim() ?? "";
+
+      if (
+        !key ||
+        !/^\d{2}-\d{7}$/.test(gsisId)
+      ) {
+        continue;
+      }
+
+      const matches =
+        registryIdentities.get(key) ??
+        new Set<string>();
+
+      matches.add(gsisId);
+
+      registryIdentities.set(
+        key,
+        matches
+      );
+    }
+  }
+
+  const entries =
+    new Map<string, PlayerCrosswalkEntry>();
 
   for (const row of rows) {
     const gsisId =
       row[gsisIndex]?.trim() ?? "";
 
-    const sleeperId =
-      (
-        row[sleeperIndex]?.trim() ?? ""
-      ).replace(/\.0+$/, "");
+    if (
+      !/^\d{2}-\d{7}$/.test(gsisId)
+    ) {
+      continue;
+    }
+
+    let sleeperId =
+      sleeperIndex >= 0
+        ? (
+            row[sleeperIndex]?.trim() ?? ""
+          ).replace(/\.0+$/, "")
+        : "";
 
     if (
-      !/^\d{2}-\d{7}$/.test(gsisId) ||
+      !/^\d+$/.test(sleeperId) &&
+      nameIndex >= 0 &&
+      birthIndex >= 0 &&
+      positionIndex >= 0
+    ) {
+      const key = identityKey(
+        row[nameIndex] ?? "",
+        row[birthIndex] ?? "",
+        row[positionIndex] ?? ""
+      );
+
+      if (!key) continue;
+
+      const matches =
+        sleeperIndexByIdentity.get(key) ?? [];
+
+      const registryMatches =
+        registryIdentities.get(key);
+
+      if (
+        matches.length !== 1 ||
+        registryMatches?.size !== 1
+      ) {
+        continue;
+      }
+
+      sleeperId = matches[0];
+
+      const existingGsis =
+        sleeperPlayers[sleeperId]
+          ?.gsis_id?.trim();
+
+      if (
+        existingGsis &&
+        existingGsis !== gsisId
+      ) {
+        continue;
+      }
+    }
+
+    if (
       !/^\d+$/.test(sleeperId)
     ) {
       continue;
     }
 
-    const key =
-      `${sleeperId}:${gsisId}`;
-
-    if (seen.has(key)) continue;
-
-    seen.add(key);
-
-    entries.push({
-      sleeperId,
-      gsisId,
-    });
+    entries.set(
+      `${sleeperId}:${gsisId}`,
+      {
+        sleeperId,
+        gsisId,
+      }
+    );
   }
 
-  return entries;
+  return [...entries.values()];
 }
 
-export async function loadSecondaryPlayerCrosswalk() {
-  const response = await fetch(
-    BLTI_SECONDARY_IDENTITY_SOURCE.url,
-    {
-      cache: "no-store",
-      signal: AbortSignal.timeout(30000),
-    }
-  );
+async function downloadText(url: string) {
+  const response = await fetch(url, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(30000),
+  });
 
   if (!response.ok) {
     throw new Error(
-      `Secondary identity HTTP ${response.status}`
+      `Identity source HTTP ${response.status}`
     );
   }
 
@@ -114,10 +275,11 @@ export async function loadSecondaryPlayerCrosswalk() {
       "github.com",
       "release-assets.githubusercontent.com",
       "objects.githubusercontent.com",
+      "api.sleeper.app",
     ].includes(finalUrl.hostname)
   ) {
     throw new Error(
-      "Unexpected secondary source host."
+      "Unexpected identity source host."
     );
   }
 
@@ -126,7 +288,7 @@ export async function loadSecondaryPlayerCrosswalk() {
 
   if (!reader) {
     throw new Error(
-      "Secondary identity source empty."
+      "Empty identity source."
     );
   }
 
@@ -156,7 +318,7 @@ export async function loadSecondaryPlayerCrosswalk() {
         await reader.cancel();
 
         throw new Error(
-          "Secondary identity source too large."
+          "Identity source too large."
         );
       }
 
@@ -172,9 +334,38 @@ export async function loadSecondaryPlayerCrosswalk() {
     reader.releaseLock();
   }
 
+  return chunks.join("");
+}
+
+export async function loadSecondaryPlayerCrosswalk() {
+  const [csv, sleeperJson] =
+    await Promise.all([
+      downloadText(
+        BLTI_SECONDARY_IDENTITY_SOURCE.url
+      ),
+      downloadText(
+        "https://api.sleeper.app/v1/players/nfl"
+      ),
+    ]);
+
+  const sleeperPlayers =
+    JSON.parse(sleeperJson) as
+      Record<string, SleeperIdentity>;
+
+  if (
+    !sleeperPlayers ||
+    typeof sleeperPlayers !== "object" ||
+    Array.isArray(sleeperPlayers)
+  ) {
+    throw new Error(
+      "Invalid Sleeper identity catalog."
+    );
+  }
+
   const entries =
     parseSecondaryPlayerCrosswalk(
-      chunks.join("")
+      csv,
+      sleeperPlayers
     );
 
   if (!entries.length) {
@@ -189,8 +380,7 @@ export async function loadSecondaryPlayerCrosswalk() {
 
     entries,
 
-    entryCount:
-      entries.length,
+    entryCount: entries.length,
 
     retrievedAt:
       new Date().toISOString(),
