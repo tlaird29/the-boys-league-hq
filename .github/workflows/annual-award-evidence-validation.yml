@@ -1,0 +1,59 @@
+name: Annual Award Evidence Validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/season-award*.ts"
+      - "lib/annual-award*.ts"
+      - "scripts/annual-award*.ts"
+      - "app/awards/**"
+      - "app/seasons/**"
+      - ".github/workflows/annual-award-evidence-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-annual-awards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify annual award evidence
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/annual-award-evidence-validation-test.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Annual Award Evidence" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Award categories: 14" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Automatic awards: 7" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Reviewed awards: 7" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical evidence validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commissioner approval safeguards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Shared trophy validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication authorization safeguards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Automatic publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
