@@ -1,0 +1,255 @@
+name: BLTI Injury Valuation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-injury*.ts"
+      - "lib/blti-experimental-grades.ts"
+      - ".github/workflows/blti-injury-valuation-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  injury-valuation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Injury valuation tests
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-injury-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            calculateBltiInjuryAdjustment,
+            applyBltiInjuryAdjustment,
+            type BltiInjuryContext,
+            type BltiInjuryTimeline,
+          } from "../lib/blti-injury-valuation";
+
+          const now = Date.now();
+
+          const context: BltiInjuryContext = {
+            season: 2026,
+            throughWeek: 9,
+            fantasyChampionshipWeek: 17,
+            timelines: [],
+          };
+
+          function player(
+            injuryStatus: string | null,
+            availability = "active"
+          ) {
+            return {
+              id: "test-player",
+              injuryStatus,
+              availability,
+            };
+          }
+
+          function timeline(
+            status: BltiInjuryTimeline["status"],
+            expectedReturnWeek: number | null
+          ): BltiInjuryContext {
+            return {
+              ...context,
+              timelines: [{
+                playerId: "test-player",
+                season: 2026,
+                status,
+                expectedReturnWeek,
+                source: "Synthetic CI fixture",
+                verifiedAt:
+                  new Date(now).toISOString(),
+              }],
+            };
+          }
+
+          for (const status of [
+            null,
+            "PROBABLE",
+            "QUESTIONABLE",
+            "DOUBTFUL",
+          ]) {
+            const result =
+              calculateBltiInjuryAdjustment(
+                player(status),
+                context,
+                now
+              );
+
+            assert.equal(
+              result.multiplier,
+              1
+            );
+          }
+
+          const oneWeek =
+            calculateBltiInjuryAdjustment(
+              player("OUT", "unavailable"),
+              timeline("temporary", 11),
+              now
+            );
+
+          assert.equal(
+            oneWeek.multiplier,
+            0.875
+          );
+
+          assert.equal(
+            applyBltiInjuryAdjustment(
+              96,
+              oneWeek.multiplier!
+            ),
+            84
+          );
+
+          const twoWeeks =
+            calculateBltiInjuryAdjustment(
+              player("IR", "unavailable"),
+              timeline("temporary", 12),
+              now
+            );
+
+          assert.equal(
+            twoWeeks.multiplier,
+            0.75
+          );
+
+          assert.equal(
+            applyBltiInjuryAdjustment(
+              96,
+              twoWeeks.multiplier!
+            ),
+            72
+          );
+
+          const fourWeeks =
+            calculateBltiInjuryAdjustment(
+              player("IR", "unavailable"),
+              timeline("temporary", 14),
+              now
+            );
+
+          assert.equal(
+            applyBltiInjuryAdjustment(
+              96,
+              fourWeeks.multiplier!
+            ),
+            48
+          );
+
+          for (const status of [
+            "indefinite-ir",
+            "season-ending",
+          ] as const) {
+            const result =
+              calculateBltiInjuryAdjustment(
+                player("IR", "unavailable"),
+                timeline(status, null),
+                now
+              );
+
+            assert.equal(
+              result.multiplier,
+              0
+            );
+
+            assert.equal(
+              applyBltiInjuryAdjustment(
+                96,
+                result.multiplier!
+              ),
+              0
+            );
+          }
+
+          const unknown =
+            calculateBltiInjuryAdjustment(
+              player("IR", "unavailable"),
+              context,
+              now
+            );
+
+          assert.equal(
+            unknown.multiplier,
+            null
+          );
+
+          const afterChampionship =
+            calculateBltiInjuryAdjustment(
+              player("IR", "unavailable"),
+              timeline("temporary", 18),
+              now
+            );
+
+          assert.equal(
+            afterChampionship.multiplier,
+            0
+          );
+
+          const stale =
+            calculateBltiInjuryAdjustment(
+              player("IR", "unavailable"),
+              timeline("temporary", 12),
+              now + 8 * 86400000
+            );
+
+          assert.equal(
+            stale.multiplier,
+            null
+          );
+
+          assert.throws(() =>
+            applyBltiInjuryAdjustment(96, -1)
+          );
+
+          assert.throws(() =>
+            applyBltiInjuryAdjustment(96, 1.5)
+          );
+
+          console.log(
+            "PASS: No questionable or doubtful penalty"
+          );
+
+          console.log(
+            "PASS: Temporary injury reductions"
+          );
+
+          console.log(
+            "PASS: Indefinite IR and season-ending zero values"
+          );
+
+          console.log(
+            "PASS: Unknown and stale injury safeguards"
+          );
+
+          console.log(
+            "PASS: Fantasy championship cutoff"
+          );
+          TS
+
+          npx --yes tsx@4.19.3 scripts/test-blti-injury-ci.ts
