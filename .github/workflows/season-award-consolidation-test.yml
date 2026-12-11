@@ -1,0 +1,136 @@
+name: Season Award Consolidation
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/season-award*.ts"
+      - "lib/season-trophy-edition-adapter.ts"
+      - "lib/weekly-trophy-collection.ts"
+      - "scripts/test-season-award-statistics.ts"
+      - ".github/workflows/season-award-consolidation-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  award-consolidation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Existing award statistics tests
+        run: |
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-season-award-statistics.ts
+
+      - name: Existing weekly trophy tests
+        run: |
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-weekly-trophy-collection.ts
+
+      - name: Award authorization safeguards
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-award-consolidation-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            reconcileSeasonAwards,
+          } from "../lib/season-award-reconciliation";
+
+          import {
+            prepareSeasonTrophyEdition,
+          } from "../lib/season-trophy-edition-adapter";
+
+          const input = {
+            season: 2026,
+            games: [],
+            finalSeason: null,
+            historicalCoverageVerified: false,
+            startWeek: 1,
+            regularSeasonEndWeek: 14,
+          };
+
+          const result =
+            reconcileSeasonAwards(input);
+
+          assert.equal(
+            result.verified,
+            false
+          );
+
+          assert.equal(
+            result.readyForPublication,
+            false
+          );
+
+          const unauthorized =
+            prepareSeasonTrophyEdition(
+              input,
+              false
+            );
+
+          assert.equal(
+            unauthorized.status,
+            "blocked"
+          );
+
+          assert.equal(
+            unauthorized.edition,
+            null
+          );
+
+          const incomplete =
+            prepareSeasonTrophyEdition(
+              input,
+              true
+            );
+
+          assert.equal(
+            incomplete.status,
+            "blocked"
+          );
+
+          assert.equal(
+            incomplete.databaseWrites,
+            0
+          );
+
+          assert.equal(
+            incomplete.automaticPublicationEnabled,
+            false
+          );
+
+          console.log(
+            "PASS: Incomplete season protection"
+          );
+
+          console.log(
+            "PASS: Publication authorization protection"
+          );
+
+          console.log(
+            "PASS: Automatic publication disabled"
+          );
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-award-consolidation-ci.ts
