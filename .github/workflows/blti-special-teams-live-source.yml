@@ -1,0 +1,126 @@
+name: BLTI Live Special Teams Source
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-nflverse-special-teams-source.ts"
+      - "lib/blti-special-teams-source-diagnostics.ts"
+      - ".github/workflows/blti-special-teams-live-source.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-live-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Retrieve live NFL statistics
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-special-live-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            loadCompletedNflWeek,
+          } from "../lib/blti-nfl-completed-week";
+
+          import {
+            fetchBltiSpecialTeamsRows,
+          } from "../lib/blti-nflverse-special-teams-source";
+
+          import {
+            diagnoseBltiSpecialTeamsSource,
+          } from "../lib/blti-special-teams-source-diagnostics";
+
+          async function main() {
+            const period =
+              await loadCompletedNflWeek();
+
+            if (period.status !== "ready") {
+              throw new Error(
+                "Completed NFL week unavailable."
+              );
+            }
+
+            const dataset =
+              await fetchBltiSpecialTeamsRows(
+                period.season,
+                period.throughWeek
+              );
+
+            const diagnostics =
+              diagnoseBltiSpecialTeamsSource(
+                dataset
+              );
+
+            console.log(
+              JSON.stringify(
+                diagnostics,
+                null,
+                2
+              )
+            );
+
+            assert.equal(
+              diagnostics
+                .officialRulingsEnabled,
+              false
+            );
+
+            assert.equal(
+              diagnostics.kickers.status,
+              "retrieved",
+              diagnostics.kickers.reason ??
+                "Kicker source failed."
+            );
+
+            assert.equal(
+              diagnostics.defenses.status,
+              "retrieved",
+              diagnostics.defenses.reason ??
+                "Defense source failed."
+            );
+
+            assert.equal(
+              diagnostics.status,
+              "retrieved",
+              diagnostics.issues.join("; ")
+            );
+
+            console.log(
+              "PASS: Live special teams data retrieval"
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            scripts/test-blti-special-live-ci.ts
