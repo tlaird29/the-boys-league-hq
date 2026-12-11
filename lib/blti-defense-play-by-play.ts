@@ -22,12 +22,34 @@ export type DefensePlay = {
   defensiveTwoPointConversion: boolean | null;
   defensiveExtraPoint: boolean | null;
   playType: string;
+  homeTeam?: string;
+  awayTeam?: string;
+  homeScore?: number | null;
+  awayScore?: number | null;
+  description?: string;
+  safety?: boolean | null;
+  twoPointAttempt?: boolean | null;
+  extraPointAttempt?: boolean | null;
+  fieldGoalResult?: string;
+  extraPointResult?: string;
+  twoPointResult?: string;
+  puntBlocked?: boolean | null;
 };
 
 function flag(value: string): boolean | null {
   if (value === "1") return true;
   if (value === "0") return false;
   return null;
+}
+
+function score(value: string): number | null {
+  if (!value.trim()) return null;
+
+  const parsed = Number(value);
+
+  return Number.isInteger(parsed) && parsed >= 0
+    ? parsed
+    : null;
 }
 
 export function parseDefensePlayByPlay(
@@ -77,8 +99,13 @@ export function parseDefensePlayByPlay(
   const plays: DefensePlay[] = [];
 
   for (const row of rows) {
-    const get = (name: string) =>
-      row[index.get(name)!]?.trim() ?? "";
+    const get = (name: string) => {
+      const column = index.get(name);
+
+      return column === undefined
+        ? ""
+        : row[column]?.trim() ?? "";
+    };
 
     const week = Number(get("week"));
 
@@ -119,6 +146,21 @@ export function parseDefensePlayByPlay(
       defensiveExtraPoint:
         flag(get("defensive_extra_point_conv")),
       playType: get("play_type"),
+
+      homeTeam: get("home_team"),
+      awayTeam: get("away_team"),
+      homeScore: score(get("total_home_score")),
+      awayScore: score(get("total_away_score")),
+      description: get("desc"),
+      safety: flag(get("safety")),
+      twoPointAttempt:
+        flag(get("two_point_attempt")),
+      extraPointAttempt:
+        flag(get("extra_point_attempt")),
+      fieldGoalResult: get("field_goal_result"),
+      extraPointResult: get("extra_point_result"),
+      twoPointResult: get("two_point_conv_result"),
+      puntBlocked: flag(get("punt_blocked")),
     });
   }
 
@@ -210,6 +252,11 @@ export async function loadDefensePlayByPlay(
     gameCount: new Set(
       plays.map(play => play.gameId)
     ).size,
+    scoreEvidenceCount: plays.filter(
+      play =>
+        typeof play.homeScore === "number" &&
+        typeof play.awayScore === "number"
+    ).length,
     plays,
     officialRulingsEnabled: false,
   };

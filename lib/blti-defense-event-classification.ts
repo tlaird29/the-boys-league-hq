@@ -17,6 +17,7 @@ export function classifyDefenseEvents(
   }[] = [];
 
   const unresolved: string[] = [];
+  const seen = new Set<string>();
 
   const specialTeamsTypes = new Set([
     "kickoff",
@@ -27,6 +28,13 @@ export function classifyDefenseEvents(
 
   for (const play of plays) {
     const key = `${play.gameId}:${play.playId}`;
+
+    if (seen.has(key)) {
+      unresolved.push(key);
+      continue;
+    }
+
+    seen.add(key);
 
     if (
       play.defensiveTwoPointConversion === true ||
@@ -67,7 +75,13 @@ export function classifyDefenseEvents(
     }
 
     if (specialTeamsTypes.has(play.playType)) {
-      if (play.returnTouchdown === true) {
+      if (
+        play.returnTouchdown === true ||
+        (
+          play.touchdownTeam === play.defenseTeam &&
+          play.playType !== "extra_point"
+        )
+      ) {
         events.push({
           gameId: play.gameId,
           playId: play.playId,
@@ -107,10 +121,12 @@ export function classifyDefenseEvents(
     events,
     unresolved,
     defensiveTouchdowns: events.filter(
-      event => event.category === "defensive-touchdown"
+      event =>
+        event.category === "defensive-touchdown"
     ).length,
     specialTeamsTouchdowns: events.filter(
-      event => event.category === "special-teams-touchdown"
+      event =>
+        event.category === "special-teams-touchdown"
     ).length,
     defensiveConversionCandidates: events.filter(
       event =>
@@ -118,7 +134,6 @@ export function classifyDefenseEvents(
     ).length,
     unresolvedCount: unresolved.length,
 
-    // Candidate evidence is not final fantasy scoring.
     pointsAllowedVerified: false,
     extraPointReturnsVerified: false,
     touchdownClassificationVerified: false,

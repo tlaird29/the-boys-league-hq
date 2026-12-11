@@ -16,6 +16,10 @@ import {
   normalizeDefenseTeam,
 } from "./blti-defense-reconciliation";
 
+import {
+  reconcileDefenseFinalScores,
+} from "./blti-defense-final-scores";
+
 export function verifyDefenseGameCoverage(
   games: readonly NflScheduleGame[],
   plays: readonly DefensePlay[],
@@ -74,8 +78,20 @@ export function verifyDefenseGameCoverage(
       play.touchdownTeam,
     ].filter(Boolean);
 
+    const homeMismatch =
+      Boolean(play.homeTeam) &&
+      normalizeDefenseTeam(play.homeTeam ?? "") !==
+        normalizeDefenseTeam(game.homeTeam);
+
+    const awayMismatch =
+      Boolean(play.awayTeam) &&
+      normalizeDefenseTeam(play.awayTeam ?? "") !==
+        normalizeDefenseTeam(game.awayTeam);
+
     if (
       play.week !== game.week ||
+      homeMismatch ||
+      awayMismatch ||
       participants.some(
         team => !teams.has(normalizeDefenseTeam(team))
       )
@@ -94,6 +110,14 @@ export function verifyDefenseGameCoverage(
     incompleteGames.length === 0 &&
     invalidPlays.length === 0;
 
+  const finalScores =
+    reconcileDefenseFinalScores(
+      games,
+      plays,
+      season,
+      throughWeek
+    );
+
   return {
     expectedGameCount: expected.length,
     observedGameCount: observedIds.size,
@@ -104,8 +128,19 @@ export function verifyDefenseGameCoverage(
     invalidPlays,
     gameCoverageVerified,
 
-    // Game presence is not final score reconciliation.
-    finalScoreReconciliationVerified: false,
+    matchedFinalScoreCount:
+      finalScores.matchedGameCount,
+
+    finalScoreDiscrepancies:
+      finalScores.discrepancies,
+
+    finalScoreReconciliationVerified:
+      gameCoverageVerified &&
+      finalScores.finalScoreReconciliationVerified,
+
+    scoreboardRecords: finalScores.records,
+
+    pointsAllowedVerified: false,
     officialRulingsEnabled: false,
   };
 }
