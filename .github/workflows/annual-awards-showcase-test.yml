@@ -27,13 +27,15 @@ jobs:
     env:
       BLTI_REFRESH_ENABLED: "false"
       NEXT_TELEMETRY_DISABLED: "1"
+      ANNUAL_AWARD_READS: "disabled"
+      ANNUAL_AWARD_WRITES: "disabled"
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Configure Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: "22"
 
@@ -67,6 +69,16 @@ jobs:
         run: |
           npx --yes tsx@4.19.3 \
             scripts/test-season-archive-preparation.ts
+
+      - name: Verify annual award evidence
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/annual-award-evidence-validation-test.ts
+
+      - name: Verify annual award approval
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/annual-award-review-test.ts
 
       - name: Verify award definitions
         run: |
@@ -210,6 +222,16 @@ jobs:
             "utf8"
           );
 
+          const database = fs.readFileSync(
+            "lib/annual-award-database-service.ts",
+            "utf8"
+          );
+
+          const record = fs.readFileSync(
+            "lib/annual-award-database-record.ts",
+            "utf8"
+          );
+
           assert.ok(
             page.includes(
               "SEASON_AWARD_DEFINITIONS.length"
@@ -218,7 +240,18 @@ jobs:
 
           assert.match(
             page,
-            /authorizedEditions\s*:\s*readonly AnnualAwardsEdition\[\]\s*=\s*\[\]/
+            /authorizedEditions\s*=\s*await\s+readPublishedAnnualAwards\(\)/
+          );
+
+          assert.match(
+            page,
+            /editions=\{authorizedEditions\}/
+          );
+
+          assert.ok(
+            page.includes(
+              "../../lib/annual-award-database-service"
+            )
           );
 
           assert.ok(
@@ -309,8 +342,55 @@ jobs:
             )
           );
 
+          for (const required of [
+            'import "server-only"',
+            "getHistoricalAccessPolicy",
+            "historicalRecordPublicationAllowed",
+            "ANNUAL_AWARD_AUTHORIZATION_REFERENCE",
+            "ANNUAL_AWARD_READS",
+            "ANNUAL_AWARD_WRITES",
+            "verifyAnnualAwardDatabaseRecord",
+            "prepareAuthorizedAnnualPublication",
+            "automaticWritesEnabled: false",
+            "automaticPublicationEnabled: false",
+            '.eq("status", "published")'
+          ]) {
+            assert.ok(
+              database.includes(required),
+              `Missing database safeguard: ${required}`
+            );
+          }
+
+          assert.match(
+            database,
+            /if\s*\(!access\.readAllowed\)\s*\{\s*return\s*\[\]/
+          );
+
+          for (const required of [
+            'record.status !== "published"',
+            'review.status !== "approved"',
+            "record.authorization_reference",
+            "record.historical_coverage_verified",
+            "record.season_complete",
+            "validateAnnualAwardEvidence",
+            "validation.publicationReady"
+          ]) {
+            assert.ok(
+              record.includes(required),
+              `Missing record safeguard: ${required}`
+            );
+          }
+
           console.log(
             "PASS: Showcase source safeguards verified."
+          );
+
+          console.log(
+            "PASS: Authorized database integration verified."
+          );
+
+          console.log(
+            "PASS: Unpublished and unauthorized records remain excluded."
           );
           JS
 
@@ -320,6 +400,8 @@ jobs:
           NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
           NEXT_TELEMETRY_DISABLED: "1"
           BLTI_REFRESH_ENABLED: "false"
+          ANNUAL_AWARD_READS: "disabled"
+          ANNUAL_AWARD_WRITES: "disabled"
         run: npm run build
 
       - name: Publish verification summary
@@ -335,6 +417,8 @@ jobs:
             echo "| Annual award statistics | Passed |"
             echo "| Season superlatives | Passed |"
             echo "| Archive preparation | Passed |"
+            echo "| Annual award evidence | Passed |"
+            echo "| Commissioner approval validation | Passed |"
             echo "| Fourteen award definitions | Passed |"
             echo "| Eight honors categories | Passed |"
             echo "| Six shame categories | Passed |"
@@ -343,12 +427,14 @@ jobs:
             echo "| Annual trophy definitions | Passed |"
             echo "| Featured trophy source checks | Passed |"
             echo "| Publication safeguard source checks | Passed |"
+            echo "| Authorized database integration source checks | Passed |"
             echo "| Private evidence rendering exclusion | Passed |"
             echo "| Production build | Passed |"
             echo ""
             echo "## Restrictions"
             echo ""
-            echo "- Production archive access remains disconnected."
+            echo "- Production award access remains authorization-gated."
+            echo "- Annual award reads and writes disabled during CI."
             echo "- No production database writes."
             echo "- No Yahoo API requests."
             echo "- No automatic award publication."
