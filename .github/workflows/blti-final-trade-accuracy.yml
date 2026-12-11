@@ -1,0 +1,43 @@
+name: BLTI Final Trade Accuracy
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "app/trade-hub/**"
+      - "scripts/blti-final-trade-accuracy-test.ts"
+      - ".github/workflows/blti-final-trade-accuracy.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript verification
+        run: npx tsc --noEmit
+
+      - name: Trade accuracy regression tests
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/blti-final-trade-accuracy-test.ts

@@ -1,4 +1,3 @@
-
 import {
   roundBltiGrade,
   validBltiGrade,
@@ -27,148 +26,146 @@ import type {
   Trade,
 } from "./trade-engine";
 
+export const BLTI_FINAL_TRADE_POLICY = {
+  maximumTradeGap: 25,
+  maximumPlayersPerSide: 3,
+  surplusPlayerDiscount: 0.20,
+  waiverAdditionValuesEnabled: false,
+  lineupCorrectionEnabled: false,
+  officialRulingsEnabled: false,
+} as const;
+
 export type BltiUnifiedTradeInput = {
-
   season: number;
-
   snapshotId: string;
-
   calculatedAt: string;
-
   players: readonly BltiUnifiedPlayer[];
-
   rosterA: string[];
-
   rosterB: string[];
-
   allRosteredPlayerIds: string[];
-
   rosterOwnershipVerified: boolean;
-
   lineupSettings: BltiLineupSettings;
-
   lineupSettingsVerified: boolean;
-
   waiverPlayerIds: string[];
-
   waiverPoolVerified: boolean;
-
   trade: Trade;
-
   now?: number;
 };
+
+export function calculateBltiPackageValue(
+  grades: readonly number[],
+  opposingPlayerCount: number
+) {
+  if (
+    grades.length < 1 ||
+    grades.length > 3 ||
+    !Number.isInteger(opposingPlayerCount) ||
+    opposingPlayerCount < 1 ||
+    opposingPlayerCount > 3 ||
+    grades.some(grade => !validBltiGrade(grade))
+  ) {
+    throw new Error("Invalid trade package.");
+  }
+
+  const sorted = [...grades].sort(
+    (a, b) => b - a
+  );
+
+  const raw = roundBltiGrade(
+    sorted.reduce(
+      (sum, grade) => sum + grade,
+      0
+    )
+  );
+
+  const discount = roundBltiGrade(
+    sorted
+      .slice(opposingPlayerCount)
+      .reduce(
+        (sum, grade) =>
+          sum +
+          grade *
+          BLTI_FINAL_TRADE_POLICY
+            .surplusPlayerDiscount,
+        0
+      )
+  );
+
+  return {
+    raw,
+    discount,
+    adjusted: roundBltiGrade(raw - discount),
+  };
+}
 
 export function evaluateBltiUnifiedTrade(
   input: BltiUnifiedTradeInput
 ) {
-
-  const unavailable = (
-    reason: string
-  ) => ({
-
+  const unavailable = (reason: string) => ({
     status: "unavailable" as const,
-
     assessment: null,
-
     reason,
-
     officialRuling: null,
-
     officialRulingsEnabled: false,
   });
 
-  const now =
-    input.now ?? Date.now();
+  const now = input.now ?? Date.now();
 
   const age =
-
-    (now - Date.parse(input.calculatedAt))
-
-      / 3600000;
+    (now - Date.parse(input.calculatedAt)) /
+    3600000;
 
   if (
-
     !input.snapshotId.trim() ||
-
     !Number.isInteger(input.season) ||
-
     input.season < 2020 ||
-
     input.season > 2100 ||
-
     !Number.isFinite(age) ||
-
     age < 0 ||
-
     age > 48 ||
-
     !input.rosterOwnershipVerified ||
-
     !input.lineupSettingsVerified
-
   ) {
-
     return unavailable(
       "Current valuation or league roster evidence is unverified."
     );
   }
 
-  const index = new Map<
-    string,
-    BltiUnifiedPlayer
-  >();
+  const index =
+    new Map<string, BltiUnifiedPlayer>();
 
   for (const player of input.players) {
-
     if (
-
       !player.id.trim() ||
-
       index.has(player.id) ||
-
       player.season !== input.season ||
-
       ![
         "QB", "RB", "WR",
         "TE", "K", "DEF",
       ].includes(player.position)
-
     ) {
-
       return unavailable(
         "Invalid player catalog."
       );
     }
 
     if (
-
       isBltiSpecialPosition(player.position) &&
-
       player.grade !== null &&
-
       player.grade >
-
         BLTI_SPECIAL_TEAMS_POLICY
-
           .maximumGrade[player.position]
-
     ) {
-
       return unavailable(
         "Special teams grade exceeds its policy limit."
       );
     }
 
-    index.set(
-      player.id,
-      player
-    );
+    index.set(player.id, player);
   }
 
   const rosterIds = [
-
     ...input.rosterA,
-
     ...input.rosterB,
   ];
 
@@ -178,60 +175,37 @@ export function evaluateBltiUnifiedTrade(
   const { a, b } = input.trade;
 
   if (
-
     allRostered.size !==
       input.allRosteredPlayerIds.length ||
-
     new Set(rosterIds).size !==
       rosterIds.length ||
-
     rosterIds.some(
       id => !allRostered.has(id)
     ) ||
-
     a.length < 1 ||
-
     b.length < 1 ||
-
     a.length >
       BLTI_ABSOLUTE_POLICY.maximumPlayersPerSide ||
-
     b.length >
       BLTI_ABSOLUTE_POLICY.maximumPlayersPerSide ||
-
     new Set(a).size !== a.length ||
-
     new Set(b).size !== b.length ||
-
-    a.some(
-      id => !input.rosterA.includes(id)
-    ) ||
-
-    b.some(
-      id => !input.rosterB.includes(id)
-    )
-
+    a.some(id => !input.rosterA.includes(id)) ||
+    b.some(id => !input.rosterB.includes(id))
   ) {
-
     return unavailable(
       "Invalid roster ownership or trade package."
     );
   }
 
   for (const id of [...a, ...b]) {
-
     const player = index.get(id);
 
     if (
-
       !player ||
-
       !validBltiGrade(player.grade) ||
-
       player.confidence === "unavailable"
-
     ) {
-
       return unavailable(
         "A traded player lacks a current valuation."
       );
@@ -240,212 +214,105 @@ export function evaluateBltiUnifiedTrade(
 
   const warnings: string[] = [];
 
-  const sum = (
-    ids: readonly string[]
-  ) =>
-
-    roundBltiGrade(
-
-      ids.reduce(
-
-        (total, id) =>
-          total + index.get(id)!.grade!,
-
-        0
-      )
-    );
-
-  const rawA = sum(a);
-
-  const rawB = sum(b);
-
-  const slotsA =
-    Math.max(0, a.length - b.length);
-
-  const slotsB =
-    Math.max(0, b.length - a.length);
-
-  const unequal =
-    slotsA > 0 || slotsB > 0;
-
   const afterA = [
-
     ...input.rosterA.filter(
       id => !a.includes(id)
     ),
-
     ...b,
   ];
 
   const afterB = [
-
     ...input.rosterB.filter(
       id => !b.includes(id)
     ),
-
     ...a,
   ];
 
-  function lineup(
-    ids: readonly string[]
-  ) {
-
+  function lineup(ids: readonly string[]) {
     const players = ids.map(
       id => index.get(id)
     );
 
     if (
-
       players.some(
-
         player =>
-
           !player ||
-
           player.projectedPointsPerGame === null ||
-
           !Number.isFinite(
             player.projectedPointsPerGame
           )
       )
-
     ) {
-
       return null;
     }
 
     return optimizeBltiFullLineup(
-
       players.map(player => ({
-
         id: player!.id,
-
         position: player!.position,
-
         projectedPointsPerGame:
           player!.projectedPointsPerGame!,
       })),
-
       input.lineupSettings
     );
   }
 
-  try {
+  function checkPositionCoverage(
+    before: string[],
+    after: string[],
+    label: string
+  ) {
+    for (const position of [
+      "QB", "RB", "WR", "TE", "K", "DEF",
+    ]) {
+      const previous = before.filter(
+        id =>
+          index.get(id)?.position === position
+      ).length;
 
-    let adjustmentA = 0;
+      const remaining = after.filter(
+        id =>
+          index.get(id)?.position === position
+      ).length;
 
-    let adjustmentB = 0;
-
-    if (unequal) {
-
-      if (
-
-        !input.waiverPoolVerified ||
-
-        new Set(input.waiverPlayerIds).size !==
-          input.waiverPlayerIds.length ||
-
-        input.waiverPlayerIds.some(
-          id => allRostered.has(id)
-        )
-
-      ) {
-
-        return unavailable(
-          "Verified unrostered waiver players are required."
+      if (previous > 0 && remaining === 0) {
+        warnings.push(
+          `${label} would have no remaining ${position} coverage.`
         );
       }
-
-      const waivers =
-        input.waiverPlayerIds
-
-          .map(id => index.get(id))
-
-          .filter(
-
-            (player): player is BltiUnifiedPlayer =>
-
-              !!player &&
-
-              validBltiGrade(player.grade) &&
-
-              player.confidence !== "unavailable"
-          )
-
-          .sort(
-
-            (a, b) =>
-
-              b.grade! - a.grade! ||
-
-              a.id.localeCompare(b.id)
-          );
-
-      if (
-
-        waivers.length <
-          Math.max(slotsA, slotsB)
-
-      ) {
-
-        return unavailable(
-          "Insufficient verified waiver replacement coverage."
-        );
-      }
-
-      function replacementValue(
-        slots: number
-      ) {
-
-        return waivers
-
-          .slice(0, slots)
-
-          .reduce(
-
-            (total, player) =>
-              total + player.grade!,
-
-            0
-          );
-      }
-
-      adjustmentA =
-        replacementValue(slotsB);
-
-      adjustmentB =
-        replacementValue(slotsA);
-
-      warnings.push(
-        "Uneven package includes modeled waiver replacement value."
-      );
     }
+  }
 
-    const adjustedA =
-      roundBltiGrade(
-        rawA + adjustmentA
+  try {
+    const packageA =
+      calculateBltiPackageValue(
+        a.map(id => index.get(id)!.grade!),
+        b.length
       );
 
-    const adjustedB =
-      roundBltiGrade(
-        rawB + adjustmentB
+    const packageB =
+      calculateBltiPackageValue(
+        b.map(id => index.get(id)!.grade!),
+        a.length
       );
 
-    const signedGap =
-      roundBltiGrade(
-        adjustedA - adjustedB
-      );
+    const rawA = packageA.raw;
+    const rawB = packageB.raw;
 
-    const gap =
-      roundBltiGrade(
-        Math.abs(signedGap)
-      );
+    const adjustedA = packageA.adjusted;
+    const adjustedB = packageB.adjusted;
+
+    const signedGap = roundBltiGrade(
+      adjustedA - adjustedB
+    );
+
+    const gap = roundBltiGrade(
+      Math.abs(signedGap)
+    );
 
     const withinThreshold =
-
       gap <=
-
-        BLTI_ABSOLUTE_POLICY.maximumTradeGap;
+      BLTI_FINAL_TRADE_POLICY.maximumTradeGap;
 
     const beforeLineupA =
       lineup(input.rosterA);
@@ -453,191 +320,191 @@ export function evaluateBltiUnifiedTrade(
     const beforeLineupB =
       lineup(input.rosterB);
 
-    const afterLineupA =
-      lineup(afterA);
-
-    const afterLineupB =
-      lineup(afterB);
+    const afterLineupA = lineup(afterA);
+    const afterLineupB = lineup(afterB);
 
     const lineupA =
-
       beforeLineupA && afterLineupA
-
         ? roundBltiGrade(
-
             afterLineupA.points -
             beforeLineupA.points
           )
-
         : null;
 
     const lineupB =
-
       beforeLineupB && afterLineupB
-
         ? roundBltiGrade(
-
             afterLineupB.points -
             beforeLineupB.points
           )
-
         : null;
 
-    if (
+    checkPositionCoverage(
+      input.rosterA,
+      afterA,
+      "Team A"
+    );
 
-      beforeLineupA &&
+    checkPositionCoverage(
+      input.rosterB,
+      afterB,
+      "Team B"
+    );
 
-      afterLineupA &&
-
+    const coverageLossA =
+      !!beforeLineupA &&
+      !!afterLineupA &&
       afterLineupA.filledSlots <
-        beforeLineupA.filledSlots
+        beforeLineupA.filledSlots;
 
-    ) {
+    const coverageLossB =
+      !!beforeLineupB &&
+      !!afterLineupB &&
+      afterLineupB.filledSlots <
+        beforeLineupB.filledSlots;
 
+    if (coverageLossA) {
       warnings.push(
         "Team A loses starting-lineup coverage."
       );
     }
 
-    if (
-
-      beforeLineupB &&
-
-      afterLineupB &&
-
-      afterLineupB.filledSlots <
-        beforeLineupB.filledSlots
-
-    ) {
-
+    if (coverageLossB) {
       warnings.push(
         "Team B loses starting-lineup coverage."
       );
     }
 
     if (
-
       lineupA === null ||
-
       lineupB === null
-
     ) {
-
       warnings.push(
         "Complete lineup projections are unavailable."
       );
     }
 
-    if (
-
+    const disadvantageA =
       signedGap > 15 &&
-
       lineupA !== null &&
+      lineupA < -3;
 
-      lineupA < -3
+    const disadvantageB =
+      signedGap < -15 &&
+      lineupB !== null &&
+      lineupB < -3;
 
-    ) {
-
+    if (disadvantageA) {
       warnings.push(
         "Team A sacrifices trade value and lineup production."
       );
     }
 
-    if (
-
-      signedGap < -15 &&
-
-      lineupB !== null &&
-
-      lineupB < -3
-
-    ) {
-
+    if (disadvantageB) {
       warnings.push(
         "Team B sacrifices trade value and lineup production."
       );
     }
 
+    if (a.length !== b.length) {
+      warnings.push(
+        "Uneven package uses a surplus-player discount. No waiver values are added."
+      );
+    }
+
     const provisional =
-
       [...a, ...b].some(
-
         id =>
-
           index.get(id)!.confidence !==
-            "corroborated"
+          "corroborated"
       );
 
     if (provisional) {
-
       warnings.push(
         "One or more player grades are provisional."
       );
     }
 
+    let goodFaith: string;
+
+    if (!withinThreshold) {
+      goodFaith =
+        "Outside numerical trade limit";
+    } else if (
+      disadvantageA ||
+      disadvantageB ||
+      coverageLossA ||
+      coverageLossB
+    ) {
+      goodFaith =
+        "Within numerical limit, but roster disadvantages warrant commissioner review.";
+    } else if (
+      lineupA !== null &&
+      lineupB !== null &&
+      lineupA >= 0 &&
+      lineupB >= 0
+    ) {
+      goodFaith =
+        "Both teams maintain or improve projected starting-lineup production.";
+    } else if (
+      provisional ||
+      lineupA === null ||
+      lineupB === null
+    ) {
+      goodFaith =
+        "Within numerical limit; additional evidence or roster context recommended.";
+    } else {
+      goodFaith =
+        "Reasonable negotiation within league rules.";
+    }
+
     return {
-
       status: "calculated" as const,
-
       reason: null,
 
       assessment: {
-
         rawA,
-
         rawB,
-
         adjustedA,
-
         adjustedB,
-
         signedGap,
-
         gap,
-
         withinThreshold,
 
         classification:
           classifyBltiTradeGap(gap),
 
         replacementAdjustmentA:
-          roundBltiGrade(adjustmentA),
+          -packageA.discount,
 
         replacementAdjustmentB:
-          roundBltiGrade(adjustmentB),
+          -packageB.discount,
+
+        packageDiscountA:
+          packageA.discount,
+
+        packageDiscountB:
+          packageB.discount,
 
         lineupA,
-
         lineupB,
-
         provisional,
-
         warnings,
-
-        goodFaith:
-
-          !withinThreshold
-
-            ? "Outside numerical trade limit"
-
-            : warnings.length > 0
-
-              ? "Additional roster context recommended"
-
-              : "Reasonable negotiation within league rules",
+        goodFaith,
 
         lineupCorrection: 0,
 
-        surplusPlayerDiscount: 0,
+        surplusPlayerDiscount:
+          BLTI_FINAL_TRADE_POLICY
+            .surplusPlayerDiscount,
+
+        waiverAdditionValuesEnabled: false,
       },
 
       officialRuling: null,
-
       officialRulingsEnabled: false,
     };
-
   } catch {
-
     return unavailable(
       "Unified trade evaluation failed."
     );

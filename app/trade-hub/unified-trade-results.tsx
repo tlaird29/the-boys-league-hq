@@ -1,4 +1,3 @@
-
 "use client";
 
 import type {
@@ -52,6 +51,40 @@ export default function UnifiedTradeResults({
       ? "#21613b"
       : "#a52b2b";
 
+  const favoredTeam =
+    assessment.signedGap > 0
+      ? teamB
+      : assessment.signedGap < 0
+        ? teamA
+        : null;
+
+  function describe(text: string) {
+    return text.replace(
+      /Team A|Team B/g,
+      match =>
+        match === "Team A" ? teamA : teamB
+    );
+  }
+
+  const sides = [
+    {
+      name: teamA,
+      raw: assessment.rawA,
+      adjustment:
+        assessment.replacementAdjustmentA,
+      adjusted: assessment.adjustedA,
+      lineup: assessment.lineupA,
+    },
+    {
+      name: teamB,
+      raw: assessment.rawB,
+      adjustment:
+        assessment.replacementAdjustmentB,
+      adjusted: assessment.adjustedB,
+      lineup: assessment.lineupB,
+    },
+  ];
+
   return (
     <>
       <section style={paper}>
@@ -92,6 +125,12 @@ export default function UnifiedTradeResults({
             {assessment.classification}
           </p>
 
+          <p>
+            {favoredTeam
+              ? `Numerical advantage: ${favoredTeam}`
+              : "Equal adjusted package values"}
+          </p>
+
           <p style={muted}>
             Numerical assessment only.
             Not an official commissioner ruling.
@@ -99,82 +138,53 @@ export default function UnifiedTradeResults({
         </div>
 
         <div style={columns}>
-          <div style={paper}>
-            <h3>{teamA}</h3>
+          {sides.map(side => (
+            <div
+              key={side.name}
+              style={paper}
+            >
+              <h3>{side.name}</h3>
 
-            <p>
-              Players sent:{" "}
-              <strong>
-                {formatBlti(assessment.rawA)}
-              </strong>
-            </p>
+              <p>
+                Players sent:{" "}
+                <strong>
+                  {formatBlti(side.raw)}
+                </strong>
+              </p>
 
-            <p>
-              Package replacement adjustment:{" "}
-              <strong>
-                {signedBlti(
-                  assessment.replacementAdjustmentA
-                )}
-              </strong>
-            </p>
+              <p>
+                Package adjustment:{" "}
+                <strong>
+                  {signedBlti(side.adjustment)}
+                </strong>
+              </p>
 
-            <p>
-              Adjusted package value:{" "}
-              <strong>
-                {formatBlti(
-                  assessment.adjustedA
-                )}
-              </strong>
-            </p>
+              <p>
+                Adjusted package value:{" "}
+                <strong>
+                  {formatBlti(side.adjusted)}
+                </strong>
+              </p>
 
-            <p>
-              Projected lineup change:{" "}
-              <strong>
-                {signedBlti(
-                  assessment.lineupA
-                )}
-              </strong>
-            </p>
-          </div>
-
-          <div style={paper}>
-            <h3>{teamB}</h3>
-
-            <p>
-              Players sent:{" "}
-              <strong>
-                {formatBlti(assessment.rawB)}
-              </strong>
-            </p>
-
-            <p>
-              Package replacement adjustment:{" "}
-              <strong>
-                {signedBlti(
-                  assessment.replacementAdjustmentB
-                )}
-              </strong>
-            </p>
-
-            <p>
-              Adjusted package value:{" "}
-              <strong>
-                {formatBlti(
-                  assessment.adjustedB
-                )}
-              </strong>
-            </p>
-
-            <p>
-              Projected lineup change:{" "}
-              <strong>
-                {signedBlti(
-                  assessment.lineupB
-                )}
-              </strong>
-            </p>
-          </div>
+              <p>
+                Projected lineup change:{" "}
+                <strong>
+                  {side.lineup === null
+                    ? "Unavailable"
+                    : signedBlti(side.lineup)}
+                </strong>
+              </p>
+            </div>
+          ))}
         </div>
+
+        <p style={muted}>
+          Uneven packages discount surplus
+          player value by 20%. No waiver-wire
+          additions are included. Roster
+          analysis does not override the
+          numerical trade limit.
+        </p>
 
         <h3>Good Faith Recommendation</h3>
 
@@ -195,7 +205,7 @@ export default function UnifiedTradeResults({
               {assessment.warnings.map(
                 (warning, index) => (
                   <li key={index}>
-                    {warning}
+                    {describe(warning)}
                   </li>
                 )
               )}
@@ -211,8 +221,9 @@ export default function UnifiedTradeResults({
 
         {suggestions.length === 0 && (
           <p style={muted}>
-            No better qualifying single-change
-            alternative was identified.
+            {assessment.withinThreshold
+              ? "The current package is within the numerical limit. No better qualifying alternative was identified."
+              : "No qualifying single-change alternative was identified without introducing additional roster risks."}
           </p>
         )}
 
@@ -227,7 +238,9 @@ export default function UnifiedTradeResults({
               }}
             >
               <strong>
-                {suggestion.description}
+                {describe(
+                  suggestion.description
+                )}
               </strong>
 
               <p>
@@ -260,7 +273,7 @@ export default function UnifiedTradeResults({
                     key={warningIndex}
                     style={muted}
                   >
-                    {warning}
+                    {describe(warning)}
                   </p>
                 )
               )}
