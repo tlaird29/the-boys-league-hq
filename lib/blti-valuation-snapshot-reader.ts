@@ -8,6 +8,10 @@ import {
   validateBltiValuationSnapshot,
 } from "./blti-valuation-snapshot-validation";
 
+import {
+  verifyBltiSeasonSnapshot,
+} from "./blti-annual-season-policy";
+
 export async function readBltiValuationSnapshot() {
   const unavailable = (
     reason: string
@@ -84,18 +88,47 @@ export async function readBltiValuationSnapshot() {
       );
     }
 
-    if (validation.stale) {
+    const seasonValidation =
+      verifyBltiSeasonSnapshot({
+        season: validation.season,
+        throughWeek: validation.throughWeek,
+        calculatedAt: validation.calculatedAt,
+      });
+
+    if (!seasonValidation.seasonMatches) {
+      return unavailable(
+        "New-season valuations are pending. Previous-season grades cannot be reused."
+      );
+    }
+
+    if (
+      validation.stale ||
+      !seasonValidation.fresh
+    ) {
       return unavailable(
         "Stored BLTI valuations require refreshing."
       );
     }
 
+    if (!seasonValidation.valid) {
+      return unavailable(
+        "Current-season valuation verification failed."
+      );
+    }
+
     return {
       ...validation.payload,
+
       status: "experimental" as const,
+
       ageHours: validation.ageHours,
+
       deliverySource: "stored-snapshot",
+
       automaticRefreshEnabled: true,
+
+      previousSeasonGradeCarryover: false,
+
       officialRulingsEnabled: false,
     };
 

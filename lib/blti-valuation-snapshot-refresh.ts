@@ -12,6 +12,10 @@ import {
   validateBltiValuationSnapshot,
 } from "./blti-valuation-snapshot-validation";
 
+import {
+  verifyBltiSeasonSnapshot,
+} from "./blti-annual-season-policy";
+
 export async function refreshBltiValuationSnapshot() {
   const failure = (
     status: string,
@@ -72,10 +76,34 @@ export async function refreshBltiValuationSnapshot() {
       );
     }
 
-    if (validation.stale) {
+    const seasonValidation =
+      verifyBltiSeasonSnapshot({
+        season: catalog.season,
+        throughWeek: catalog.throughWeek,
+        calculatedAt: catalog.calculatedAt,
+      });
+
+    if (!seasonValidation.seasonMatches) {
+      return failure(
+        "rejected",
+        "Previous-season valuations cannot be published for the new season."
+      );
+    }
+
+    if (
+      validation.stale ||
+      !seasonValidation.fresh
+    ) {
       return failure(
         "rejected",
         "Calculated snapshot is stale."
+      );
+    }
+
+    if (!seasonValidation.valid) {
+      return failure(
+        "rejected",
+        "Current-season snapshot verification failed."
       );
     }
 
@@ -140,6 +168,8 @@ export async function refreshBltiValuationSnapshot() {
         catalog.threeSourceMatches,
 
       databaseWrites: 1,
+
+      previousSeasonGradeCarryover: false,
 
       yahooConnectionRequired: false,
 

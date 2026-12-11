@@ -1,0 +1,65 @@
+name: BLTI Final Readiness Verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "scripts/blti-*.ts"
+      - "app/trade-hub/**"
+      - ".github/workflows/blti-final-readiness.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: TypeScript verification
+        run: npx tsc --noEmit
+
+      - name: Annual season rollover
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/blti-annual-rollover-test.ts
+
+      - name: Final valuation policy
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/blti-final-valuation-policy-test.ts
+
+      - name: Final trade accuracy
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/blti-final-trade-accuracy-test.ts
+
+      - name: Readiness verification summary
+        run: |
+          echo "## BLTI Readiness Verification" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Annual season policy: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Previous-season snapshot rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Independent preseason calculation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Rookie preseason calculation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Positional valuation policy: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Trade accuracy regression tests: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Waiver value exclusion: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Official activation: Not authorized by this test" >> "$GITHUB_STEP_SUMMARY"

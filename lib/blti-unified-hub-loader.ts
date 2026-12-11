@@ -1,4 +1,3 @@
-
 import "server-only";
 
 import {
@@ -14,9 +13,14 @@ import {
   readLatestBltiSnapshot,
 } from "./blti-unified-snapshot-store";
 
+import {
+  determineBltiValuationSeason,
+  verifyBltiSeasonSnapshot,
+} from "./blti-annual-season-policy";
+
 export const BLTI_HUB_ACCESS_POLICY =
   Object.freeze({
-    version: "1.1.0",
+    version: "1.2.0",
 
     authorizedProviderIntegration: false,
 
@@ -71,6 +75,15 @@ export async function loadBltiHubSnapshot():
     );
   }
 
+  const expectedSeason =
+    determineBltiValuationSeason();
+
+  if (access.season !== expectedSeason) {
+    return unavailable(
+      "Current-season league configuration is pending."
+    );
+  }
+
   const url =
     process.env.NEXT_PUBLIC_SUPABASE_URL
       ?.trim();
@@ -119,10 +132,21 @@ export async function loadBltiHubSnapshot():
       );
     }
 
+    const seasonValidation =
+      verifyBltiSeasonSnapshot(
+        snapshot
+      );
+
+    if (!seasonValidation.valid) {
+      return unavailable(
+        "Current-season valuations are pending. Previous-season grades will not be reused."
+      );
+    }
+
     return {
       status: "ready",
       snapshot,
-      expectedSeason: access.season,
+      expectedSeason,
     };
 
   } catch {
