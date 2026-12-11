@@ -1,0 +1,193 @@
+
+name: BLTI Kicker Live Integration
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-kicker-identity.ts"
+      - "lib/blti-live-kicker-performance.ts"
+      - "lib/blti-live-kicker-grades.ts"
+      - "scripts/blti-kicker-identity-test.ts"
+      - ".github/workflows/blti-kicker-live-integration.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-live-kickers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      NODE_OPTIONS: "--conditions=react-server"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Identity safeguards
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/blti-kicker-identity-test.ts
+
+      - name: Live kicker valuation
+        run: |
+          cat > scripts/test-live-kickers-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            loadSleeperPlayerCatalog,
+          } from "../lib/blti-sleeper-player-source";
+
+          import {
+            loadCompletedNflWeek,
+          } from "../lib/blti-nfl-completed-week";
+
+          import {
+            loadBltiLiveKickerPerformance,
+          } from "../lib/blti-live-kicker-performance";
+
+          import {
+            buildBltiLiveKickerGrades,
+          } from "../lib/blti-live-kicker-grades";
+
+          async function main() {
+            const period =
+              await loadCompletedNflWeek();
+
+            if (period.status !== "ready") {
+              throw new Error(
+                "NFL period unavailable."
+              );
+            }
+
+            const catalog =
+              await loadSleeperPlayerCatalog();
+
+            const performance =
+              await loadBltiLiveKickerPerformance(
+                catalog.players,
+                period.season,
+                period.throughWeek
+              );
+
+            const activeIds =
+              catalog.players.filter(
+                player =>
+                  player.position === "K" &&
+                  player.active &&
+                  player.team !== null
+              ).map(player => player.id);
+
+            const grades =
+              buildBltiLiveKickerGrades(
+                performance,
+                activeIds
+              );
+
+            console.log(
+              JSON.stringify(
+                {
+                  season: period.season,
+
+                  throughWeek:
+                    period.throughWeek,
+
+                  diagnostics:
+                    performance.diagnostics,
+
+                  valuationStatus:
+                    grades.status,
+
+                  reason: grades.reason,
+
+                  valuedKickers:
+                    grades.players.length,
+
+                  officialRulingsEnabled:
+                    false,
+                },
+                null,
+                2
+              )
+            );
+
+            assert.equal(
+              grades.officialRulingsEnabled,
+              false
+            );
+
+            assert.equal(
+              grades.status,
+              "experimental",
+              grades.reason ?? undefined
+            );
+
+            assert.ok(
+              grades.players.length >= 24
+            );
+
+            for (const player of grades.players) {
+              assert.ok(
+                Number.isFinite(player.grade)
+              );
+
+              assert.ok(
+                player.grade >= 0 &&
+                player.grade <= 15
+              );
+            }
+
+            const blocked =
+              buildBltiLiveKickerGrades(
+                {
+                  ...performance,
+                  identityCoveragePercent: 44.2,
+                },
+                activeIds
+              );
+
+            assert.equal(
+              blocked.status,
+              "blocked"
+            );
+
+            assert.equal(
+              blocked.players.length,
+              0
+            );
+
+            console.log(
+              "PASS: Live kicker valuations."
+            );
+
+            console.log(
+              "PASS: Low coverage remains blocked."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          npx --yes tsx@4.19.3 \
+            scripts/test-live-kickers-ci.ts

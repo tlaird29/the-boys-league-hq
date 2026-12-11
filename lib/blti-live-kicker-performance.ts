@@ -4,6 +4,14 @@ import type {
 } from "./blti-sleeper-player-source";
 
 import {
+  loadPlayerCrosswalk,
+} from "./blti-nfl-player-crosswalk";
+
+import {
+  resolveBltiKickerIdentities,
+} from "./blti-kicker-identity";
+
+import {
   loadExtendedSpecialStatistics,
 } from "./blti-extended-special-statistics";
 
@@ -34,32 +42,52 @@ export async function loadBltiLiveKickerPerformance(
       leagueKey
     );
 
-  const source =
-    await loadExtendedSpecialStatistics(
+  const [
+    source,
+    crosswalk,
+  ] = await Promise.all([
+    loadExtendedSpecialStatistics(
       season,
       throughWeek,
       "K"
+    ),
+
+    loadPlayerCrosswalk(),
+  ]);
+
+  const identity =
+    resolveBltiKickerIdentities(
+      catalog,
+      crosswalk.entries
     );
 
   const rows: BltiSpecialTeamsWeek[] = [];
 
   const rejected = new Set<string>();
 
+  const unmatchedIds = new Set<string>();
+
+  const matchedIds = new Set<string>();
+
   let unmatchedRows = 0;
 
   for (const row of source.records) {
-    const matches = catalog.filter(
-      player =>
-        player.position === "K" &&
-        player.gsisId === row.sourceId
-    );
+    const player =
+      identity.identities.get(
+        row.sourceId
+      );
 
-    if (matches.length !== 1) {
+    if (!player) {
       unmatchedRows++;
+
+      unmatchedIds.add(
+        row.sourceId
+      );
+
       continue;
     }
 
-    const player = matches[0];
+    matchedIds.add(row.sourceId);
 
     try {
       rows.push({
@@ -69,6 +97,7 @@ export async function loadBltiLiveKickerPerformance(
         position: "K",
         identityVerified: true,
         statisticsComplete: true,
+
         statistics:
           mapBltiNflverseKickerStats(
             row.statistics
@@ -97,32 +126,119 @@ export async function loadBltiLiveKickerPerformance(
       player.estimatedPointsPerGame !== null
     );
 
+  const activeIds = new Set(
+    catalog.filter(
+      player =>
+        player.position === "K" &&
+        player.active &&
+        player.team !== null
+    ).map(player => player.id)
+  );
+
+  const activeEligiblePlayers =
+    eligiblePlayers.filter(
+      player =>
+        activeIds.has(player.playerId)
+    );
+
+  const uniqueSourceIds = new Set(
+    source.records.map(
+      row => row.sourceId
+    )
+  );
+
+  const identityCoveragePercent =
+    Math.round(
+      (
+        source.records.length -
+        unmatchedRows
+      ) /
+      source.records.length *
+      1000
+    ) / 10;
+
+  const uniqueIdentityCoveragePercent =
+    Math.round(
+      matchedIds.size /
+      uniqueSourceIds.size *
+      1000
+    ) / 10;
+
+  const diagnostics = {
+    crosswalkSource:
+      crosswalk.source,
+
+    crosswalkEntryCount:
+      crosswalk.entryCount,
+
+    enrichedKickerCount:
+      identity.enrichedKickerCount,
+
+    ambiguousKickerCount:
+      identity.ambiguousKickerCount,
+
+    crosswalkConflictCount:
+      identity.crosswalkConflictCount,
+
+    sourceRows:
+      source.records.length,
+
+    unmatchedRows,
+
+    unmatchedSourceIds:
+      [...unmatchedIds],
+
+    matchedSourcePlayers:
+      matchedIds.size,
+
+    uniqueSourcePlayers:
+      uniqueSourceIds.size,
+
+    identityCoveragePercent,
+
+    uniqueIdentityCoveragePercent,
+
+    eligiblePlayers:
+      eligiblePlayers.length,
+
+    activeEligiblePlayers:
+      activeEligiblePlayers.length,
+
+    rejectedMappingPlayers:
+      rejected.size,
+  };
+
+  console.info(
+    "BLTI kicker identity diagnostics:",
+    JSON.stringify(diagnostics)
+  );
+
   return {
     ...performance,
 
     eligiblePlayers,
 
-    retrievedAt: source.retrievedAt,
+    activeEligiblePlayers,
 
-    sourceRows: source.records.length,
+    retrievedAt:
+      source.retrievedAt,
+
+    sourceRows:
+      source.records.length,
 
     unmatchedRows,
 
     rejectedMappingPlayers:
       rejected.size,
 
-    identityCoveragePercent:
-      Math.round(
-        (
-          source.records.length -
-          unmatchedRows
-        ) /
-        source.records.length *
-        1000
-      ) / 10,
+    identityCoveragePercent,
+
+    uniqueIdentityCoveragePercent,
+
+    diagnostics,
 
     minimumCoverageMet:
-      eligiblePlayers.length >= 24,
+      activeEligiblePlayers.length >= 24,
 
     sourceCoverageVerified: false,
 
