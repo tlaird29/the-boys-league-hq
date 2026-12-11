@@ -1,0 +1,205 @@
+
+name: BLTI Identity Source Schema
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/blti-identity-source-schema.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-identity-sources:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Inspect public identity sources
+        run: |
+          python3 - <<'PY'
+          import csv
+          import io
+          import json
+          import urllib.request
+
+          targets = {
+              "00-0040899",
+              "00-0041145",
+              "00-0041182",
+              "00-0039229",
+          }
+
+          base = (
+              "https://github.com/nflverse/"
+              "nflverse-data/releases/download/"
+          )
+
+          sources = {
+              "player_registry":
+                  base + "players/players.csv",
+
+              "season_rosters":
+                  base + "rosters/roster_2026.csv",
+
+              "weekly_rosters":
+                  base + "weekly_rosters/"
+                  "roster_weekly_2026.csv",
+
+              "player_statistics":
+                  base + "stats_player/"
+                  "stats_player_week_2026.csv",
+
+              "dynastyprocess":
+                  "https://raw.githubusercontent.com/"
+                  "dynastyprocess/data/master/files/"
+                  "db_playerids.csv",
+          }
+
+          report = {}
+
+          for name, url in sources.items():
+              try:
+                  request = urllib.request.Request(
+                      url,
+                      headers={
+                          "User-Agent": "BLTI-Schema-Audit"
+                      }
+                  )
+
+                  with urllib.request.urlopen(
+                      request,
+                      timeout=30
+                  ) as response:
+                      raw = response.read(
+                          30 * 1024 * 1024 + 1
+                      )
+
+                  if len(raw) > 30 * 1024 * 1024:
+                      raise ValueError("File too large")
+
+                  reader = csv.DictReader(
+                      io.StringIO(
+                          raw.decode("utf-8-sig")
+                      )
+                  )
+
+                  headers = reader.fieldnames or []
+
+                  matches = []
+                  seen = set()
+                  row_count = 0
+
+                  for row in reader:
+                      row_count += 1
+
+                      if not any(
+                          value in targets
+                          for value in row.values()
+                          if isinstance(value, str)
+                      ):
+                          continue
+
+                      identity = {
+                          key: value
+                          for key, value in row.items()
+                          if key and any(
+                              token in key.lower()
+                              for token in [
+                                  "name",
+                                  "id",
+                                  "team",
+                                  "position",
+                                  "birth",
+                              ]
+                          )
+                      }
+
+                      key = json.dumps(
+                          identity,
+                          sort_keys=True
+                      )
+
+                      if key not in seen:
+                          seen.add(key)
+                          matches.append(identity)
+
+                  report[name] = {
+                      "status": "retrieved",
+                      "headers": headers,
+                      "rowCount": row_count,
+                      "matchingIdentities": matches,
+                  }
+
+              except Exception as error:
+                  report[name] = {
+                      "status": "unavailable",
+                      "reason": str(error),
+                  }
+
+          try:
+              with urllib.request.urlopen(
+                  "https://api.sleeper.app/v1/players/nfl",
+                  timeout=30
+              ) as response:
+                  players = json.load(response)
+
+              kickers = []
+
+              for key, player in players.items():
+                  if player.get("position") != "K":
+                      continue
+
+                  if not (
+                      player.get("active") or
+                      player.get("team")
+                  ):
+                      continue
+
+                  kickers.append({
+                      "id": key,
+                      "name": player.get("full_name"),
+                      "team": player.get("team"),
+                      "gsis_id": player.get("gsis_id"),
+                      "espn_id": player.get("espn_id"),
+                      "yahoo_id": player.get("yahoo_id"),
+                      "birth_date": player.get("birth_date"),
+                      "active": player.get("active"),
+                  })
+
+              report["sleeper"] = {
+                  "status": "retrieved",
+                  "kickers": kickers,
+              }
+
+          except Exception as error:
+              report["sleeper"] = {
+                  "status": "unavailable",
+                  "reason": str(error),
+              }
+
+          report["officialRulingsEnabled"] = False
+
+          print(json.dumps(report, indent=2))
+
+          with open(
+              "identity-source-schema.json",
+              "w"
+          ) as output:
+              json.dump(report, output, indent=2)
+          PY
+
+      - name: Upload identity schema report
+        uses: actions/upload-artifact@v4
+        with:
+          name: blti-identity-source-schema
+          path: identity-source-schema.json
