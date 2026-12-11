@@ -1,0 +1,283 @@
+name: Annual Season Publication Integration
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/annual-*.ts"
+      - "lib/season-award*.ts"
+      - "lib/historical-access-policy.ts"
+      - "app/awards/**"
+      - "app/seasons/**"
+      - "app/commissioner/**"
+      - ".github/workflows/annual-season-publication.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-annual-publication:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify award evidence
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/annual-award-evidence-validation-test.ts
+
+      - name: Verify award approval
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/annual-award-review-test.ts
+
+      - name: Verify publication integration
+        run: |
+          cat > annual-publication-test.ts <<'EOF'
+          import assert from "node:assert/strict";
+
+          import {
+            SEASON_AWARD_DEFINITIONS,
+            type SeasonAward,
+          } from "./lib/season-award-types";
+
+          import type {
+            AnnualAwardReview,
+          } from "./lib/annual-award-review";
+
+          import {
+            prepareAnnualDocumentary,
+            approveAnnualDocumentary,
+          } from "./lib/annual-season-documentary";
+
+          import {
+            prepareAnnualPublication,
+            type AnnualPublicationInput,
+          } from "./lib/annual-season-publication";
+
+          const season = 2025;
+
+          const awards: SeasonAward[] =
+            SEASON_AWARD_DEFINITIONS.map(
+              definition => ({
+                ...definition,
+                season,
+                status:
+                  definition.method === "automatic"
+                    ? "calculated"
+                    : "approved",
+                recipients: [{
+                  managerId: "historical-manager",
+                  managerName: "Historical Manager",
+                  teamName: "Original Team Name",
+                  value: 4,
+                  unit:
+                    definition.id === "goat-of-year" ||
+                    definition.id === "bum-of-year"
+                      ? "trophies"
+                      : "points",
+                  evidence: "Synthetic private evidence.",
+                }],
+                explanation: "Synthetic fixture.",
+              })
+            );
+
+          const review: AnnualAwardReview = {
+            season,
+            revision: 2,
+            status: "approved",
+            awards,
+            eligibleManagerIds: ["historical-manager"],
+            issues: [],
+            approvedAt: "2026-01-15T12:00:00Z",
+            approvedBy: "fixture-commissioner",
+            publicationEnabled: false,
+          };
+
+          const draft = prepareAnnualDocumentary(
+            review,
+            {
+              historicalCoverageVerified: true,
+              publicationAuthorized: true,
+            }
+          );
+
+          const documentary =
+            approveAnnualDocumentary(
+              draft,
+              {
+                season,
+                revision: draft.revision,
+                awardRevision: review.revision,
+                commissionerId: "fixture-commissioner",
+                commissionerAuthorized: true,
+              }
+            );
+
+          const input: AnnualPublicationInput = {
+            season,
+            seasonComplete: true,
+            historicalCoverageVerified: true,
+            publicationAuthorized: true,
+            documentaryPublicationAuthorized: true,
+            review,
+            documentary,
+            asset: {
+              season,
+              awardRevision: review.revision,
+              documentaryRevision: documentary.revision,
+              videoUrl: "https://example.com/fixture.mp4",
+              downloadUrl: null,
+              durationSeconds: 120,
+              verified: true,
+            },
+          };
+
+          const complete =
+            prepareAnnualPublication(input);
+
+          assert.equal(complete.status, "complete");
+          assert.equal(complete.awardsReady, true);
+          assert.equal(complete.documentaryReady, true);
+          assert.equal(complete.awardEdition?.awards.length, 14);
+
+          assert.equal(
+            complete.champion?.managerId,
+            "historical-manager"
+          );
+
+          assert.equal(
+            complete.champion?.teamName,
+            "Original Team Name"
+          );
+
+          assert.ok(
+            complete.awardEdition?.awards.every(
+              award =>
+                award.recipients.every(
+                  recipient => recipient.evidence === ""
+                )
+            )
+          );
+
+          const awardsOnly =
+            prepareAnnualPublication({
+              ...input,
+              documentary: null,
+              asset: null,
+            });
+
+          assert.equal(awardsOnly.status, "awards-ready");
+          assert.equal(awardsOnly.awardsReady, true);
+          assert.equal(awardsOnly.documentaryReady, false);
+
+          const unauthorized =
+            prepareAnnualPublication({
+              ...input,
+              publicationAuthorized: false,
+            });
+
+          assert.equal(unauthorized.status, "blocked");
+          assert.equal(unauthorized.awardEdition, null);
+          assert.equal(unauthorized.documentaryEdition, null);
+          assert.equal(unauthorized.champion, null);
+
+          const videoUnauthorized =
+            prepareAnnualPublication({
+              ...input,
+              documentaryPublicationAuthorized: false,
+            });
+
+          assert.equal(videoUnauthorized.awardsReady, true);
+          assert.equal(videoUnauthorized.documentaryReady, false);
+
+          const staleAsset =
+            prepareAnnualPublication({
+              ...input,
+              asset: {
+                ...input.asset!,
+                documentaryRevision: 1,
+              },
+            });
+
+          assert.equal(staleAsset.documentaryReady, false);
+
+          const invalidUrl =
+            prepareAnnualPublication({
+              ...input,
+              asset: {
+                ...input.asset!,
+                videoUrl: "javascript:alert(1)",
+              },
+            });
+
+          assert.equal(invalidUrl.documentaryReady, false);
+
+          const wrongSeason =
+            prepareAnnualPublication({
+              ...input,
+              season: 2026,
+            });
+
+          assert.equal(wrongSeason.status, "blocked");
+
+          const incomplete =
+            prepareAnnualPublication({
+              ...input,
+              seasonComplete: false,
+            });
+
+          assert.equal(incomplete.status, "blocked");
+
+          assert.equal(
+            complete.automaticPublicationEnabled,
+            false
+          );
+
+          assert.equal(complete.databaseWrites, 0);
+          assert.equal(complete.emailsSent, 0);
+          assert.equal(complete.paidRequests, 0);
+
+          console.log(
+            "Annual publication integration tests passed."
+          );
+          EOF
+
+          npx --yes tsx@4.19.3 \
+            annual-publication-test.ts
+
+          rm annual-publication-test.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Annual Awards and Archives Integration" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Annual award validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commissioner approval validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication package integration: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Independent award readiness: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical manager identity preservation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Documentary asset revision validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Unauthorized publication rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Automatic publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Production activation: Pending" >> "$GITHUB_STEP_SUMMARY"
