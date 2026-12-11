@@ -144,7 +144,7 @@ export function calculateExperimentalBltiGrades(
           },
         ].filter(
           row =>
-            row.value !== null &&
+            typeof row.value === "number" &&
             Number.isFinite(row.value) &&
             row.value >= 0 &&
             row.value <= 100
@@ -199,26 +199,47 @@ export function calculateExperimentalBltiGrades(
              * instead of discounting the blended
              * market grade a second time.
              */
-            const positionalBaseline =
-              Math.min(
-                99.9,
-                Math.max(
-                  0,
-                  positional.positionalScore
-                )
-              );
 
-            grade =
-              applyBltiInjuryAdjustment(
-                positionalBaseline,
-                injury.multiplier
-              );
+            const positionalScore =
+              positional.positionalScore;
 
-            valuationReason =
-              injury.reason;
+            if (
+              typeof positionalScore === "number" &&
+              Number.isFinite(positionalScore)
+            ) {
+              const positionalBaseline =
+                Math.min(
+                  BLTI_EXPERIMENTAL_POLICY
+                    .maximumGrade,
+                  Math.max(
+                    0,
+                    positionalScore
+                  )
+                );
+
+              grade =
+                applyBltiInjuryAdjustment(
+                  positionalBaseline,
+                  injury.multiplier
+                );
+
+              valuationReason =
+                injury.reason;
+            } else {
+              grade = null;
+
+              valuationReason =
+                "Insufficient positional evidence for injury adjustment.";
+            }
           }
         }
       }
+
+      /*
+       * Confirmed indefinite IR and season-ending
+       * injuries receive zero remaining-season
+       * value, even without a performance grade.
+       */
 
       if (
         player.identityVerified &&
