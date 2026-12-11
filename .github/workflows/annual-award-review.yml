@@ -1,0 +1,64 @@
+name: Annual Award Review Verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/annual-award*.ts"
+      - "lib/season-award*.ts"
+      - "scripts/annual-award*.ts"
+      - "app/awards/**"
+      - "app/commissioner/**"
+      - ".github/workflows/annual-award-review.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-award-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify annual award evidence
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/annual-award-evidence-validation-test.ts
+
+      - name: Verify commissioner award review
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/annual-award-review-test.ts
+
+      - name: Verification summary
+        run: |
+          echo "## Annual Award Review" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Existing statistical engine integration: Added" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Seven reviewed awards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Statistical award preservation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commissioner authorization checks: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Season and revision validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Historical participant validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Incomplete season protection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Automatic publication: Disabled" >> "$GITHUB_STEP_SUMMARY"
