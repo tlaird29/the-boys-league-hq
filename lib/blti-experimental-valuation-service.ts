@@ -44,6 +44,14 @@ import {
   buildBltiInjuryContext,
 } from "./blti-injury-timeline";
 
+import {
+  buildSupplementalBltiValuations,
+} from "./blti-supplemental-valuations";
+
+import {
+  combineBltiValuations,
+} from "./blti-combined-valuations";
+
 const BLTI_FANTASY_SEASON_POLICY = {
   championshipWeek: 17,
   championshipWeekVerified: false,
@@ -135,11 +143,26 @@ export async function loadExperimentalBltiCatalog() {
           .championshipWeek
       );
 
-    const valuations =
+    const primary =
       calculateExperimentalBltiGrades(
         expanded,
         forecasts,
         injuryContext
+      );
+
+    const supplemental =
+      buildSupplementalBltiValuations({
+        catalog: catalog.players,
+        fantasyCalc,
+        statsGuy,
+        autoDrafters,
+        injuryContext,
+      });
+
+    const valuations =
+      combineBltiValuations(
+        primary,
+        supplemental
       );
 
     if (
@@ -176,6 +199,12 @@ export async function loadExperimentalBltiCatalog() {
         expanded.threeSourceMatches,
 
       coveragePercent,
+
+      primaryValuedPlayerCount:
+        primary.valuedPlayerCount,
+
+      supplementalValuationEnabled:
+        true,
 
       injuryTimelineCount:
         injuryContext.timelines.length,
