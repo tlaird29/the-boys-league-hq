@@ -1,0 +1,75 @@
+name: BLTI Final Roster Integration
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "app/trade-hub/**"
+      - "scripts/blti-*.ts"
+      - ".github/workflows/blti-final-roster-integration.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-final-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify annual valuation rollover
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/blti-annual-rollover-test.ts
+
+      - name: Verify final valuation policies
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/blti-final-valuation-policy-test.ts
+
+      - name: Verify final trade accuracy
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/blti-final-trade-accuracy-test.ts
+
+      - name: Verify roster and Trade Hub integration
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/blti-final-roster-integration-test.ts
+
+      - name: Final verification summary
+        run: |
+          echo "## BLTI Final Integration" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Annual rollover regression tests: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Positional valuation tests: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Trade package accuracy: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Ten-team roster fixture: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Player ownership validation: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Waiver dependency removal: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Previous-season rejection: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Publication authorization safeguards: Passed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live provider authorization: Requires separate verification" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Live preseason sources: Requires separate verification" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Official trade rulings: Disabled" >> "$GITHUB_STEP_SUMMARY"

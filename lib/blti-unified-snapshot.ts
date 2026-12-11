@@ -1,4 +1,3 @@
-
 import {
   validBltiGrade,
 } from "./blti-absolute-policy";
@@ -71,8 +70,7 @@ export function validateBltiUnifiedSnapshot(
     !snapshot.sourceAuthorized ||
     !snapshot.publicationAuthorized ||
     !snapshot.rosterOwnershipVerified ||
-    !snapshot.lineupSettingsVerified ||
-    !snapshot.waiverPoolVerified
+    !snapshot.lineupSettingsVerified
   ) {
     issues.push(
       "Required authorization or league evidence is missing."
@@ -100,8 +98,11 @@ export function validateBltiUnifiedSnapshot(
       ) ||
       (
         player.projectedPointsPerGame !== null &&
-        !Number.isFinite(
-          player.projectedPointsPerGame
+        (
+          !Number.isFinite(
+            player.projectedPointsPerGame
+          ) ||
+          player.projectedPointsPerGame < 0
         )
       )
     ) {
@@ -163,20 +164,27 @@ export function validateBltiUnifiedSnapshot(
     }
   }
 
-  const waivers = new Set<string>();
+  // Waiver information is optional and cannot
+  // influence trade package calculations.
+  // If declared verified, its integrity must
+  // still be checked.
 
-  for (const id of snapshot.waiverPlayerIds) {
-    if (
-      waivers.has(id) ||
-      rostered.has(id) ||
-      !players.has(id)
-    ) {
-      issues.push(
-        "Invalid waiver player identity."
-      );
+  if (snapshot.waiverPoolVerified) {
+    const waivers = new Set<string>();
+
+    for (const id of snapshot.waiverPlayerIds) {
+      if (
+        waivers.has(id) ||
+        rostered.has(id) ||
+        !players.has(id)
+      ) {
+        issues.push(
+          "Invalid waiver player identity."
+        );
+      }
+
+      waivers.add(id);
     }
-
-    waivers.add(id);
   }
 
   const slots = [
