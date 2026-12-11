@@ -1,0 +1,280 @@
+name: BLTI Special Teams Performance
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-special-teams-*.ts"
+      - ".github/workflows/blti-special-teams-performance-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  special-teams-performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Verify performance adapter
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/test-blti-special-performance-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            buildBltiSpecialTeamsPerformance,
+            type BltiSpecialTeamsWeek,
+          } from "../lib/blti-special-teams-performance";
+
+          import {
+            assessBltiSpecialTeamsReadiness,
+          } from "../lib/blti-special-teams-readiness";
+
+          import type {
+            BltiSpecialScoringSettings,
+            BltiKickerStats,
+            BltiDefenseStats,
+          } from "../lib/blti-special-teams-scoring";
+
+          const settings:
+            BltiSpecialScoringSettings = {
+              season: 2026,
+              leagueKey: "fixture-league",
+              verified: true,
+              complete: true,
+              kicker: {
+                extraPointsMade: 1,
+                fieldGoalsMade40to49: 4,
+              },
+              defense: {
+                sacks: 1,
+                interceptions: 2,
+              },
+              unsupportedScoringCategories: [],
+            };
+
+          const kicker: BltiKickerStats = {
+            extraPointsMade: 3,
+            extraPointsMissed: 0,
+            fieldGoalsMade0to19: 0,
+            fieldGoalsMade20to29: 0,
+            fieldGoalsMade30to39: 0,
+            fieldGoalsMade40to49: 2,
+            fieldGoalsMade50Plus: 0,
+            fieldGoalsMissed0to19: 0,
+            fieldGoalsMissed20to29: 0,
+            fieldGoalsMissed30to39: 0,
+            fieldGoalsMissed40to49: 0,
+            fieldGoalsMissed50Plus: 0,
+          };
+
+          const defense: BltiDefenseStats = {
+            sacks: 4,
+            interceptions: 2,
+            fumbleRecoveries: 0,
+            defensiveTouchdowns: 0,
+            specialTeamsTouchdowns: 0,
+            safeties: 0,
+            blockedKicks: 0,
+            pointsAllowed0: 0,
+            pointsAllowed1to6: 0,
+            pointsAllowed7to13: 1,
+            pointsAllowed14to20: 0,
+            pointsAllowed21to27: 0,
+            pointsAllowed28to34: 0,
+            pointsAllowed35Plus: 0,
+            yardsAllowed0to99: 0,
+            yardsAllowed100to199: 0,
+            yardsAllowed200to299: 1,
+            yardsAllowed300to399: 0,
+            yardsAllowed400to499: 0,
+            yardsAllowed500Plus: 0,
+          };
+
+          const rows:
+            BltiSpecialTeamsWeek[] = [];
+
+          for (let i = 0; i < 32; i++) {
+            for (let week = 1; week <= 4; week++) {
+              rows.push({
+                playerId: `K-${i}`,
+                season: 2026,
+                week,
+                position: "K",
+                statistics: kicker,
+                identityVerified: true,
+                statisticsComplete: true,
+              });
+
+              rows.push({
+                playerId: `DEF-${i}`,
+                season: 2026,
+                week,
+                position: "DEF",
+                statistics: defense,
+                identityVerified: true,
+                statisticsComplete: true,
+              });
+            }
+          }
+
+          const result =
+            buildBltiSpecialTeamsPerformance(
+              rows,
+              settings,
+              2026,
+              4,
+              "fixture-league"
+            );
+
+          assert.equal(
+            result.status,
+            "experimental"
+          );
+
+          if (
+            result.status !== "experimental"
+          ) {
+            throw new Error(
+              "Performance adapter unavailable."
+            );
+          }
+
+          assert.equal(result.playerCount, 64);
+          assert.equal(result.kickerCount, 32);
+          assert.equal(result.defenseCount, 32);
+
+          assert.equal(
+            result.players.find(
+              row => row.playerId === "K-0"
+            )?.actualPointsPerGame,
+            11
+          );
+
+          assert.equal(
+            result.players.find(
+              row => row.playerId === "DEF-0"
+            )?.actualPointsPerGame,
+            8
+          );
+
+          const now = Date.now();
+
+          const input = {
+            performance: result,
+            season: 2026,
+            throughWeek: 4,
+            retrievedAt:
+              new Date(now).toISOString(),
+            sourceAuthorized: true,
+            sourceCoverageVerified: true,
+            now,
+          };
+
+          const ready =
+            assessBltiSpecialTeamsReadiness(
+              input
+            );
+
+          assert.equal(ready.status, "ready");
+
+          assert.equal(
+            ready.eligiblePlayers.length,
+            64
+          );
+
+          assert.equal(
+            assessBltiSpecialTeamsReadiness({
+              ...input,
+              sourceAuthorized: false,
+            }).status,
+            "blocked"
+          );
+
+          assert.equal(
+            assessBltiSpecialTeamsReadiness({
+              ...input,
+              now: now + 72 * 3600000,
+            }).status,
+            "blocked"
+          );
+
+          const duplicate =
+            buildBltiSpecialTeamsPerformance(
+              [...rows, rows[0]],
+              settings,
+              2026,
+              4,
+              "fixture-league"
+            );
+
+          assert.equal(
+            duplicate.players.length,
+            63
+          );
+
+          const unverified =
+            buildBltiSpecialTeamsPerformance(
+              rows,
+              {
+                ...settings,
+                verified: false,
+              },
+              2026,
+              4,
+              "fixture-league"
+            );
+
+          assert.equal(
+            unverified.status,
+            "unavailable"
+          );
+
+          assert.equal(
+            ready.officialRulingsEnabled,
+            false
+          );
+
+          console.log(
+            "PASS: Existing scoring engine integration"
+          );
+
+          console.log(
+            "PASS: Weekly special teams performance"
+          );
+
+          console.log(
+            "PASS: 64 synthetic performance profiles"
+          );
+
+          console.log(
+            "PASS: Duplicate and stale evidence safeguards"
+          );
+
+          console.log(
+            "PASS: Official rulings remain disabled"
+          );
+          TS
+
+          npx --yes tsx@4.19.3 scripts/test-blti-special-performance-ci.ts
