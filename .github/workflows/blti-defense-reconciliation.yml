@@ -1,0 +1,191 @@
+name: BLTI Defense Reconciliation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "lib/blti-defense-*.ts"
+      - ".github/workflows/blti-defense-reconciliation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reconcile-defense:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      NODE_OPTIONS: --conditions=react-server --max-old-space-size=4096
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript validation
+        run: npx tsc --noEmit
+
+      - name: Reconcile live defense evidence
+        run: |
+          mkdir -p scripts
+
+          cat > scripts/blti-defense-reconciliation-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            loadCompletedNflWeek,
+          } from "../lib/blti-nfl-completed-week";
+
+          import {
+            loadBltiLiveDefenseEvidence,
+          } from "../lib/blti-live-defense-evidence";
+
+          import {
+            loadDefensePlayByPlay,
+          } from "../lib/blti-defense-play-by-play";
+
+          import {
+            classifyDefenseEvents,
+          } from "../lib/blti-defense-event-classification";
+
+          import {
+            reconcileDefenseTouchdowns,
+          } from "../lib/blti-defense-reconciliation";
+
+          import {
+            loadDefenseSchedule,
+            verifyDefenseGameCoverage,
+          } from "../lib/blti-defense-game-coverage";
+
+          async function main() {
+            const period = await loadCompletedNflWeek();
+
+            if (period.status !== "ready") {
+              throw new Error("Completed NFL period unavailable.");
+            }
+
+            const [weekly, pbp, schedule] =
+              await Promise.all([
+                loadBltiLiveDefenseEvidence(
+                  period.season,
+                  period.throughWeek
+                ),
+                loadDefensePlayByPlay(
+                  period.season,
+                  period.throughWeek
+                ),
+                loadDefenseSchedule(
+                  period.season,
+                  period.throughWeek
+                ),
+              ]);
+
+            const classification =
+              classifyDefenseEvents(pbp.plays);
+
+            const reconciliation =
+              reconcileDefenseTouchdowns(
+                weekly.records,
+                classification
+              );
+
+            const coverage = verifyDefenseGameCoverage(
+              schedule,
+              pbp.plays,
+              period.season,
+              period.throughWeek
+            );
+
+            const unresolved = new Set(
+              classification.unresolved
+            );
+
+            const unresolvedPlays = pbp.plays.filter(
+              play => unresolved.has(
+                `${play.gameId}:${play.playId}`
+              )
+            );
+
+            assert.equal(weekly.teamCount, 32);
+            assert.ok(weekly.recordCount > 0);
+            assert.equal(
+              reconciliation.officialRulingsEnabled,
+              false
+            );
+
+            const emptyCoverage =
+              verifyDefenseGameCoverage(
+                schedule,
+                [],
+                period.season,
+                period.throughWeek
+              );
+
+            assert.equal(
+              emptyCoverage.gameCoverageVerified,
+              false
+            );
+
+            const missingStats =
+              reconcileDefenseTouchdowns(
+                [{
+                  team: "DAL",
+                  week: 1,
+                  defensiveTouchdowns: null,
+                  specialTeamsTouchdowns: null,
+                }],
+                classifyDefenseEvents([])
+              );
+
+            assert.equal(
+              missingStats.touchdownCountsReconciled,
+              false
+            );
+
+            console.log(JSON.stringify({
+              season: period.season,
+              throughWeek: period.throughWeek,
+              teamCount: weekly.teamCount,
+              playCount: pbp.playCount,
+              ...coverage,
+              ...reconciliation,
+              unresolvedPlays,
+              conversionCandidates:
+                classification.events.filter(
+                  event =>
+                    event.category ===
+                    "defensive-conversion-candidate"
+                ),
+            }, null, 2));
+
+            assert.equal(
+              coverage.gameCoverageVerified,
+              true,
+              "Completed-game coverage mismatch."
+            );
+
+            assert.equal(
+              weekly.recordCount,
+              coverage.expectedGameCount * 2,
+              "Weekly defense record coverage mismatch."
+            );
+
+            console.log(
+              "PASS: Game coverage and reconciliation safeguards."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          npx --yes tsx@4.19.3 scripts/blti-defense-reconciliation-ci.ts
