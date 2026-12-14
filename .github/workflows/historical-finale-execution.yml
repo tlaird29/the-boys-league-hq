@@ -1,0 +1,504 @@
+
+name: Historical Finale Execution
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/historical-finale-*.ts"
+      - "lib/historical-access-policy.ts"
+      - "supabase/migrations/**"
+      - ".github/workflows/historical-finale-execution.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: historical-finale-execution-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  historical-finale-execution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://ci-placeholder.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+      HISTORICAL_FINALE_EXECUTION: "disabled"
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ci-password
+          POSTGRES_DB: finale_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify execution identities and authorization
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cat > historical-finale-execution-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import type {
+            SupabaseClient,
+          } from "@supabase/supabase-js";
+
+          import {
+            historicalFinaleExecutionKey,
+            historicalFinaleRevision,
+            type HistoricalFinaleExecutionIdentity,
+          } from "./lib/historical-finale-execution-identity";
+
+          import {
+            claimHistoricalFinaleExecution,
+            getHistoricalExecutionAccess,
+          } from "./lib/historical-finale-execution-store";
+
+          import {
+            prepareHistoricalFinaleExecution,
+            getHistoricalFinaleExecutionStatus,
+          } from "./lib/historical-finale-execution-coordinator";
+
+          import {
+            emptyHistoricalFinaleEvidence,
+          } from "./lib/historical-finale-progress";
+
+          async function main() {
+
+            const identity:
+              HistoricalFinaleExecutionIdentity = {
+                season: 2020,
+                action: "generate-awards",
+                inputRevision: "source-v1",
+              };
+
+            const key =
+              historicalFinaleExecutionKey(identity);
+
+            assert.match(key, /^[a-f0-9]{64}$/);
+
+            assert.equal(
+              historicalFinaleExecutionKey({
+                ...identity,
+              }),
+              key
+            );
+
+            assert.notEqual(
+              historicalFinaleExecutionKey({
+                ...identity,
+                season: 2021,
+              }),
+              key
+            );
+
+            assert.notEqual(
+              historicalFinaleExecutionKey({
+                ...identity,
+                inputRevision: "source-v2",
+              }),
+              key
+            );
+
+            assert.notEqual(
+              historicalFinaleExecutionKey({
+                ...identity,
+                action: "prepare-archive",
+              }),
+              key
+            );
+
+            assert.throws(() =>
+              historicalFinaleExecutionKey({
+                ...identity,
+                season: 2019,
+              })
+            );
+
+            assert.throws(() =>
+              historicalFinaleRevision([])
+            );
+
+            assert.notEqual(
+              historicalFinaleRevision([
+                "source-v1",
+                "award-v1",
+              ]),
+              historicalFinaleRevision([
+                "source-v1",
+                "award-v2",
+              ])
+            );
+
+            const evidence = {
+              ...emptyHistoricalFinaleEvidence(2020),
+              seasonComplete: true,
+              historicalCoverageVerified: true,
+              verifiedSourceRevision: "source-v1",
+              archiveContentRevision: null,
+              documentaryProductionRevision: null,
+            };
+
+            const prepared =
+              prepareHistoricalFinaleExecution({
+                currentSeason: 2026,
+                evidence: [evidence],
+              });
+
+            assert.equal(
+              prepared.status,
+              "prepared"
+            );
+
+            assert.equal(
+              prepared.identity?.season,
+              2020
+            );
+
+            assert.equal(
+              prepared.identity?.action,
+              "generate-awards"
+            );
+
+            assert.equal(
+              prepared.executionPerformed,
+              false
+            );
+
+            assert.equal(
+              prepared.historicalNewsletterJobs,
+              0
+            );
+
+            assert.equal(
+              prepared.amountSpentCents,
+              0
+            );
+
+            const missing =
+              prepareHistoricalFinaleExecution({
+                currentSeason: 2026,
+                evidence: [{
+                  ...evidence,
+                  verifiedSourceRevision: null,
+                }],
+              });
+
+            assert.equal(
+              missing.status,
+              "blocked"
+            );
+
+            let databaseOperations = 0;
+
+            const client = new Proxy(
+              {},
+              {
+                get() {
+                  databaseOperations++;
+                  throw new Error(
+                    "Unexpected database access"
+                  );
+                },
+              }
+            ) as SupabaseClient;
+
+            const claim =
+              await claimHistoricalFinaleExecution(
+                client,
+                identity
+              );
+
+            assert.equal(claim.status, "blocked");
+            assert.equal(claim.claim, null);
+            assert.equal(databaseOperations, 0);
+
+            assert.equal(
+              getHistoricalExecutionAccess(identity)
+                .executionAllowed,
+              false
+            );
+
+            assert.equal(
+              getHistoricalFinaleExecutionStatus()
+                .productionExecutionEnabled,
+              false
+            );
+
+            console.log(
+              "PASS: Stable revision-aware execution identities."
+            );
+
+            console.log(
+              "PASS: Missing source evidence rejected."
+            );
+
+            console.log(
+              "PASS: Unauthorized execution performs no database operations."
+            );
+
+            console.log(
+              "PASS: No historical newsletters or paid requests."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          trap 'rm -f historical-finale-execution-ci.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            historical-finale-execution-ci.ts
+
+      - name: Verify database execution locks
+        shell: bash
+        env:
+          PGPASSWORD: ci-password
+        run: |
+          set -euo pipefail
+
+          sudo apt-get update -qq
+          sudo apt-get install -y postgresql-client
+
+          export PGHOST=localhost
+          export PGPORT=5432
+          export PGUSER=postgres
+          export PGDATABASE=finale_test
+
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          create role anon;
+          create role authenticated;
+          create role service_role bypassrls;
+          SQL
+
+          psql -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612140001_historical_finale_execution.sql
+
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          do $$
+          declare
+            first_owner uuid :=
+              '00000000-0000-4000-8000-000000000001';
+
+            second_owner uuid :=
+              '00000000-0000-4000-8000-000000000002';
+
+            result text;
+            recorded boolean;
+          begin
+            result :=
+              public.claim_historical_finale_execution(
+                repeat('a', 64),
+                2020,
+                'produce-documentary',
+                'revision-v1',
+                first_owner,
+                900
+              );
+
+            if result <> 'claimed' then
+              raise exception 'Initial claim failed: %', result;
+            end if;
+
+            result :=
+              public.claim_historical_finale_execution(
+                repeat('a', 64),
+                2020,
+                'produce-documentary',
+                'revision-v1',
+                second_owner,
+                900
+              );
+
+            if result <> 'busy' then
+              raise exception 'Duplicate claim was not rejected';
+            end if;
+
+            result :=
+              public.claim_historical_finale_execution(
+                repeat('b', 64),
+                2021,
+                'produce-documentary',
+                'revision-v1',
+                second_owner,
+                900
+              );
+
+            if result <> 'busy' then
+              raise exception 'Documentary concurrency was not enforced';
+            end if;
+
+            recorded :=
+              public.finish_historical_finale_execution(
+                repeat('a', 64),
+                second_owner,
+                'completed',
+                'test-asset',
+                null
+              );
+
+            if recorded then
+              raise exception 'Incorrect owner completed execution';
+            end if;
+
+            recorded :=
+              public.finish_historical_finale_execution(
+                repeat('a', 64),
+                first_owner,
+                'completed',
+                'test-asset',
+                null
+              );
+
+            if not recorded then
+              raise exception 'Correct owner could not complete execution';
+            end if;
+
+            result :=
+              public.claim_historical_finale_execution(
+                repeat('a', 64),
+                2020,
+                'produce-documentary',
+                'revision-v1',
+                second_owner,
+                900
+              );
+
+            if result <> 'already-completed' then
+              raise exception 'Completed execution was not protected';
+            end if;
+
+            result :=
+              public.claim_historical_finale_execution(
+                repeat('b', 64),
+                2021,
+                'produce-documentary',
+                'revision-v1',
+                second_owner,
+                900
+              );
+
+            if result <> 'claimed' then
+              raise exception 'Next documentary could not start';
+            end if;
+
+            update public.historical_finale_executions
+            set lease_expires_at =
+              now() - interval '1 second'
+            where execution_key = repeat('b', 64);
+
+            result :=
+              public.claim_historical_finale_execution(
+                repeat('b', 64),
+                2021,
+                'produce-documentary',
+                'revision-v1',
+                first_owner,
+                900
+              );
+
+            if result <> 'reconciliation-required' then
+              raise exception 'Expired execution was automatically retried';
+            end if;
+
+            result :=
+              public.claim_historical_finale_execution(
+                repeat('c', 64),
+                2022,
+                'produce-documentary',
+                'revision-v1',
+                first_owner,
+                900
+              );
+
+            if result <> 'busy' then
+              raise exception 'Uncertain documentary did not retain lock';
+            end if;
+
+            if has_table_privilege(
+              'anon',
+              'public.historical_finale_executions',
+              'SELECT'
+            ) then
+              raise exception 'Anonymous database access permitted';
+            end if;
+
+            if has_function_privilege(
+              'authenticated',
+              'public.claim_historical_finale_execution(text,integer,text,text,uuid,integer)',
+              'EXECUTE'
+            ) then
+              raise exception 'Unauthorized execution claim permitted';
+            end if;
+
+            raise notice 'All database execution lock tests passed.';
+          end;
+          $$;
+          SQL
+
+      - name: Verify production build
+        run: npm run build
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# Historical Finale Execution"
+            echo ""
+            echo "- Stable execution identities verified."
+            echo "- Duplicate claims rejected."
+            echo "- Single documentary execution enforced."
+            echo "- Incorrect execution owners rejected."
+            echo "- Completed executions protected."
+            echo "- Expired jobs require reconciliation."
+            echo "- Unauthorized database access rejected."
+            echo "- Production execution remains disabled."
+            echo ""
+            echo "Database tests used an isolated CI database."
+            echo "No production database changes or paid requests."
+          } >> "$GITHUB_STEP_SUMMARY"
