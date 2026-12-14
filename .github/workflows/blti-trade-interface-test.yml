@@ -1,28 +1,454 @@
 
-          assert.ok(
-            !layout.includes(
-              "<BltiStatusPanel"
-            )
-          );
+name: BLTI Trade Interface Test
 
-          assert.ok(
-            layout.includes(
-              "{children}"
-            )
-          );
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "app/trade-hub/**"
+      - "app/components/blti-status-panel.tsx"
+      - "app/components/trade-intelligence-panel.tsx"
+      - "app/api/trade-hub/**"
+      - "lib/blti-*.ts"
+      - "lib/trade-*.ts"
+      - "scripts/test-blti-*.ts"
+      - ".github/workflows/blti-trade-interface-test.yml"
+      - "package.json"
+      - "package-lock.json"
 
-          assert.ok(
-            !layout.includes(
-              "/trade-hub/sandbox"
-            )
-          );
+  workflow_dispatch:
 
-          assert.ok(
-            layout.includes(
-              "PRE-PRODUCTION MODE"
-            )
-          );
+permissions:
+  contents: read
 
-          console.log(
-            "PASS: Member navigation excludes technical diagnostics and sandbox"
-          );
+concurrency:
+  group: blti-trade-interface-test
+  cancel-in-progress: true
+
+jobs:
+  verify-blti-interface:
+    name: Verify BLTI Trade Interface
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    env:
+      BLTI_REFRESH_ENABLED: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify fallback protection
+        run: npx --yes tsx@4.19.3 scripts/test-blti-valuation-fallback.ts
+
+      - name: Verify interface and production safeguards
+        run: |
+          cat > .blti-interface-test.ts <<'EOF'
+          import assert from "node:assert/strict";
+
+          import {
+            readFileSync,
+            existsSync,
+          } from "node:fs";
+
+          import {
+            GET,
+          } from "./app/api/trade-hub/blti/status/route";
+
+          function requireText(
+            source: string,
+            values: string[],
+            description: string
+          ) {
+            for (const value of values) {
+              assert.ok(
+                source.includes(value),
+                `${description}: Missing ${value}`
+              );
+            }
+
+            console.log(`PASS: ${description}`);
+          }
+
+          function excludeText(
+            source: string,
+            values: string[],
+            description: string
+          ) {
+            for (const value of values) {
+              assert.ok(
+                !source.includes(value),
+                `${description}: Unexpected ${value}`
+              );
+            }
+
+            console.log(`PASS: ${description}`);
+          }
+
+          async function main() {
+            const paths = {
+              panel:
+                "app/components/blti-status-panel.tsx",
+
+              layout:
+                "app/trade-hub/layout.tsx",
+
+              page:
+                "app/trade-hub/page.tsx",
+
+              selector:
+                "app/trade-hub/unified-team-selector.tsx",
+
+              results:
+                "app/trade-hub/unified-trade-results.tsx",
+
+              styles:
+                "app/trade-hub/unified-styles.ts",
+
+              api:
+                "app/api/trade-hub/unified/route.ts",
+
+              loader:
+                "lib/blti-unified-hub-loader.ts",
+            };
+
+            for (const path of Object.values(paths)) {
+              assert.equal(
+                existsSync(path),
+                true,
+                `Missing interface file: ${path}`
+              );
+            }
+
+            console.log(
+              "PASS: Unified Trade Hub interface files exist"
+            );
+
+            const panel =
+              readFileSync(paths.panel, "utf8");
+
+            const layout =
+              readFileSync(paths.layout, "utf8");
+
+            const page =
+              readFileSync(paths.page, "utf8");
+
+            const selector =
+              readFileSync(paths.selector, "utf8");
+
+            const results =
+              readFileSync(paths.results, "utf8");
+
+            const styles =
+              readFileSync(paths.styles, "utf8");
+
+            const api =
+              readFileSync(paths.api, "utf8");
+
+            const loader =
+              readFileSync(paths.loader, "utf8");
+
+            requireText(
+              panel,
+              [
+                "/api/trade-hub/blti/status",
+                'cache: "no-store"',
+              ],
+              "Status gateway connection configured"
+            );
+
+            requireText(
+              panel,
+              [
+                "AbortController",
+                "requestIdRef",
+              ],
+              "Status request safeguards retained"
+            );
+
+            requireText(
+              page,
+              [
+                "generation.current",
+                "current !== generation.current",
+              ],
+              "Evaluator stale response safeguards retained"
+            );
+
+            requireText(
+              layout,
+              [
+                'href="/trade-hub"',
+                "TRADE EVALUATOR",
+                "NFL PLAYER DATABASE",
+                "{children}",
+                "PRE-PRODUCTION MODE",
+              ],
+              "Simplified member navigation retained"
+            );
+
+            excludeText(
+              layout,
+              [
+                "<BltiStatusPanel",
+                "/trade-hub/sandbox",
+                "TEAM TRADE LAB",
+                "BLTI STATUS",
+              ],
+              "Technical diagnostics excluded from member navigation"
+            );
+
+            requireText(
+              page,
+              [
+                "/api/trade-hub/unified",
+                "<UnifiedTeamSelector",
+                "<UnifiedTradeResults",
+                'method: "POST"',
+                "catalog.snapshotId",
+                'cache: "no-store"',
+              ],
+              "Public evaluator uses unified server API"
+            );
+
+            excludeText(
+              page,
+              [
+                "DEMO_PLAYERS",
+                "DEMO_ROSTER_A",
+                "DEMO_ROSTER_B",
+                "DEMO_TRADE",
+                "trade-demo-data",
+                "createTradeEngine(",
+              ],
+              "Public evaluator has no fictional fallback"
+            );
+
+            requireText(
+              selector,
+              [
+                "team?.playerIds.includes",
+                "selected.length < 3",
+                "excludedTeamId",
+                "player.grade === null",
+                "D/ST",
+              ],
+              "Verified roster selection and package limits retained"
+            );
+
+            requireText(
+              results,
+              [
+                "BLTI TRADE SEPARATION",
+                "WITHIN 25-POINT LIMIT",
+                "EXCEEDS 25-POINT LIMIT",
+                "Good Faith Recommendation",
+                "WHAT WOULD MAKE THIS TRADE WORK?",
+                "replacementAdjustmentA",
+                "replacementAdjustmentB",
+                "assessment.lineupA",
+                "assessment.lineupB",
+                "assessment.warnings",
+                "Not an official commissioner ruling.",
+              ],
+              "Trade results and recommendations retained"
+            );
+
+            requireText(
+              page,
+              [
+                "BLTI PLAYER VALUE DATABASE",
+                "SAVED TRADE ASSESSMENTS",
+                "Session history only.",
+                "LIVE VALUATIONS UNAVAILABLE",
+                "No fictional values will be substituted.",
+              ],
+              "Player database and session history retained"
+            );
+
+            requireText(
+              styles,
+              [
+                "#fffdf6",
+                "#243026",
+                "#c9bea9",
+              ],
+              "Existing newspaper styling retained"
+            );
+
+            requireText(
+              api,
+              [
+                "loadBltiHubSnapshot",
+                "validateBltiUnifiedSnapshot",
+                "validBltiHubTradeRequest",
+                "evaluateBltiHubTrade",
+                "private, no-store",
+              ],
+              "Unified API safeguards preserved"
+            );
+
+            requireText(
+              loader,
+              [
+                "publicValuationsEnabled: false",
+                "fictionalFallbackEnabled: false",
+                "officialRulingsEnabled: false",
+              ],
+              "Production access gates preserved"
+            );
+
+            requireText(
+              panel,
+              [
+                "LIVE PLAYER VALUATIONS UNAVAILABLE",
+                "No authorized player",
+                "demonstration data only",
+              ],
+              "Unavailable valuation safeguards preserved"
+            );
+
+            const response = await GET();
+
+            const body = await response.json();
+
+            assert.equal(
+              response.status,
+              200
+            );
+
+            assert.equal(
+              body.success,
+              true
+            );
+
+            assert.equal(
+              body.availability,
+              "unavailable"
+            );
+
+            assert.equal(
+              body.snapshot,
+              null
+            );
+
+            console.log(
+              "PASS: Production gateway remains unavailable"
+            );
+
+            assert.equal(
+              body.league.teams,
+              10
+            );
+
+            assert.equal(
+              body.league.format,
+              "redraft"
+            );
+
+            assert.equal(
+              body.league.receptionPoints,
+              1
+            );
+
+            assert.equal(
+              body.league.passingTouchdownPoints,
+              6
+            );
+
+            assert.equal(
+              body.league.maximumTradeGap,
+              25
+            );
+
+            assert.equal(
+              body.league.maximumPlayersPerSide,
+              3
+            );
+
+            assert.equal(
+              body.league.surplusPlayerDiscount,
+              0.2
+            );
+
+            console.log(
+              "PASS: Existing league status settings preserved"
+            );
+
+            assert.equal(
+              body.freshnessPolicy.freshMarketAgeHours,
+              48
+            );
+
+            assert.equal(
+              body.freshnessPolicy.maximumFallbackAgeHours,
+              168
+            );
+
+            assert.equal(
+              body.freshnessPolicy.maximumStatisticalWeekLag,
+              1
+            );
+
+            console.log(
+              "PASS: Freshness policies preserved"
+            );
+
+            assert.equal(
+              body.infrastructure.refreshEnabled,
+              false
+            );
+
+            assert.equal(
+              body.infrastructure.automaticStorageEnabled,
+              false
+            );
+
+            assert.equal(
+              body.production.liveValuationsAvailable,
+              false
+            );
+
+            assert.equal(
+              body.production.experimentalEvaluationAvailable,
+              false
+            );
+
+            assert.equal(
+              body.production.officialRulingsEnabled,
+              false
+            );
+
+            console.log(
+              "PASS: Production activation safeguards preserved"
+            );
+
+            console.log(
+              "SUCCESS: Unified BLTI interface validation passed."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          EOF
+
+          npx --yes tsx@4.19.3 .blti-interface-test.ts
