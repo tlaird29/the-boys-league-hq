@@ -1,0 +1,392 @@
+
+name: Newsletter Forward Only Verification
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/newsletter-*.ts"
+      - "app/api/cron/**"
+      - "app/api/commissioner/newsletters/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/newsletter-forward-only.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: newsletter-forward-only-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-forward-only:
+    name: Prevent Historical Newsletter Backfill
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 20
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key-not-a-real-credential"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEWSLETTER_GENERATION: "disabled"
+      NEWSLETTER_SCHEDULED_DELIVERY: "disabled"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify forward-only newsletter safeguards
+        run: |
+          set -euo pipefail
+
+          cat > newsletter-forward-only-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            NEWSLETTER_FORWARD_ONLY_POLICY,
+            evaluateForwardOnlyNewsletter,
+            readNewsletterActivation,
+            compareNewsletterWeeks,
+          } from "./lib/newsletter-forward-only";
+
+          import {
+            selectScheduledNewsletter,
+          } from "./lib/newsletter-scheduled-selection";
+
+          const now =
+            new Date("2026-12-16T16:00:00Z");
+
+          const activation = {
+            year: 2026,
+            week: 14,
+            activatedAt: "2026-12-14T18:00:00Z",
+          };
+
+          const evidence = {
+            year: 2026,
+            week: 14,
+            scheduledEditionDate: "2026-12-16",
+            scoringFinal: true,
+            sourceVerified: true,
+            seasonActive: true,
+          };
+
+          const base = {
+            requested: {
+              year: 2026,
+              week: 14,
+            },
+            activation,
+            evidence,
+            now,
+          };
+
+          assert.equal(
+            evaluateForwardOnlyNewsletter(base).allowed,
+            true
+          );
+
+          for (let year = 2020; year <= 2025; year++) {
+            for (let week = 1; week <= 20; week++) {
+              assert.equal(
+                evaluateForwardOnlyNewsletter({
+                  ...base,
+                  requested: { year, week },
+                }).allowed,
+                false
+              );
+            }
+          }
+
+          for (let week = 1; week < 14; week++) {
+            assert.equal(
+              evaluateForwardOnlyNewsletter({
+                ...base,
+                requested: {
+                  year: 2026,
+                  week,
+                },
+              }).allowed,
+              false
+            );
+          }
+
+          assert.equal(
+            evaluateForwardOnlyNewsletter({
+              ...base,
+              activation: null,
+            }).allowed,
+            false
+          );
+
+          assert.equal(
+            evaluateForwardOnlyNewsletter({
+              ...base,
+              evidence: null,
+            }).allowed,
+            false
+          );
+
+          assert.equal(
+            evaluateForwardOnlyNewsletter({
+              ...base,
+              evidence: {
+                ...evidence,
+                scoringFinal: false,
+              },
+            }).allowed,
+            false
+          );
+
+          assert.equal(
+            evaluateForwardOnlyNewsletter({
+              ...base,
+              evidence: {
+                ...evidence,
+                sourceVerified: false,
+              },
+            }).allowed,
+            false
+          );
+
+          assert.equal(
+            evaluateForwardOnlyNewsletter({
+              ...base,
+              evidence: {
+                ...evidence,
+                seasonActive: false,
+              },
+            }).allowed,
+            false
+          );
+
+          assert.equal(
+            evaluateForwardOnlyNewsletter({
+              ...base,
+              now: new Date(
+                "2026-12-23T16:00:00Z"
+              ),
+            }).allowed,
+            false
+          );
+
+          assert.equal(
+            evaluateForwardOnlyNewsletter({
+              ...base,
+              now: new Date(
+                "2026-12-17T16:00:00Z"
+              ),
+            }).allowed,
+            false
+          );
+
+          assert.equal(
+            evaluateForwardOnlyNewsletter({
+              ...base,
+              requested: {
+                year: 2026,
+                week: 15,
+              },
+            }).allowed,
+            false
+          );
+
+          assert.equal(
+            evaluateForwardOnlyNewsletter({
+              ...base,
+              requested: {
+                year: 2027,
+                week: 1,
+              },
+              evidence: {
+                ...evidence,
+                year: 2027,
+                week: 1,
+                scheduledEditionDate: "2027-09-15",
+              },
+              now: new Date(
+                "2027-09-15T16:00:00Z"
+              ),
+            }).allowed,
+            true
+          );
+
+          assert.equal(
+            compareNewsletterWeeks(
+              { year: 2027, week: 1 },
+              { year: 2026, week: 20 }
+            ) > 0,
+            true
+          );
+
+          delete process.env.NEWSLETTER_FIRST_SEASON;
+          delete process.env.NEWSLETTER_FIRST_WEEK;
+          delete process.env.NEWSLETTER_ACTIVATED_AT;
+
+          assert.equal(
+            readNewsletterActivation(),
+            null
+          );
+
+          process.env.NEWSLETTER_FIRST_SEASON =
+            "2026";
+
+          process.env.NEWSLETTER_FIRST_WEEK =
+            "14";
+
+          process.env.NEWSLETTER_ACTIVATED_AT =
+            activation.activatedAt;
+
+          assert.deepEqual(
+            readNewsletterActivation(),
+            activation
+          );
+
+          const candidate = {
+            identity: {
+              year: 2025,
+              week: 10,
+              draftId: "historical-test",
+              revision: "a".repeat(64),
+            },
+            deliveryDate: "2026-12-16",
+            sourceVerified: true,
+            scoringFinal: true,
+            articleValidated: true,
+            deliveryStatus: "pending",
+          };
+
+          assert.equal(
+            selectScheduledNewsletter(
+              [candidate],
+              now,
+              { activation, evidence }
+            ).status,
+            "ineligible"
+          );
+
+          assert.equal(
+            selectScheduledNewsletter(
+              [],
+              now
+            ).status,
+            "no-candidate"
+          );
+
+          assert.equal(
+            NEWSLETTER_FORWARD_ONLY_POLICY
+              .historicalBackfillEnabled,
+            false
+          );
+
+          assert.equal(
+            NEWSLETTER_FORWARD_ONLY_POLICY
+              .missedEditionBackfillEnabled,
+            false
+          );
+
+          assert.equal(
+            NEWSLETTER_FORWARD_ONLY_POLICY
+              .preserveExistingEditions,
+            true
+          );
+
+          assert.equal(
+            NEWSLETTER_FORWARD_ONLY_POLICY
+              .historicalStatisticsEnabled,
+            true
+          );
+
+          assert.equal(
+            NEWSLETTER_FORWARD_ONLY_POLICY
+              .historicalAwardsEnabled,
+            true
+          );
+
+          assert.equal(
+            NEWSLETTER_FORWARD_ONLY_POLICY
+              .historicalArchivesEnabled,
+            true
+          );
+
+          assert.equal(
+            NEWSLETTER_FORWARD_ONLY_POLICY
+              .historicalDocumentariesEnabled,
+            true
+          );
+
+          console.log(
+            "PASS: Historical newsletter backfill rejected."
+          );
+
+          console.log(
+            "PASS: Missed newsletter editions rejected."
+          );
+
+          console.log(
+            "PASS: Future season rollover permitted."
+          );
+
+          console.log(
+            "PASS: Historical recap policy preserved."
+          );
+
+          console.log(
+            "AI requests: 0. Emails sent: 0."
+          );
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 newsletter-forward-only-ci.ts
+
+          rm newsletter-forward-only-ci.ts
+
+      - name: Verify production build
+        run: npm run build
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# The Boys League HQ"
+            echo "## Forward-Only Newsletter Verification"
+            echo ""
+            echo "- Historical newsletter generation blocked."
+            echo "- Missed newsletter editions blocked."
+            echo "- Activation cutoff required."
+            echo "- Verified current-week evidence required."
+            echo "- Offseason generation blocked."
+            echo "- Future season rollover permitted."
+            echo "- Existing newsletter preservation policy retained."
+            echo "- Historical recap processing policy retained."
+            echo ""
+            echo "No AI requests or email delivery performed."
+            echo "Production activation remains disabled."
+          } >> "$GITHUB_STEP_SUMMARY"

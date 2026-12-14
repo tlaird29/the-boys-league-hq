@@ -15,10 +15,19 @@ import {
   createNewsletterOpenAIProvider,
 } from "./newsletter-openai-provider";
 
-export function getNewsletterGenerationReadiness() {
+import {
+  evaluateForwardOnlyNewsletter,
+  readNewsletterActivation,
+  type NewsletterWeek,
+  type NewsletterWeekEvidence,
+} from "./newsletter-forward-only";
 
+export function getNewsletterGenerationReadiness() {
   const authorization =
     getNewsletterAuthorization();
+
+  const activation =
+    readNewsletterActivation();
 
   const requirements = [
     {
@@ -49,6 +58,13 @@ export function getNewsletterGenerationReadiness() {
           process.env.OPENAI_API_KEY?.trim()
         ),
     },
+    {
+      id: "forward-only-activation-cutoff",
+      passed:
+        activation !== null &&
+        Date.parse(activation.activatedAt)
+          <= Date.now(),
+    },
   ];
 
   return {
@@ -56,26 +72,29 @@ export function getNewsletterGenerationReadiness() {
       requirements.every(
         requirement => requirement.passed
       ),
-
     requirements,
-
     blockers:
       requirements
         .filter(
           requirement => !requirement.passed
         )
-        .map(
-          requirement => requirement.id
-        ),
-
+        .map(requirement => requirement.id),
     automaticPublicationEnabled: false,
     commissionerApprovalRequired: true,
     independentFactualReviewRequired: true,
+    historicalBackfillEnabled: false,
+    missedEditionBackfillEnabled: false,
   };
 }
 
+export type ForwardNewsletterGenerationContext = {
+  requested: NewsletterWeek;
+  evidence: NewsletterWeekEvidence;
+};
+
 export async function generateVerifiedSourceArticle(
-  input: ArticleGenerationInput
+  input: ArticleGenerationInput,
+  context?: ForwardNewsletterGenerationContext
 ): Promise<ArticleGenerationResult> {
 
   const readiness =
@@ -90,8 +109,32 @@ export async function generateVerifiedSourceArticle(
     };
   }
 
-  try {
+  if (!context) {
+    return {
+      status: "blocked",
+      attempts: 0,
+      reason:
+        "Verified current-week context is required.",
+    };
+  }
 
+  const eligibility =
+    evaluateForwardOnlyNewsletter({
+      requested: context.requested,
+      activation: readNewsletterActivation(),
+      evidence: context.evidence,
+      now: new Date(),
+    });
+
+  if (!eligibility.allowed) {
+    return {
+      status: "blocked",
+      attempts: 0,
+      reason: eligibility.reason,
+    };
+  }
+
+  try {
     const provider =
       createNewsletterOpenAIProvider(
         process.env.OPENAI_API_KEY!
@@ -103,7 +146,6 @@ export async function generateVerifiedSourceArticle(
     );
 
   } catch {
-
     return {
       status: "failed",
       attempts: 0,

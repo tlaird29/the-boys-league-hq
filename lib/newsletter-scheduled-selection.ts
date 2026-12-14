@@ -4,6 +4,13 @@ import {
   type NewsletterDeliveryIdentity,
 } from "./newsletter-delivery-identity";
 
+import {
+  evaluateForwardOnlyNewsletter,
+  readNewsletterActivation,
+  type NewsletterActivation,
+  type NewsletterWeekEvidence,
+} from "./newsletter-forward-only";
+
 export const NEWSLETTER_SCHEDULE = Object.freeze({
   timezone: "America/Boise",
   weekday: "Wednesday",
@@ -19,6 +26,11 @@ export type ScheduledNewsletterCandidate = {
   scoringFinal: boolean;
   articleValidated: boolean;
   deliveryStatus: string;
+};
+
+export type ScheduledNewsletterEligibility = {
+  activation: NewsletterActivation | null;
+  evidence: NewsletterWeekEvidence | null;
 };
 
 export function newsletterLocalDate(
@@ -85,7 +97,8 @@ export type ScheduledNewsletterSelection =
 
 export function selectScheduledNewsletter(
   candidates: readonly ScheduledNewsletterCandidate[],
-  now: Date
+  now: Date,
+  eligibility?: ScheduledNewsletterEligibility
 ): ScheduledNewsletterSelection {
 
   if (!newsletterDeliveryWindow(now)) {
@@ -127,6 +140,24 @@ export function selectScheduledNewsletter(
     candidate.articleValidated !== true ||
     candidate.deliveryStatus !== "pending"
   ) {
+    return {
+      status: "ineligible",
+      identity: null,
+    };
+  }
+
+  const forwardOnly =
+    evaluateForwardOnlyNewsletter({
+      requested: candidate.identity,
+      activation:
+        eligibility?.activation ??
+        readNewsletterActivation(),
+      evidence:
+        eligibility?.evidence ?? null,
+      now,
+    });
+
+  if (!forwardOnly.allowed) {
     return {
       status: "ineligible",
       identity: null,
