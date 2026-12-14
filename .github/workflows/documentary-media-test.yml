@@ -1,3 +1,4 @@
+
 name: Documentary Media Engine Test
 
 "on":
@@ -80,7 +81,7 @@ jobs:
         run: |
           set -o pipefail
 
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/run-league-tests.ts \
             2>&1 | tee documentary-media-artifacts/league.log
 
@@ -88,7 +89,7 @@ jobs:
         run: |
           set -o pipefail
 
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/test-historical-system-integration.ts \
             2>&1 | tee documentary-media-artifacts/historical.log
 
@@ -96,7 +97,7 @@ jobs:
         run: |
           set -o pipefail
 
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/test-postseason-processing.ts \
             2>&1 | tee documentary-media-artifacts/postseason.log
 
@@ -104,7 +105,7 @@ jobs:
         run: |
           set -o pipefail
 
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/test-documentary-production.ts \
             2>&1 | tee documentary-media-artifacts/production.log
 
@@ -112,7 +113,7 @@ jobs:
         run: |
           set -o pipefail
 
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/test-documentary-script.ts \
             2>&1 | tee documentary-media-artifacts/editorial.log
 
@@ -120,7 +121,7 @@ jobs:
         run: |
           set -o pipefail
 
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/test-documentary-media.ts \
             2>&1 | tee documentary-media-artifacts/media.log
 
