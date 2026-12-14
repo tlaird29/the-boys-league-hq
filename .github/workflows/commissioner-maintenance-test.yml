@@ -1,0 +1,526 @@
+
+name: Commissioner Maintenance Integration
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/commissioner-*.ts"
+      - "lib/automatic-season-*.ts"
+      - "lib/annual-rollover-coordinator.ts"
+      - "lib/historical-access-policy.ts"
+      - "app/api/cron/commissioner-maintenance/**"
+      - ".github/workflows/commissioner-maintenance-test.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  commissioner-maintenance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+      COMMISSIONER_REMINDERS: "disabled"
+      AUTOMATIC_SEASON_ROLLOVER: "disabled"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify commissioner maintenance
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cat > commissioner-maintenance-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            NextRequest,
+          } from "next/server";
+
+          import {
+            planCommissionerReminders,
+          } from "./lib/commissioner-reminder-coordinator";
+
+          import {
+            prepareAnnualRollover,
+          } from "./lib/annual-rollover-coordinator";
+
+          import {
+            getCommissionerMaintenanceStatus,
+          } from "./lib/commissioner-maintenance-service";
+
+          import {
+            GET,
+          } from "./app/api/cron/commissioner-maintenance/route";
+
+          import type {
+            CommissionerApprovalTask,
+          } from "./lib/commissioner-approval-schedule";
+
+          import type {
+            RegisteredFantasySeason,
+          } from "./lib/automatic-season-rollover";
+
+          async function main() {
+
+            const newsletter:
+              CommissionerApprovalTask = {
+                category: "newsletter",
+                season: 2026,
+                week: 14,
+                revision: "a".repeat(64),
+                readyAt: "2026-12-16T16:00:00Z",
+                status: "pending",
+                verified: true,
+                initialNotificationAt:
+                  "2026-12-16T16:00:00Z",
+                reminderNotificationAt: null,
+              };
+
+            const currentNewsletter = {
+              season: 2026,
+              week: 14,
+            };
+
+            const before =
+              planCommissionerReminders({
+                tasks: [newsletter],
+                currentNewsletter,
+                now: new Date(
+                  "2026-12-17T14:59:00Z"
+                ),
+              });
+
+            assert.equal(
+              before.notifications.length,
+              0
+            );
+
+            const due =
+              planCommissionerReminders({
+                tasks: [newsletter],
+                currentNewsletter,
+                now: new Date(
+                  "2026-12-17T15:00:00Z"
+                ),
+              });
+
+            assert.equal(
+              due.notifications.length,
+              1
+            );
+
+            assert.equal(
+              due.notifications[0].kind,
+              "reminder"
+            );
+
+            assert.equal(
+              due.emailsSent,
+              0
+            );
+
+            const historical =
+              planCommissionerReminders({
+                tasks: [{
+                  ...newsletter,
+                  season: 2025,
+                }],
+                currentNewsletter,
+                now: new Date(
+                  "2026-12-17T15:00:00Z"
+                ),
+              });
+
+            assert.equal(
+              historical.notifications.length,
+              0
+            );
+
+            const approved =
+              planCommissionerReminders({
+                tasks: [{
+                  ...newsletter,
+                  status: "approved",
+                }],
+                currentNewsletter,
+                now: new Date(
+                  "2026-12-17T15:00:00Z"
+                ),
+              });
+
+            assert.equal(
+              approved.notifications.length,
+              0
+            );
+
+            const repeated =
+              planCommissionerReminders({
+                tasks: [{
+                  ...newsletter,
+                  reminderNotificationAt:
+                    "2026-12-17T15:00:00Z",
+                }],
+                currentNewsletter,
+                now: new Date(
+                  "2026-12-18T15:00:00Z"
+                ),
+              });
+
+            assert.equal(
+              repeated.notifications.length,
+              0
+            );
+
+            const duplicate =
+              planCommissionerReminders({
+                tasks: [
+                  newsletter,
+                  {
+                    ...newsletter,
+                    revision: "b".repeat(64),
+                  },
+                ],
+                currentNewsletter,
+                now: new Date(
+                  "2026-12-17T15:00:00Z"
+                ),
+              });
+
+            assert.equal(
+              duplicate.status,
+              "blocked"
+            );
+
+            for (
+              const category of [
+                "annual-awards",
+                "season-video",
+              ] as const
+            ) {
+              const task:
+                CommissionerApprovalTask = {
+                  ...newsletter,
+                  category,
+                  season: 2020,
+                  week: null,
+                };
+
+              assert.equal(
+                planCommissionerReminders({
+                  tasks: [task],
+                  currentNewsletter: null,
+                  now: new Date(
+                    "2026-12-18T15:59:00Z"
+                  ),
+                }).notifications.length,
+                0
+              );
+
+              assert.equal(
+                planCommissionerReminders({
+                  tasks: [task],
+                  currentNewsletter: null,
+                  now: new Date(
+                    "2026-12-18T16:00:00Z"
+                  ),
+                }).notifications.length,
+                1
+              );
+            }
+
+            const registeredSeasons:
+              RegisteredFantasySeason[] =
+                Array.from(
+                  { length: 7 },
+                  (_, index) => ({
+                    season: 2020 + index,
+                    leagueKey:
+                      `${400 + index}.l.100`,
+                    status:
+                      index === 6
+                        ? "active"
+                        : "archived",
+                    archiveVerified: true,
+                  })
+                );
+
+            const rolloverInput = {
+              registeredSeasons,
+
+              discoveredSeasons: [{
+                season: 2027,
+                leagueKey: "407.l.100",
+                leagueName: "The Boys",
+                gameCode: "nfl",
+                teamCount: 10,
+                commissionerVerified: true,
+                continuityVerified: true,
+                sourceAuthorized: true,
+                finished: false,
+                retrievedAt:
+                  "2027-08-01T12:00:00Z",
+              }],
+
+              sourceAuthorized: true,
+              retentionAuthorized: true,
+              executionEnabled: true,
+
+              now: Date.parse(
+                "2027-08-01T13:00:00Z"
+              ),
+
+              evidence: {
+                season: 2026,
+                championshipFinalized: true,
+                historicalCoverageVerified: true,
+                annualAwardsPublished: true,
+                seasonArchiveVerified: true,
+                careerRecordsVerified: true,
+                managerContinuityVerified: true,
+              },
+            };
+
+            const rollover =
+              prepareAnnualRollover(
+                rolloverInput
+              );
+
+            assert.equal(
+              rollover.status,
+              "prepared"
+            );
+
+            assert.equal(
+              rollover.transition?.nextSeason,
+              2027
+            );
+
+            assert.equal(
+              rollover.transition
+                ?.copyPreviousSeasonPlayerGrades,
+              false
+            );
+
+            assert.equal(
+              rollover.transition
+                ?.preserveLifetimeRecords,
+              true
+            );
+
+            assert.equal(
+              rollover.commissionerApprovalRequired,
+              false
+            );
+
+            assert.equal(
+              rollover.rolloverPerformed,
+              false
+            );
+
+            assert.equal(
+              rollover.historicalNewsletterJobs,
+              0
+            );
+
+            assert.equal(
+              prepareAnnualRollover({
+                ...rolloverInput,
+                sourceAuthorized: false,
+              }).status,
+              "blocked"
+            );
+
+            assert.equal(
+              prepareAnnualRollover({
+                ...rolloverInput,
+                evidence: {
+                  ...rolloverInput.evidence,
+                  annualAwardsPublished: false,
+                },
+              }).status,
+              "blocked"
+            );
+
+            assert.equal(
+              prepareAnnualRollover({
+                ...rolloverInput,
+                discoveredSeasons: [
+                  {
+                    ...rolloverInput
+                      .discoveredSeasons[0],
+                    finished: true,
+                  },
+                ],
+              }).status,
+              "blocked"
+            );
+
+            const status =
+              getCommissionerMaintenanceStatus();
+
+            assert.equal(
+              status.routineCommissionerResponsibilityCount,
+              3
+            );
+
+            assert.equal(
+              status.productionExecutionEnabled,
+              false
+            );
+
+            assert.equal(
+              status.amountSpentCents,
+              0
+            );
+
+            process.env.CRON_SECRET =
+              "synthetic-maintenance-test-secret";
+
+            const url =
+              "https://example.invalid/api/cron/commissioner-maintenance";
+
+            const unauthorized = await GET(
+              new NextRequest(url)
+            );
+
+            assert.equal(
+              unauthorized.status,
+              401
+            );
+
+            const authorized = await GET(
+              new NextRequest(url, {
+                headers: {
+                  authorization:
+                    "Bearer synthetic-maintenance-test-secret",
+                },
+              })
+            );
+
+            assert.equal(
+              authorized.status,
+              200
+            );
+
+            const body =
+              await authorized.json();
+
+            assert.equal(
+              body.mode,
+              "readiness-check-only"
+            );
+
+            assert.equal(
+              body.databaseWrites,
+              0
+            );
+
+            assert.equal(
+              body.emailsSent,
+              0
+            );
+
+            assert.equal(
+              body.yahooRequests,
+              0
+            );
+
+            console.log(
+              "PASS: Thursday newsletter reminder timing."
+            );
+
+            console.log(
+              "PASS: Annual 48-hour reminder timing."
+            );
+
+            console.log(
+              "PASS: Historical newsletter reminders suppressed."
+            );
+
+            console.log(
+              "PASS: Duplicate and superseded approvals protected."
+            );
+
+            console.log(
+              "PASS: New-season player valuations reset."
+            );
+
+            console.log(
+              "PASS: Lifetime records preserved."
+            );
+
+            console.log(
+              "PASS: Protected maintenance endpoint."
+            );
+
+            console.log(
+              "PASS: Production execution remains disabled."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          trap 'rm -f commissioner-maintenance-ci.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            commissioner-maintenance-ci.ts
+
+      - name: Verify production website build
+        run: npm run build
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# Commissioner Maintenance Integration"
+            echo ""
+            echo "- Three routine approval categories."
+            echo "- Thursday newsletter reminder."
+            echo "- 48-hour annual approval reminders."
+            echo "- Historical newsletter reminders suppressed."
+            echo "- Annual rollover safeguards."
+            echo "- Lifetime history preserved."
+            echo "- New-season valuation initialization."
+            echo "- Protected readiness endpoint."
+            echo ""
+            echo "No production emails or database writes."
+            echo "Automatic execution remains disabled."
+          } >> "$GITHUB_STEP_SUMMARY"
