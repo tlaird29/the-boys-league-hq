@@ -51,15 +51,44 @@ export default function YahooAttribution() {
         href={YAHOO_ATTRIBUTION.providerUrl}
         target="_blank"
         rel="noopener noreferrer"
+        aria-label="Visit Yahoo Fantasy"
         style={{
-          color: "#ffffff",
-          fontSize: "13px",
-          textDecoration: "underline",
-          textUnderlineOffset: "3px",
+          display: "inline-block",
+          background: "#ffffff",
+          padding: "16px 24px",
+          margin: "4px auto 14px",
+          textDecoration: "none",
         }}
       >
-        {YAHOO_ATTRIBUTION.attributionText}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={YAHOO_ATTRIBUTION.officialLogoUrl}
+          alt={YAHOO_ATTRIBUTION.officialLogoAlt}
+          style={{
+            display: "block",
+            width: "180px",
+            maxWidth: "100%",
+            height: "auto",
+            objectFit: "contain",
+          }}
+        />
       </a>
+
+      <div>
+        <a
+          href={YAHOO_ATTRIBUTION.providerUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          style={{
+            color: "#ffffff",
+            fontSize: "13px",
+            textDecoration: "underline",
+            textUnderlineOffset: "3px",
+          }}
+        >
+          {YAHOO_ATTRIBUTION.attributionText}
+        </a>
+      </div>
 
       <div
         style={{

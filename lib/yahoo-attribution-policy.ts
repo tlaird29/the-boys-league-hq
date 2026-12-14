@@ -11,15 +11,35 @@ export const YAHOO_ATTRIBUTION = Object.freeze({
   developerUrl:
     "https://sports.yahoo.com/developer/",
 
+  officialLogoUrl:
+    "https://763445962456-brand-assets.s3.us-west-2.amazonaws.com/brandwebsite/s3fs-public/Yahoo_Fantasy.svg",
+
+  officialLogoAlt:
+    "Yahoo Fantasy",
+
   independenceNotice:
     "The Boys League HQ is an independent fantasy league website and is not affiliated with or endorsed by Yahoo.",
 
-  officialBrandingRequirementsVerified: false,
+  officialBrandingRequirementsVerified: true,
 
   officialLogoVerified: false,
 
   expandedDataUsageAuthorizationVerified: false,
 });
+
+export const YAHOO_BRANDING_REQUIREMENTS =
+  Object.freeze({
+    officialLogoRequired: true,
+    exactAttributionTextRequired: true,
+    providerLinkRequired: true,
+    preserveOriginalColors: true,
+    preserveOriginalProportions: true,
+    preserveOriginalOrientation: true,
+    animationAllowed: false,
+    graphicalEffectsAllowed: false,
+    logoModificationAllowed: false,
+    combinedBrandingAllowed: false,
+  });
 
 export type YahooAttributionSurface =
   | "website"
@@ -55,6 +75,8 @@ export function getYahooAttributionStatus() {
     officialBrandingRequirementsVerified:
       YAHOO_ATTRIBUTION
         .officialBrandingRequirementsVerified,
+
+    officialLogoConfigured: true,
 
     officialLogoVerified:
       YAHOO_ATTRIBUTION
