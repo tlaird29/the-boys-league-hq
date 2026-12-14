@@ -1,0 +1,354 @@
+
+name: BLTI Hub Identity Verification
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "app/trade-hub/**"
+      - ".github/workflows/blti-hub-identity-test.yml"
+      - "supabase/migrations/**"
+      - "package.json"
+      - "package-lock.json"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blti-hub-identity-test
+  cancel-in-progress: true
+
+jobs:
+  verify-identities:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify exact identity reconciliation
+        run: |
+          cat > .blti-hub-identity-test.ts <<'EOF'
+          import assert from "node:assert/strict";
+
+          import { readFileSync } from "node:fs";
+
+          import {
+            normalizeYahooPlayerIdentity,
+            reconcileBltiHubIdentities,
+          } from "./lib/blti-hub-identity-reconciliation";
+
+          import type {
+            BltiUnifiedSnapshot,
+          } from "./lib/blti-unified-snapshot";
+
+          import type {
+            StandalonePlayer,
+          } from "./lib/blti-sleeper-player-source";
+
+          const now =
+            Date.parse("2026-12-14T18:00:00Z");
+
+          const timestamp =
+            new Date(now).toISOString();
+
+          assert.equal(
+            normalizeYahooPlayerIdentity("12345"),
+            "12345"
+          );
+
+          assert.equal(
+            normalizeYahooPlayerIdentity("461.p.12345"),
+            "12345"
+          );
+
+          assert.equal(
+            normalizeYahooPlayerIdentity("Player Name"),
+            null
+          );
+
+          assert.equal(
+            normalizeYahooPlayerIdentity("461.t.12345"),
+            null
+          );
+
+          console.log(
+            "PASS: Exact Yahoo player identifiers"
+          );
+
+          const snapshot: BltiUnifiedSnapshot = {
+            snapshotId: "synthetic-test",
+            season: 2026,
+            leagueKey: "synthetic-league",
+            throughWeek: 14,
+            calculatedAt: timestamp,
+            sourceAuthorized: true,
+            publicationAuthorized: true,
+            historicalCalibrationVerified: false,
+            rosterOwnershipVerified: true,
+            lineupSettingsVerified: true,
+            waiverPoolVerified: false,
+
+            players: Array.from(
+              { length: 10 },
+              (_, index) => ({
+                id: `461.p.${10001 + index}`,
+                name: `Synthetic Player ${index}`,
+                team: "TEST",
+                position: "RB" as const,
+                season: 2026,
+                grade: 50,
+                projectedPointsPerGame: 10,
+                classification: null,
+                confidence: "provisional" as const,
+              })
+            ),
+
+            teams: Array.from(
+              { length: 10 },
+              (_, index) => ({
+                id: `team-${index}`,
+                name: `Synthetic Team ${index}`,
+                playerIds: [
+                  `461.p.${10001 + index}`,
+                ],
+              })
+            ),
+
+            waiverPlayerIds: [],
+
+            lineupSettings: {
+              QB: 1,
+              RB: 2,
+              WR: 2,
+              TE: 1,
+              K: 1,
+              DEF: 1,
+              FLEX: 1,
+            },
+          };
+
+          const catalog: StandalonePlayer[] =
+            Array.from(
+              { length: 10 },
+              (_, index) => ({
+                id: `independent-${index}`,
+                name: `Different Display Name ${index}`,
+                team: "TEST",
+                position: "RB",
+                active: true,
+                injuryStatus: null,
+                status: "Active",
+                depthChartOrder: 1,
+                gsisId: null,
+                yahooId: String(10001 + index),
+                source: "sleeper",
+              })
+            );
+
+          const input = {
+            snapshot,
+            catalog,
+            catalogRetrievedAt: timestamp,
+            expectedSeason: 2026,
+            authorized: true,
+            now,
+          };
+
+          const ready =
+            reconcileBltiHubIdentities(input);
+
+          assert.equal(ready.status, "ready");
+          assert.equal(ready.identities.length, 10);
+
+          assert.equal(
+            ready.identities[0].valuationPlayerId,
+            "independent-0"
+          );
+
+          console.log(
+            "PASS: Exact cross-provider identity mapping"
+          );
+
+          const missing =
+            reconcileBltiHubIdentities({
+              ...input,
+              catalog: catalog.slice(1),
+            });
+
+          assert.equal(
+            missing.status,
+            "incomplete"
+          );
+
+          assert.deepEqual(
+            missing.unresolvedRosteredIds,
+            ["461.p.10001"]
+          );
+
+          const ambiguous =
+            reconcileBltiHubIdentities({
+              ...input,
+              catalog: [
+                ...catalog,
+                {
+                  ...catalog[0],
+                  id: "duplicate-provider-identity",
+                },
+              ],
+            });
+
+          assert.equal(
+            ambiguous.status,
+            "incomplete"
+          );
+
+          const wrongPosition =
+            reconcileBltiHubIdentities({
+              ...input,
+              catalog: [
+                {
+                  ...catalog[0],
+                  position: "QB",
+                },
+                ...catalog.slice(1),
+              ],
+            });
+
+          assert.equal(
+            wrongPosition.status,
+            "incomplete"
+          );
+
+          const sameNameWithoutId =
+            reconcileBltiHubIdentities({
+              ...input,
+              catalog: [
+                {
+                  ...catalog[0],
+                  name: snapshot.players[0].name,
+                  yahooId: null,
+                },
+                ...catalog.slice(1),
+              ],
+            });
+
+          assert.equal(
+            sameNameWithoutId.status,
+            "incomplete"
+          );
+
+          console.log(
+            "PASS: Missing, ambiguous and mismatched identities rejected"
+          );
+
+          assert.equal(
+            reconcileBltiHubIdentities({
+              ...input,
+              authorized: false,
+            }).status,
+            "unavailable"
+          );
+
+          assert.equal(
+            reconcileBltiHubIdentities({
+              ...input,
+              expectedSeason: 2027,
+            }).status,
+            "unavailable"
+          );
+
+          assert.equal(
+            reconcileBltiHubIdentities({
+              ...input,
+              catalogRetrievedAt:
+                new Date(
+                  now - 49 * 3600000
+                ).toISOString(),
+            }).status,
+            "unavailable"
+          );
+
+          assert.equal(
+            reconcileBltiHubIdentities({
+              ...input,
+              snapshot: {
+                ...snapshot,
+                rosterOwnershipVerified: false,
+              },
+            }).status,
+            "unavailable"
+          );
+
+          console.log(
+            "PASS: Authorization, freshness and season safeguards"
+          );
+
+          const service = readFileSync(
+            "lib/blti-hub-identity-service.ts",
+            "utf8"
+          );
+
+          const reader = readFileSync(
+            "lib/blti-hub-identity-reader.ts",
+            "utf8"
+          );
+
+          assert.ok(
+            service.includes(
+              "crossProviderIdentityUseAuthorized: false"
+            )
+          );
+
+          assert.ok(
+            service.includes(
+              "automaticIdentityStorageEnabled: false"
+            )
+          );
+
+          assert.ok(
+            reader.includes("evidence_reference")
+          );
+
+          assert.ok(
+            reader.includes(".range(")
+          );
+
+          assert.ok(
+            reader.includes('count: "exact"')
+          );
+
+          console.log(
+            "PASS: Identity storage and production safeguards"
+          );
+
+          console.log(
+            "SUCCESS: BLTI identity verification passed."
+          );
+          EOF
+
+          npx --yes tsx@4.19.3 .blti-hub-identity-test.ts
+
+      - name: Verify production build
+        run: npm run build
