@@ -1,3 +1,4 @@
+
 import "server-only";
 
 import {
@@ -18,18 +19,26 @@ import {
   verifyBltiSeasonSnapshot,
 } from "./blti-annual-season-policy";
 
+import {
+  readBltiValuationSnapshot,
+} from "./blti-valuation-snapshot-reader";
+
+import {
+  readBltiHubIdentities,
+} from "./blti-hub-identity-reader";
+
+import {
+  integrateBltiHubValuations,
+} from "./blti-hub-valuation-integration";
+
 export const BLTI_HUB_ACCESS_POLICY =
   Object.freeze({
-    version: "1.2.0",
-
+    version: "1.3.0",
     authorizedProviderIntegration: false,
-
     authorizedSnapshotReader: false,
-
     publicValuationsEnabled: false,
-
+    independentValuationPublicationAuthorized: false,
     officialRulingsEnabled: false,
-
     fictionalFallbackEnabled: false,
   });
 
@@ -57,7 +66,6 @@ function unavailable(
 
 export async function loadBltiHubSnapshot():
   Promise<BltiHubLoadResult> {
-
   const access =
     getBltiSnapshotAccess();
 
@@ -68,6 +76,8 @@ export async function loadBltiHubSnapshot():
       .authorizedSnapshotReader ||
     !BLTI_HUB_ACCESS_POLICY
       .publicValuationsEnabled ||
+    !BLTI_HUB_ACCESS_POLICY
+      .independentValuationPublicationAuthorized ||
     !access.readAllowed
   ) {
     return unavailable(
@@ -107,7 +117,6 @@ export async function loadBltiHubSnapshot():
           persistSession: false,
           autoRefreshToken: false,
         },
-
         global: {
           fetch: (input, init) =>
             fetch(input, {
@@ -121,12 +130,10 @@ export async function loadBltiHubSnapshot():
       }
     );
 
-    const snapshot =
-      await readLatestBltiSnapshot(
-        client
-      );
+    const leagueSnapshot =
+      await readLatestBltiSnapshot(client);
 
-    if (!snapshot) {
+    if (!leagueSnapshot) {
       return unavailable(
         "No fresh verified valuation snapshot is available."
       );
@@ -134,7 +141,7 @@ export async function loadBltiHubSnapshot():
 
     const seasonValidation =
       verifyBltiSeasonSnapshot(
-        snapshot
+        leagueSnapshot
       );
 
     if (!seasonValidation.valid) {
@@ -143,9 +150,68 @@ export async function loadBltiHubSnapshot():
       );
     }
 
+    const [
+      valuations,
+      identities,
+    ] = await Promise.all([
+      readBltiValuationSnapshot(),
+
+      readBltiHubIdentities(client, {
+        season: expectedSeason,
+        leagueKey: access.leagueKey,
+        authorizationReference:
+          access.authorizationReference,
+        authorized: access.readAllowed,
+      }),
+    ]);
+
+    if (
+      valuations.status !== "experimental"
+    ) {
+      return unavailable(
+        "Current independent player valuations are unavailable."
+      );
+    }
+
+    if (!identities) {
+      return unavailable(
+        "Verified player identity mapping is unavailable."
+      );
+    }
+
+    const integrated =
+      integrateBltiHubValuations({
+        leagueSnapshot,
+
+        valuations: {
+          season: valuations.season,
+          throughWeek: valuations.throughWeek,
+          calculatedAt:
+            valuations.calculatedAt,
+          players: valuations.players,
+        },
+
+        identities,
+        expectedSeason,
+
+        providerPublicationAuthorized:
+          BLTI_HUB_ACCESS_POLICY
+            .independentValuationPublicationAuthorized,
+      });
+
+    if (
+      integrated.status !== "ready" ||
+      !integrated.snapshot
+    ) {
+      return unavailable(
+        integrated.reason ??
+          "Integrated valuation evidence is unavailable."
+      );
+    }
+
     return {
       status: "ready",
-      snapshot,
+      snapshot: integrated.snapshot,
       expectedSeason,
     };
 
