@@ -1,0 +1,349 @@
+
+name: Yahoo Attribution Compliance Test
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/yahoo-attribution-policy.ts"
+      - "lib/yahoo-content-attribution.ts"
+      - "app/components/yahoo-attribution.tsx"
+      - "app/layout.tsx"
+      - ".github/workflows/yahoo-attribution-test.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  verify-yahoo-attribution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify attribution policy
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cat > yahoo-attribution-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            readFileSync,
+          } from "node:fs";
+
+          import {
+            YAHOO_ATTRIBUTION,
+            YAHOO_ATTRIBUTION_SURFACES,
+            getYahooAttributionStatus,
+          } from "./lib/yahoo-attribution-policy";
+
+          import {
+            buildContentAttribution,
+            buildNewsletterAttribution,
+            buildDocumentaryAttribution,
+            buildDownloadAttribution,
+            buildTradeHubAttribution,
+          } from "./lib/yahoo-content-attribution";
+
+          assert.equal(
+            YAHOO_ATTRIBUTION.providerUrl,
+            "https://fantasy.yahoo.com/"
+          );
+
+          assert.equal(
+            YAHOO_ATTRIBUTION_SURFACES.length,
+            8
+          );
+
+          for (
+            const surface of
+              YAHOO_ATTRIBUTION_SURFACES
+          ) {
+            const yahoo =
+              buildContentAttribution({
+                surface,
+                origin: "yahoo-derived",
+              });
+
+            assert.equal(
+              yahoo.yahooCreditRequired,
+              true
+            );
+
+            assert.equal(
+              yahoo.attributionText,
+              YAHOO_ATTRIBUTION.attributionText
+            );
+
+            assert.equal(
+              yahoo.publicationAuthorized,
+              false
+            );
+
+            const mixed =
+              buildContentAttribution({
+                surface,
+                origin: "mixed",
+              });
+
+            assert.equal(
+              mixed.yahooCreditRequired,
+              true
+            );
+
+            assert.equal(
+              mixed.independentSourceCreditsRequired,
+              true
+            );
+
+            const independent =
+              buildContentAttribution({
+                surface,
+                origin: "independent",
+              });
+
+            assert.equal(
+              independent.yahooCreditRequired,
+              false
+            );
+
+            assert.equal(
+              independent.attributionText,
+              null
+            );
+
+            const unknown =
+              buildContentAttribution({
+                surface,
+                origin: "unknown",
+              });
+
+            assert.equal(
+              unknown.status,
+              "blocked"
+            );
+          }
+
+          const newsletter =
+            buildNewsletterAttribution(
+              "yahoo-derived"
+            );
+
+          assert.equal(
+            newsletter.placement,
+            "newsletter-footer"
+          );
+
+          assert.equal(
+            newsletter.articleBodyModified,
+            false
+          );
+
+          assert.ok(
+            newsletter.plainText?.includes(
+              YAHOO_ATTRIBUTION.providerUrl
+            )
+          );
+
+          const documentary =
+            buildDocumentaryAttribution(
+              "yahoo-derived"
+            );
+
+          assert.equal(
+            documentary.targetRuntimeSeconds,
+            120
+          );
+
+          assert.equal(
+            documentary.extendRuntime,
+            false
+          );
+
+          assert.equal(
+            documentary.renderingPerformed,
+            false
+          );
+
+          const download =
+            buildDownloadAttribution(
+              "yahoo-derived"
+            );
+
+          assert.equal(
+            download.embeddedInExport,
+            false
+          );
+
+          const tradeHub =
+            buildTradeHubAttribution(
+              "independent"
+            );
+
+          assert.equal(
+            tradeHub.yahooCreditRequired,
+            false
+          );
+
+          assert.equal(
+            tradeHub.valuationMethodologyIndependent,
+            true
+          );
+
+          assert.equal(
+            tradeHub.yahooEndorsementClaimed,
+            false
+          );
+
+          const layout = readFileSync(
+            "app/layout.tsx",
+            "utf8"
+          );
+
+          const footer = readFileSync(
+            "app/components/yahoo-attribution.tsx",
+            "utf8"
+          );
+
+          assert.match(
+            layout,
+            /<YahooAttribution\s*\/>/
+          );
+
+          assert.ok(
+            footer.includes(
+              "YAHOO_ATTRIBUTION.attributionText"
+            )
+          );
+
+          assert.ok(
+            footer.includes(
+              "YAHOO_ATTRIBUTION.providerUrl"
+            )
+          );
+
+          assert.ok(
+            footer.includes(
+              'rel="noopener noreferrer"'
+            )
+          );
+
+          assert.ok(
+            footer.includes("#09251d")
+          );
+
+          const status =
+            getYahooAttributionStatus();
+
+          assert.equal(
+            status.productionComplianceVerified,
+            false
+          );
+
+          assert.equal(
+            status.officialLogoVerified,
+            false
+          );
+
+          assert.equal(
+            status.attributionGrantsDataUsagePermission,
+            false
+          );
+
+          assert.equal(
+            status.expandedDataUsageAuthorizationVerified,
+            false
+          );
+
+          console.log(
+            "PASS: Global website attribution."
+          );
+
+          console.log(
+            "PASS: Source-specific attribution."
+          );
+
+          console.log(
+            "PASS: Newsletter and documentary credit planning."
+          );
+
+          console.log(
+            "PASS: Independent BLTI methodology."
+          );
+
+          console.log(
+            "PASS: Unknown data origins blocked."
+          );
+
+          console.log(
+            "PASS: Attribution does not grant publication permission."
+          );
+
+          console.log(
+            "Official branding verification remains pending."
+          );
+          TS
+
+          trap 'rm -f yahoo-attribution-ci.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            yahoo-attribution-ci.ts
+
+      - name: Verify production website build
+        run: npm run build
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# Yahoo Attribution Verification"
+            echo ""
+            echo "- Global attribution footer verified in source."
+            echo "- Existing footer branding preserved."
+            echo "- Newsletter attribution planning verified."
+            echo "- Documentary attribution planning verified."
+            echo "- Download attribution planning verified."
+            echo "- Independent BLTI attribution verified."
+            echo "- No Yahoo endorsement claimed."
+            echo "- No production authorization granted."
+            echo ""
+            echo "Official branding requirements remain unverified."
+            echo "Output integrations require further verification."
+            echo "Expanded data usage authorization remains pending."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,4 +1,8 @@
 
+import {
+  YAHOO_ATTRIBUTION,
+} from "../../lib/yahoo-attribution-policy";
+
 export default function YahooAttribution() {
   return (
     <footer
@@ -44,7 +48,7 @@ export default function YahooAttribution() {
       />
 
       <a
-        href="https://fantasy.yahoo.com/"
+        href={YAHOO_ATTRIBUTION.providerUrl}
         target="_blank"
         rel="noopener noreferrer"
         style={{
@@ -54,8 +58,20 @@ export default function YahooAttribution() {
           textUnderlineOffset: "3px",
         }}
       >
-        Fantasy data provided by Yahoo Fantasy
+        {YAHOO_ATTRIBUTION.attributionText}
       </a>
+
+      <div
+        style={{
+          maxWidth: "520px",
+          margin: "10px auto 0",
+          fontSize: "11px",
+          lineHeight: 1.6,
+          opacity: 0.75,
+        }}
+      >
+        {YAHOO_ATTRIBUTION.independenceNotice}
+      </div>
     </footer>
   );
 }
