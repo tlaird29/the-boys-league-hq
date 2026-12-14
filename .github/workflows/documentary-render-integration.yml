@@ -1,0 +1,374 @@
+
+name: Documentary Render Integration
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/documentary-render-*.ts"
+      - "lib/historical-finale-*.ts"
+      - "lib/season-video-final-review.ts"
+      - "scripts/render-season-recap.mjs"
+      - ".github/workflows/documentary-render-integration.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  documentary-render-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://ci-placeholder.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+      DOCUMENTARY_RENDER_WORKER: "disabled"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify documentary production integration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cat > documentary-render-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            validateDocumentaryRenderManifest,
+            type DocumentaryRenderManifest,
+          } from "./lib/documentary-render-manifest";
+
+          import {
+            prepareDocumentaryRenderPackage,
+            type DocumentaryRenderPackage,
+          } from "./lib/documentary-render-package";
+
+          import {
+            historicalFinaleExecutionKey,
+          } from "./lib/historical-finale-execution-identity";
+
+          import {
+            runDocumentaryRenderWorker,
+          } from "./lib/documentary-render-worker";
+
+          import {
+            prepareDocumentaryFinalReview,
+          } from "./lib/documentary-render-review";
+
+          async function main() {
+
+            const manifest:
+              DocumentaryRenderManifest = {
+                season: 2020,
+                revision: 1,
+                sourceFingerprint: "a".repeat(64),
+                narration: "narration.wav",
+                scenes: Array.from(
+                  { length: 6 },
+                  (_, index) => ({
+                    image: `scene-${index}.png`,
+                    durationSeconds: 20,
+                  })
+                ),
+              };
+
+            assert.deepEqual(
+              validateDocumentaryRenderManifest(
+                manifest
+              ),
+              []
+            );
+
+            assert.notEqual(
+              validateDocumentaryRenderManifest({
+                ...manifest,
+                narration: "../narration.wav",
+              }).length,
+              0
+            );
+
+            assert.notEqual(
+              validateDocumentaryRenderManifest({
+                ...manifest,
+                scenes: manifest.scenes.slice(0, 5),
+              }).length,
+              0
+            );
+
+            const production:
+              DocumentaryRenderPackage = {
+                identity: {
+                  season: 2020,
+                  action: "produce-documentary",
+                  inputRevision: "revision-v1",
+                },
+                manifest,
+                assets: [
+                  manifest.narration,
+                  ...manifest.scenes.map(
+                    scene => scene.image
+                  ),
+                ].map(filename => ({
+                  filename,
+                  sha256: "b".repeat(64),
+                  sizeBytes: 1024,
+                })),
+                approvedAwardRevision: "awards-v1",
+                archiveRevision: "archive-v1",
+                factualReviewPassed: true,
+                assetRightsVerified: true,
+                narrationVerified: true,
+              };
+
+            const prepared =
+              prepareDocumentaryRenderPackage(
+                production
+              );
+
+            assert.equal(
+              prepared.readyForRendering,
+              true
+            );
+
+            assert.equal(
+              prepared.packageFingerprint,
+              prepareDocumentaryRenderPackage({
+                ...production,
+                assets: [...production.assets].reverse(),
+              }).packageFingerprint
+            );
+
+            assert.notEqual(
+              prepared.packageFingerprint,
+              prepareDocumentaryRenderPackage({
+                ...production,
+                archiveRevision: "archive-v2",
+              }).packageFingerprint
+            );
+
+            assert.equal(
+              prepareDocumentaryRenderPackage({
+                ...production,
+                assets: production.assets.slice(1),
+              }).readyForRendering,
+              false
+            );
+
+            assert.equal(
+              prepareDocumentaryRenderPackage({
+                ...production,
+                assetRightsVerified: false,
+              }).readyForRendering,
+              false
+            );
+
+            assert.equal(
+              prepareDocumentaryRenderPackage({
+                ...production,
+                factualReviewPassed: false,
+              }).readyForRendering,
+              false
+            );
+
+            console.log(
+              "PASS: Verified 120-second production package."
+            );
+
+            const worker =
+              await runDocumentaryRenderWorker({
+                package: production,
+                claim: {
+                  executionKey:
+                    historicalFinaleExecutionKey(
+                      production.identity
+                    ),
+                  ownerToken:
+                    "00000000-0000-4000-8000-000000000001",
+                  identity: production.identity,
+                },
+                manifestPath: "/nonexistent/manifest.json",
+                outputPath: "/nonexistent/video.mp4",
+              });
+
+            assert.equal(worker.status, "blocked");
+            assert.equal(
+              worker.renderingPerformed,
+              false
+            );
+            assert.equal(worker.published, false);
+            assert.equal(worker.amountSpentCents, 0);
+
+            console.log(
+              "PASS: Unauthorized worker performs no rendering."
+            );
+
+            const technical = {
+              season: 2020,
+              revision: 1,
+              sourceFingerprint: "a".repeat(64),
+              videoFingerprint: "c".repeat(64),
+              durationSeconds: 120,
+              width: 1920,
+              height: 1080,
+              fps: 30,
+              audioPresent: true,
+              videoPresent: true,
+              inspectedAt: "2026-12-14T17:00:00Z",
+            };
+
+            const reviewInput = {
+              technical,
+              independentFactualReviewPassed: true,
+              independentTechnicalReviewPassed: true,
+              privateStorageVerified: true,
+              storedVideoFingerprint: "c".repeat(64),
+              approval: null,
+              authenticatedCommissionerId:
+                "test-commissioner",
+              publicationAuthorized: true,
+              now: Date.parse(
+                "2026-12-14T19:00:00Z"
+              ),
+            };
+
+            const review =
+              prepareDocumentaryFinalReview(
+                reviewInput
+              );
+
+            assert.equal(review.reviewReady, true);
+            assert.equal(
+              review.publicationReady,
+              false
+            );
+
+            assert.equal(
+              review.separateScriptApprovalRequired,
+              false
+            );
+
+            const approval = {
+              identity: {
+                season: 2020,
+                revision: 1,
+                sourceFingerprint: "a".repeat(64),
+                videoFingerprint: "c".repeat(64),
+              },
+              commissionerId: "test-commissioner",
+              approvedAt: "2026-12-14T18:00:00Z",
+            };
+
+            const approved =
+              prepareDocumentaryFinalReview({
+                ...reviewInput,
+                approval,
+              });
+
+            assert.equal(
+              approved.publicationReady,
+              true
+            );
+
+            assert.equal(
+              approved.automaticPublicationEnabled,
+              false
+            );
+
+            assert.equal(
+              prepareDocumentaryFinalReview({
+                ...reviewInput,
+                approval,
+                storedVideoFingerprint:
+                  "d".repeat(64),
+              }).publicationReady,
+              false
+            );
+
+            assert.equal(
+              prepareDocumentaryFinalReview({
+                ...reviewInput,
+                approval,
+                independentFactualReviewPassed:
+                  false,
+              }).publicationReady,
+              false
+            );
+
+            assert.equal(
+              prepareDocumentaryFinalReview({
+                ...reviewInput,
+                approval,
+                publicationAuthorized: false,
+              }).publicationReady,
+              false
+            );
+
+            assert.equal(
+              prepareDocumentaryFinalReview({
+                ...reviewInput,
+                approval,
+                technical: {
+                  ...technical,
+                  durationSeconds: 90,
+                },
+              }).publicationReady,
+              false
+            );
+
+            console.log(
+              "PASS: Final video approval and exact asset verification."
+            );
+
+            console.log(
+              "All documentary integration tests passed."
+            );
+
+            console.log("Production videos rendered: 0");
+            console.log("Paid requests: 0");
+            console.log("Published videos: 0");
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          trap 'rm -f documentary-render-ci.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            documentary-render-ci.ts
+
+      - name: Verify production build
+        run: npm run build
