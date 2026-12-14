@@ -1,3 +1,4 @@
+
 import "server-only";
 
 import {
@@ -12,13 +13,57 @@ import {
   verifyBltiSeasonSnapshot,
 } from "./blti-annual-season-policy";
 
+import type {
+  HubValuationEvidence,
+} from "./blti-hub-valuation-integration";
+
+type SnapshotPlayer =
+  HubValuationEvidence["players"][number];
+
+function isSnapshotPlayer(
+  value: unknown
+): value is SnapshotPlayer {
+  if (
+    !value ||
+    typeof value !== "object"
+  ) {
+    return false;
+  }
+
+  const player =
+    value as Record<string, unknown>;
+
+  return (
+    typeof player.id === "string" &&
+    player.id.trim().length > 0 &&
+    typeof player.position === "string" &&
+    [
+      "QB",
+      "RB",
+      "WR",
+      "TE",
+      "K",
+      "DEF",
+    ].includes(player.position) &&
+    (
+      player.grade === null ||
+      (
+        typeof player.grade === "number" &&
+        Number.isFinite(player.grade) &&
+        player.grade >= 0 &&
+        player.grade <= 99.9
+      )
+    )
+  );
+}
+
 export async function readBltiValuationSnapshot() {
   const unavailable = (
     reason: string
   ) => ({
     status: "unavailable" as const,
     reason,
-    players: [],
+    players: [] as SnapshotPlayer[],
     officialRulingsEnabled: false,
   });
 
@@ -116,10 +161,38 @@ export async function readBltiValuationSnapshot() {
       );
     }
 
+    const storedPlayers =
+      validation.payload.players;
+
+    if (
+      !Array.isArray(storedPlayers) ||
+      !storedPlayers.every(isSnapshotPlayer)
+    ) {
+      return unavailable(
+        "Stored player valuation records are invalid."
+      );
+    }
+
+    const players: SnapshotPlayer[] =
+      storedPlayers;
+
     return {
       ...validation.payload,
 
       status: "experimental" as const,
+
+      season: validation.season,
+
+      throughWeek: validation.throughWeek,
+
+      calculatedAt: validation.calculatedAt,
+
+      playerCount: validation.playerCount,
+
+      valuedPlayerCount:
+        validation.valuedPlayerCount,
+
+      players,
 
       ageHours: validation.ageHours,
 
