@@ -1,3 +1,4 @@
+
 name: Historical System Final Integration Test
 
 "on":
@@ -72,7 +73,7 @@ jobs:
         run: |
           set -o pipefail
 
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/run-league-tests.ts \
             2>&1 | tee historical-test-artifacts/league-accuracy.log
 
@@ -80,7 +81,7 @@ jobs:
         run: |
           set -o pipefail
 
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/test-season-award-statistics.ts \
             2>&1 | tee historical-test-artifacts/annual-awards.log
 
@@ -88,7 +89,7 @@ jobs:
         run: |
           set -o pipefail
 
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/test-season-superlatives.ts \
             2>&1 | tee historical-test-artifacts/superlatives.log
 
@@ -96,7 +97,7 @@ jobs:
         run: |
           set -o pipefail
 
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/test-weekly-trophy-collection.ts \
             2>&1 | tee historical-test-artifacts/weekly-trophies.log
 
@@ -104,7 +105,7 @@ jobs:
         run: |
           set -o pipefail
 
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/test-season-archive-preparation.ts \
             2>&1 | tee historical-test-artifacts/archive-preparation.log
 
@@ -112,7 +113,7 @@ jobs:
         run: |
           set -o pipefail
 
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/test-postseason-processing.ts \
             2>&1 | tee historical-test-artifacts/postseason.log
 
@@ -120,7 +121,7 @@ jobs:
         run: |
           set -o pipefail
 
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/test-historical-system-integration.ts \
             2>&1 | tee historical-test-artifacts/final-integration.log
 
@@ -509,7 +510,7 @@ jobs:
         run: |
           set -o pipefail
 
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/test-season-archive-integration.ts \
             2>&1 | tee historical-database-artifacts/archive-round-trip.log
 

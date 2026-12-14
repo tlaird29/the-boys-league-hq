@@ -1,3 +1,4 @@
+
 name: Postseason Processing Test
 
 "on":
@@ -80,22 +81,22 @@ jobs:
 
       - name: Verify league accuracy
         run: |
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/run-league-tests.ts
 
       - name: Verify annual award calculations
         run: |
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/test-season-award-statistics.ts
 
       - name: Verify season superlatives
         run: |
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/test-season-superlatives.ts
 
       - name: Verify weekly trophy collection
         run: |
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/test-weekly-trophy-collection.ts
 
       - name: Verify postseason processing and rollover
@@ -104,7 +105,7 @@ jobs:
 
           set -o pipefail
 
-          npx --yes tsx@4.19.3 \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 \
             scripts/test-postseason-processing.ts \
             | tee postseason-test-artifacts/postseason-results.log
 

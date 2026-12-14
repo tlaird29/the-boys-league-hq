@@ -1,3 +1,4 @@
+
 name: Documentary Final Integration Test
 
 "on":
@@ -114,7 +115,7 @@ jobs:
           do
             name="$(basename "$script" .ts)"
 
-            npx --yes tsx@4.19.3 "$script" \
+            NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 "$script" \
               2>&1 | tee "documentary-final-artifacts/$name.log"
           done
 
@@ -440,7 +441,7 @@ jobs:
           console.log("Production spending: $0.00");
           TS
 
-          npx --yes tsx@4.19.3 documentary-final-ci.ts \
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 documentary-final-ci.ts \
             2>&1 | tee documentary-final-artifacts/integration.log
 
           rm documentary-final-ci.ts
