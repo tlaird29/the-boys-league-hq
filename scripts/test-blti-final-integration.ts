@@ -1,3 +1,4 @@
+
 import assert from "node:assert/strict";
 
 import { readFileSync } from "node:fs";
@@ -327,16 +328,50 @@ async function main() {
       "utf8"
     );
 
+  const page =
+    readFileSync(
+      "app/trade-hub/page.tsx",
+      "utf8"
+    );
+
   check(
-    layout.includes('href="/trade-hub/sandbox"') &&
-    layout.includes('href="/trade-hub"'),
-    "Trade Hub navigation connects both evaluators"
+    layout.includes('href="/trade-hub"') &&
+    layout.includes("TRADE EVALUATOR"),
+    "Primary Trade Hub evaluator remains accessible"
   );
 
   check(
-    layout.includes("<BltiStatusPanel") &&
+    layout.includes("NFL PLAYER DATABASE"),
+    "Optional player research navigation retained"
+  );
+
+  check(
+    !layout.includes('href="/trade-hub/sandbox"') &&
+    !layout.includes("TEAM TRADE LAB"),
+    "Experimental evaluator excluded from member navigation"
+  );
+
+  check(
+    !layout.includes("<BltiStatusPanel") &&
+    !layout.includes("BLTI STATUS"),
+    "Technical diagnostics excluded from member layout"
+  );
+
+  check(
     layout.includes("{children}"),
-    "Existing dashboard and evaluator retained"
+    "Primary evaluator content retained"
+  );
+
+  check(
+    page.includes("/api/trade-hub/unified") &&
+    page.includes("UnifiedTeamSelector") &&
+    page.includes("UnifiedTradeResults"),
+    "Primary evaluator retains roster selection and trade results"
+  );
+
+  check(
+    page.includes("EVALUATE TRADE"),
+    "Trade evaluation remains on the primary page"
   );
 
   check(
