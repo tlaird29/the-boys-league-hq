@@ -1,0 +1,403 @@
+
+name: Production Release Verification
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/production-*.ts"
+      - "lib/final-production-audit.ts"
+      - "lib/yahoo-attribution-policy.ts"
+      - "lib/commissioner-maintenance-service.ts"
+      - ".github/workflows/production-release-verification.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  verify-production-release:
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 20
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify release evidence safeguards
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cat > production-release-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            validProductionEvidence,
+          } from "./lib/production-verification-evidence";
+
+          import type {
+            ProductionVerificationEvidence,
+          } from "./lib/production-verification-evidence";
+
+          import {
+            getReleaseRequirements,
+            evaluateProductionRelease,
+          } from "./lib/production-release-verification";
+
+          import {
+            getProductionReleaseReport,
+          } from "./lib/production-release-report";
+
+          const releaseSha =
+            "a".repeat(40);
+
+          const now = new Date(
+            "2026-12-14T18:00:00Z"
+          );
+
+          const requirements =
+            getReleaseRequirements();
+
+          assert.equal(
+            requirements.length,
+            56
+          );
+
+          assert.equal(
+            new Set(
+              requirements.map(
+                requirement => requirement.id
+              )
+            ).size,
+            requirements.length
+          );
+
+          const evidence:
+            ProductionVerificationEvidence = {
+              requirementId:
+                "yahoo-approval",
+
+              releaseSha,
+
+              kind:
+                "authorization",
+
+              reference:
+                "synthetic-verification-reference",
+
+              verifiedBy:
+                "synthetic-reviewer",
+
+              verifiedAt:
+                "2026-12-14T17:00:00Z",
+
+              passed: true,
+            };
+
+          assert.equal(
+            validProductionEvidence(
+              evidence,
+              releaseSha,
+              now
+            ),
+            true
+          );
+
+          const empty =
+            evaluateProductionRelease({
+              releaseSha,
+              evidence: [],
+              now,
+            });
+
+          assert.equal(
+            empty.evidencePresent,
+            0
+          );
+
+          assert.equal(
+            empty.pendingEvidence,
+            requirements.length
+          );
+
+          assert.equal(
+            empty.productionActivationAllowed,
+            false
+          );
+
+          const accepted =
+            evaluateProductionRelease({
+              releaseSha,
+              evidence: [evidence],
+              now,
+            });
+
+          assert.equal(
+            accepted.evidencePresent,
+            1
+          );
+
+          assert.equal(
+            accepted.evidenceIndependentlyVerified,
+            false
+          );
+
+          const wrongRelease =
+            evaluateProductionRelease({
+              releaseSha:
+                "b".repeat(40),
+
+              evidence: [evidence],
+              now,
+            });
+
+          assert.equal(
+            wrongRelease.evidencePresent,
+            0
+          );
+
+          const duplicate =
+            evaluateProductionRelease({
+              releaseSha,
+
+              evidence: [
+                evidence,
+                evidence,
+              ],
+
+              now,
+            });
+
+          assert.equal(
+            duplicate.evidencePresent,
+            0
+          );
+
+          const wrongKind =
+            evaluateProductionRelease({
+              releaseSha,
+
+              evidence: [{
+                ...evidence,
+                kind: "browser",
+              }],
+
+              now,
+            });
+
+          assert.equal(
+            wrongKind.evidencePresent,
+            0
+          );
+
+          const future =
+            evaluateProductionRelease({
+              releaseSha,
+
+              evidence: [{
+                ...evidence,
+
+                verifiedAt:
+                  "2026-12-15T18:00:00Z",
+              }],
+
+              now,
+            });
+
+          assert.equal(
+            future.evidencePresent,
+            0
+          );
+
+          const unknown =
+            evaluateProductionRelease({
+              releaseSha,
+
+              evidence: [{
+                ...evidence,
+
+                requirementId:
+                  "unknown-requirement",
+              }],
+
+              now,
+            });
+
+          assert.equal(
+            unknown.status,
+            "blocked"
+          );
+
+          const completeEvidence =
+            requirements.map(
+              requirement => ({
+                ...evidence,
+
+                requirementId:
+                  requirement.id,
+
+                kind:
+                  requirement.kind,
+              })
+            );
+
+          const complete =
+            evaluateProductionRelease({
+              releaseSha,
+
+              evidence:
+                completeEvidence,
+
+              now,
+            });
+
+          assert.equal(
+            complete.evidenceCoveragePercent,
+            100
+          );
+
+          assert.equal(
+            complete.productionActivationAllowed,
+            false
+          );
+
+          assert.equal(
+            complete.fullProductionReady,
+            false
+          );
+
+          process.env.VERCEL_GIT_COMMIT_SHA =
+            releaseSha;
+
+          const report =
+            getProductionReleaseReport(now);
+
+          assert.equal(
+            report.originalAuditRequirements,
+            49
+          );
+
+          assert.equal(
+            report.expandedAuditRequirements,
+            56
+          );
+
+          assert.equal(
+            report.releaseIdentityVerified,
+            true
+          );
+
+          assert.equal(
+            report.yahooAttribution
+              .officialLogoConfigured,
+            true
+          );
+
+          assert.equal(
+            report.yahooAttribution
+              .productionComplianceVerified,
+            false
+          );
+
+          assert.equal(
+            report.commissionerMaintenance
+              .routineCommissionerResponsibilityCount,
+            3
+          );
+
+          assert.equal(
+            report.fullProductionReady,
+            false
+          );
+
+          assert.equal(
+            report.automaticSpendingAllowed,
+            false
+          );
+
+          console.log(
+            "PASS: 56 release verification requirements."
+          );
+
+          console.log(
+            "PASS: Exact release evidence binding."
+          );
+
+          console.log(
+            "PASS: Duplicate and invalid evidence rejected."
+          );
+
+          console.log(
+            "PASS: Synthetic evidence cannot activate production."
+          );
+
+          console.log(
+            "PASS: Yahoo attribution status included."
+          );
+
+          console.log(
+            "PASS: Commissioner maintenance status included."
+          );
+
+          console.log(
+            "PASS: Production safeguards preserved."
+          );
+          TS
+
+          trap 'rm -f production-release-ci.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            production-release-ci.ts
+
+      - name: Verify production website build
+        run: npm run build
+
+      - name: Publish release verification summary
+        if: success()
+        run: |
+          {
+            echo "# Production Release Verification"
+            echo ""
+            echo "- Original audit: 49 requirements."
+            echo "- Expanded audit: 56 requirements."
+            echo "- Exact release evidence binding."
+            echo "- Yahoo attribution status."
+            echo "- Commissioner maintenance status."
+            echo "- Synthetic evidence safeguards."
+            echo ""
+            echo "Development verification passed."
+            echo "Production activation remains blocked."
+          } >> "$GITHUB_STEP_SUMMARY"
