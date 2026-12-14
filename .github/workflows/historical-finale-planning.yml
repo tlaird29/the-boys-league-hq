@@ -1,0 +1,462 @@
+
+name: Historical Finale Planning
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/historical-finale-*.ts"
+      - "lib/historical-access-policy.ts"
+      - "lib/annual-*.ts"
+      - "lib/newsletter-forward-only.ts"
+      - ".github/workflows/historical-finale-planning.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: historical-finale-planning-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  historical-finale-planning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://ci-placeholder.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify historical season finale planning
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cat > historical-finale-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            HISTORICAL_FINALE_POLICY,
+            historicalFinaleSeasons,
+          } from "./lib/historical-finale-policy";
+
+          import {
+            emptyHistoricalFinaleEvidence,
+            evaluateHistoricalFinaleProgress,
+            type HistoricalFinaleEvidence,
+          } from "./lib/historical-finale-progress";
+
+          import {
+            buildHistoricalFinaleQueue,
+          } from "./lib/historical-finale-queue";
+
+          import {
+            getHistoricalFinalePlanningStatus,
+            planAuthorizedHistoricalFinales,
+          } from "./lib/historical-finale-planning-service";
+
+          import {
+            NEWSLETTER_FORWARD_ONLY_POLICY,
+          } from "./lib/newsletter-forward-only";
+
+          assert.deepEqual(
+            historicalFinaleSeasons(2026),
+            [
+              2020,
+              2021,
+              2022,
+              2023,
+              2024,
+              2025,
+              2026,
+            ]
+          );
+
+          assert.deepEqual(
+            historicalFinaleSeasons(2019),
+            []
+          );
+
+          const completed = (
+            season: number
+          ): HistoricalFinaleEvidence => ({
+            ...emptyHistoricalFinaleEvidence(season),
+            seasonComplete: true,
+            historicalCoverageVerified: true,
+          });
+
+          const evidence = [
+            completed(2025),
+            completed(2023),
+            completed(2020),
+            completed(2021),
+            completed(2024),
+            completed(2022),
+            emptyHistoricalFinaleEvidence(2026),
+          ];
+
+          const initial = buildHistoricalFinaleQueue({
+            currentSeason: 2026,
+            evidence,
+          });
+
+          assert.equal(initial.totalSeasons, 7);
+          assert.equal(initial.nextAction?.season, 2020);
+
+          assert.equal(
+            initial.nextAction?.action,
+            "generate-awards"
+          );
+
+          assert.equal(
+            initial.entries[6].stage,
+            "awaiting-season-completion"
+          );
+
+          assert.equal(
+            initial.historicalNewsletterJobs,
+            0
+          );
+
+          console.log(
+            "PASS: Historical seasons ordered oldest first."
+          );
+
+          const base = completed(2020);
+
+          const draft = {
+            ...base,
+            awardRevision: "award-v1",
+          };
+
+          assert.equal(
+            evaluateHistoricalFinaleProgress(draft),
+            "awaiting-award-approval"
+          );
+
+          const approved = {
+            ...draft,
+            approvedAwardRevision: "award-v1",
+          };
+
+          assert.equal(
+            evaluateHistoricalFinaleProgress(approved),
+            "awaiting-award-publication"
+          );
+
+          const published = {
+            ...approved,
+            publishedAwardRevision: "award-v1",
+          };
+
+          assert.equal(
+            evaluateHistoricalFinaleProgress(published),
+            "awaiting-archive"
+          );
+
+          const archived = {
+            ...published,
+            archiveAwardRevision: "award-v1",
+            archiveVerified: true,
+          };
+
+          assert.equal(
+            evaluateHistoricalFinaleProgress(archived),
+            "awaiting-documentary-production"
+          );
+
+          const rendered = {
+            ...archived,
+            documentaryRevision: "video-v1",
+            documentaryAwardRevision: "award-v1",
+            documentaryAssetHash: "a".repeat(64),
+            documentaryAssetVerified: true,
+          };
+
+          assert.equal(
+            evaluateHistoricalFinaleProgress(rendered),
+            "awaiting-documentary-approval"
+          );
+
+          const videoApproved = {
+            ...rendered,
+            approvedDocumentaryRevision: "video-v1",
+            approvedDocumentaryAssetHash:
+              "a".repeat(64),
+          };
+
+          assert.equal(
+            evaluateHistoricalFinaleProgress(
+              videoApproved
+            ),
+            "awaiting-documentary-publication"
+          );
+
+          const finished = {
+            ...videoApproved,
+            publishedDocumentaryRevision: "video-v1",
+            publishedDocumentaryAssetHash:
+              "a".repeat(64),
+          };
+
+          assert.equal(
+            evaluateHistoricalFinaleProgress(finished),
+            "complete"
+          );
+
+          console.log(
+            "PASS: Awards, archive and final video approval sequence."
+          );
+
+          assert.equal(
+            evaluateHistoricalFinaleProgress({
+              ...finished,
+              awardRevision: "award-v2",
+            }),
+            "awaiting-award-approval"
+          );
+
+          assert.equal(
+            evaluateHistoricalFinaleProgress({
+              ...finished,
+              documentaryAwardRevision: "award-v0",
+            }),
+            "awaiting-documentary-production"
+          );
+
+          assert.equal(
+            evaluateHistoricalFinaleProgress({
+              ...finished,
+              documentaryAssetHash: "b".repeat(64),
+            }),
+            "awaiting-documentary-approval"
+          );
+
+          assert.equal(
+            evaluateHistoricalFinaleProgress({
+              ...finished,
+              documentaryAssetHash: "invalid",
+            }),
+            "awaiting-documentary-production"
+          );
+
+          console.log(
+            "PASS: Stale award and video approvals rejected."
+          );
+
+          const resumed = buildHistoricalFinaleQueue({
+            currentSeason: 2026,
+            evidence: [
+              finished,
+              ...evidence.filter(
+                row => row.season !== 2020
+              ),
+            ],
+          });
+
+          assert.equal(resumed.completedSeasons, 1);
+          assert.equal(resumed.nextAction?.season, 2021);
+
+          const duplicates =
+            buildHistoricalFinaleQueue({
+              currentSeason: 2026,
+              evidence: [
+                completed(2020),
+                completed(2020),
+              ],
+            });
+
+          assert.equal(duplicates.status, "blocked");
+          assert.equal(duplicates.nextAction, null);
+
+          const waitingApproval =
+            buildHistoricalFinaleQueue({
+              currentSeason: 2026,
+              evidence: [
+                draft,
+                completed(2021),
+              ],
+            });
+
+          assert.equal(
+            waitingApproval.pendingApprovals[0].season,
+            2020
+          );
+
+          assert.equal(
+            waitingApproval.nextAction?.season,
+            2021
+          );
+
+          console.log(
+            "PASS: Completed seasons skipped and approvals isolated."
+          );
+
+          const busy =
+            buildHistoricalFinaleQueue({
+              currentSeason: 2026,
+              evidence: [
+                {
+                  ...archived,
+                  documentaryProductionInProgress: true,
+                },
+                {
+                  ...archived,
+                  season: 2021,
+                },
+              ],
+            });
+
+          assert.equal(busy.activeDocumentaries, 1);
+          assert.equal(busy.nextAction, null);
+
+          const excessive =
+            buildHistoricalFinaleQueue({
+              currentSeason: 2026,
+              evidence: [
+                {
+                  ...archived,
+                  documentaryProductionInProgress: true,
+                },
+                {
+                  ...archived,
+                  season: 2021,
+                  documentaryProductionInProgress: true,
+                },
+              ],
+            });
+
+          assert.equal(excessive.status, "blocked");
+          assert.equal(excessive.nextAction, null);
+
+          console.log(
+            "PASS: Documentary concurrency restrictions."
+          );
+
+          assert.equal(
+            HISTORICAL_FINALE_POLICY
+              .generateHistoricalNewsletters,
+            false
+          );
+
+          assert.equal(
+            NEWSLETTER_FORWARD_ONLY_POLICY
+              .historicalBackfillEnabled,
+            false
+          );
+
+          assert.equal(
+            HISTORICAL_FINALE_POLICY
+              .generateAnnualAwards,
+            true
+          );
+
+          assert.equal(
+            HISTORICAL_FINALE_POLICY
+              .generateSeasonArchives,
+            true
+          );
+
+          assert.equal(
+            HISTORICAL_FINALE_POLICY
+              .generateSeasonDocumentaries,
+            true
+          );
+
+          const status =
+            getHistoricalFinalePlanningStatus();
+
+          assert.equal(
+            status.productionExecutionEnabled,
+            false
+          );
+
+          const authorized =
+            planAuthorizedHistoricalFinales({
+              currentSeason: 2026,
+              evidence,
+            });
+
+          assert.equal(
+            authorized.status,
+            "authorization-required"
+          );
+
+          assert.equal(authorized.nextAction, null);
+          assert.equal(authorized.databaseWrites, 0);
+          assert.equal(authorized.yahooRequests, 0);
+          assert.equal(authorized.aiRequests, 0);
+          assert.equal(authorized.renderingRequests, 0);
+          assert.equal(authorized.emailsSent, 0);
+          assert.equal(authorized.amountSpentCents, 0);
+
+          console.log(
+            "PASS: Authorization and spending restrictions."
+          );
+
+          console.log(
+            "PASS: Historical recap processing remains independent of newsletters."
+          );
+
+          console.log(
+            "All historical finale planning tests passed."
+          );
+          TS
+
+          trap 'rm -f historical-finale-ci.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            historical-finale-ci.ts
+
+      - name: Verify production build
+        run: npm run build
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# Historical Finale Planning"
+            echo ""
+            echo "- Historical seasons ordered chronologically."
+            echo "- Incomplete seasons excluded from execution."
+            echo "- Completed editions skipped."
+            echo "- Duplicate season evidence rejected."
+            echo "- Award and video revision tracking verified."
+            echo "- Commissioner approval requirements preserved."
+            echo "- Documentary concurrency restrictions verified."
+            echo "- Historical newsletters excluded."
+            echo "- Production execution remains disabled."
+            echo "- No paid requests or database writes performed."
+          } >> "$GITHUB_STEP_SUMMARY"
