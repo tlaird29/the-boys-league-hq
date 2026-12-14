@@ -1,160 +1,94 @@
+
 import type { ReactNode } from "react";
-
 import Link from "next/link";
-
-import BltiStatusPanel
-  from "../components/blti-status-panel";
 
 export default function TradeHubLayout({
   children,
 }: {
   children: ReactNode;
 }) {
-  const linkStyle = {
-    color: "#fffdf6",
-    fontWeight: 800,
-    textDecoration: "underline",
-  } as const;
-
   return (
-    <>
-      <nav
-        aria-label="Trade Hub navigation"
+    <div>
+      <section
         style={{
-          maxWidth: 1100,
-          margin: "18px auto 0",
-          padding: "0 18px",
+          margin: "24px 24px 0",
+          border: "1px solid #c9c9bb",
+          background: "#f6f4e9",
+          fontFamily: "Arial, sans-serif",
         }}
       >
-        <div
+        <nav
+          aria-label="Trade Hub navigation"
           style={{
-            background: "#243026",
-            color: "#fffdf6",
             display: "flex",
             justifyContent: "space-between",
             alignItems: "center",
             flexWrap: "wrap",
-            gap: 12,
-            padding: "12px 16px",
-            fontSize: 12,
+            gap: 16,
+            padding: "16px 22px",
+            background: "#243026",
+            color: "#ffffff",
+            fontWeight: 800,
+            fontSize: 16,
           }}
         >
-          <strong style={{ letterSpacing: 1 }}>
-            THE TRADE HUB
-            {" · "}
-            BLTI
-          </strong>
+          <span
+            style={{
+              letterSpacing: 1,
+            }}
+          >
+            THE TRADE HUB · BLTI
+          </span>
 
           <div
             style={{
               display: "flex",
               flexWrap: "wrap",
               alignItems: "center",
-              gap: 18,
+              gap: 24,
             }}
           >
             <Link
               href="/trade-hub"
-              style={linkStyle}
+              style={{
+                color: "#ffffff",
+                textDecoration: "underline",
+              }}
             >
               TRADE EVALUATOR
             </Link>
 
             <Link
-              href="/trade-hub/players"
-              style={linkStyle}
+              href="/trade-hub#player-database"
+              style={{
+                color: "#ffffff",
+                textDecoration: "underline",
+              }}
             >
               NFL PLAYER DATABASE
             </Link>
-
-            <Link
-              href="/trade-hub/teams"
-              style={linkStyle}
-            >
-              TEAM TRADE LAB
-            </Link>
-
-            <a
-              href="#blti-dashboard"
-              style={linkStyle}
-            >
-              BLTI STATUS ↓
-            </a>
           </div>
-        </div>
+        </nav>
 
         <div
           style={{
-            background: "#f8f5eb",
-            border: "1px solid #c9c6ba",
-            padding: "12px 16px",
-            fontSize: 12,
-            lineHeight: 1.6,
-            color: "#253027",
+            padding: "16px 22px",
+            color: "#243026",
+            fontSize: 16,
+            lineHeight: 1.65,
           }}
         >
-          <strong>PRE-PRODUCTION MODE:</strong>
-          {" "}
-          Official trade rulings remain disabled.
-          The primary team evaluator requires verified
-          current-season valuations and league
-          roster information. The standalone NFL
-          player database and experimental Team
-          Trade Lab do not require Yahoo connectivity.
-          Team Trade Lab rosters are manually assigned
-          and are not verified league rosters.
+          <strong>PRE-PRODUCTION MODE:</strong>{" "}
+          Official trade rulings remain disabled
+          until verified current-season valuations
+          and league rosters are available.
+          All trade evaluation tools will be
+          available directly on the Trade
+          Evaluator page.
         </div>
-      </nav>
+      </section>
 
-      <div id="trade-evaluator">
-        {children}
-      </div>
-
-      <div
-        id="blti-dashboard"
-        style={{
-          maxWidth: 1100,
-          margin: "0 auto",
-          padding: "0 18px 60px",
-          scrollMarginTop: 24,
-        }}
-      >
-        <BltiStatusPanel />
-
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "center",
-            flexWrap: "wrap",
-            gap: 20,
-            marginTop: 20,
-            fontSize: 12,
-          }}
-        >
-          <Link
-            href="/trade-hub#trade-evaluator"
-            style={{
-              color: "#253027",
-              fontWeight: 800,
-              textDecoration: "underline",
-            }}
-          >
-            ↑ RETURN TO TRADE EVALUATOR
-          </Link>
-
-          <Link
-            href="/trade-hub/sandbox"
-            style={{
-              color: "#706b60",
-              fontSize: 11,
-              textDecoration: "underline",
-            }}
-          >
-            Development test sandbox
-            (fictional data)
-          </Link>
-        </div>
-      </div>
-    </>
+      {children}
+    </div>
   );
 }

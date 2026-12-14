@@ -1,0 +1,123 @@
+
+name: Trade Hub Member Navigation
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "app/trade-hub/**"
+      - "lib/blti-*.ts"
+      - ".github/workflows/trade-hub-member-navigation.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  verify-member-navigation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify member navigation
+        run: |
+          node <<'JS'
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+
+          const layout = fs.readFileSync(
+            "app/trade-hub/layout.tsx",
+            "utf8"
+          );
+
+          const page = fs.readFileSync(
+            "app/trade-hub/page.tsx",
+            "utf8"
+          );
+
+          assert.ok(
+            layout.includes("TRADE EVALUATOR")
+          );
+
+          assert.ok(
+            layout.includes("NFL PLAYER DATABASE")
+          );
+
+          assert.ok(
+            !layout.includes("TEAM TRADE LAB")
+          );
+
+          assert.ok(
+            !layout.includes("BLTI STATUS")
+          );
+
+          assert.ok(
+            layout.includes("PRE-PRODUCTION MODE")
+          );
+
+          assert.ok(
+            page.includes("UnifiedTeamSelector")
+          );
+
+          assert.ok(
+            page.includes("UnifiedTradeResults")
+          );
+
+          assert.ok(
+            page.includes("EVALUATE TRADE")
+          );
+
+          assert.ok(
+            page.includes("SAVED TRADE ASSESSMENTS")
+          );
+
+          assert.ok(
+            page.includes("/api/trade-hub/unified")
+          );
+
+          console.log(
+            "PASS: Member navigation simplified."
+          );
+
+          console.log(
+            "PASS: Existing trade evaluation retained."
+          );
+
+          console.log(
+            "PASS: Production restrictions retained."
+          );
+          JS
+
+      - name: Verify production build
+        run: npm run build
