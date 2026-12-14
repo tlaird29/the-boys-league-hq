@@ -1,0 +1,365 @@
+
+name: BLTI Current Season Integration
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - ".github/workflows/blti-current-integration.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  verify-current-season:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEXT_PUBLIC_SUPABASE_URL: "https://blti-ci.invalid"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify current-season trade integration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cat > blti-current-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            validateCurrentBltiCatalog,
+          } from "./lib/blti-current-catalog-validation";
+
+          import {
+            prepareCurrentBltiHub,
+            evaluateCurrentBltiHubTrade,
+          } from "./lib/blti-current-hub-adapter";
+
+          import {
+            evaluateStandalonePackage,
+          } from "./lib/blti-standalone-package";
+
+          import type {
+            ProprietaryCatalog,
+          } from "./lib/blti-proprietary-catalog";
+
+          const now = Date.parse(
+            "2027-09-15T16:00:00Z"
+          );
+
+          const calculatedAt =
+            new Date(now).toISOString();
+
+          const positions = [
+            "QB", "RB", "WR", "TE", "DEF", "K",
+          ];
+
+          const players = Array.from(
+            { length: 60 },
+            (_, index) => ({
+              id: `player-${index}`,
+              name: `Synthetic Player ${index}`,
+              season: 2027,
+              position: positions[index % 6],
+              grade: 80 - index / 10,
+            })
+          );
+
+          const catalog = {
+            season: 2027,
+            calculatedAt,
+            players,
+            eligiblePlayerCount: 60,
+            valuedPlayerCount: 60,
+            unresolvedPlayerCount: 0,
+            excludedPlayerCount: 0,
+            officialRulingsEnabled: false,
+          } as unknown as ProprietaryCatalog;
+
+          const rosters = Array.from(
+            { length: 10 },
+            (_, index) => ({
+              teamId: `team-${index}`,
+              season: 2027,
+              ownershipVerified: true,
+              retrievedAt: calculatedAt,
+              playerIds: Array.from(
+                { length: 6 },
+                (_, slot) =>
+                  `player-${index * 6 + slot}`
+              ),
+            })
+          );
+
+          assert.equal(
+            validateCurrentBltiCatalog(
+              catalog,
+              2027,
+              now
+            ).valid,
+            true
+          );
+
+          assert.equal(
+            validateCurrentBltiCatalog(
+              catalog,
+              2026,
+              now
+            ).valid,
+            false
+          );
+
+          assert.equal(
+            validateCurrentBltiCatalog(
+              catalog,
+              2027,
+              now + 49 * 3600000
+            ).valid,
+            false
+          );
+
+          const input = {
+            catalog,
+            rosters,
+            expectedSeason: 2027,
+            publicationAuthorized: true,
+            now,
+          };
+
+          const blocked =
+            prepareCurrentBltiHub({
+              ...input,
+              publicationAuthorized: false,
+            });
+
+          assert.equal(
+            blocked.status,
+            "unavailable"
+          );
+
+          const hub =
+            prepareCurrentBltiHub(input);
+
+          assert.equal(
+            hub.status,
+            "ready"
+          );
+
+          assert.equal(
+            hub.teams.length,
+            10
+          );
+
+          assert.equal(
+            hub.teams[0].players.length,
+            6
+          );
+
+          assert.ok(hub.snapshotId);
+
+          const request = {
+            snapshotId: hub.snapshotId!,
+            teamA: "team-0",
+            teamB: "team-1",
+            sideA: ["player-0"],
+            sideB: ["player-6"],
+          };
+
+          const result =
+            evaluateCurrentBltiHubTrade(
+              input,
+              request
+            );
+
+          assert.equal(
+            result.status,
+            "calculated"
+          );
+
+          assert.equal(
+            result.assessment?.withinThreshold,
+            true
+          );
+
+          assert.equal(
+            result.assessment?.waiverAdditionValueA,
+            0
+          );
+
+          assert.equal(
+            result.assessment?.waiverAdditionValueB,
+            0
+          );
+
+          assert.equal(
+            result.officialRulingsEnabled,
+            false
+          );
+
+          const wrongOwner =
+            evaluateCurrentBltiHubTrade(
+              input,
+              {
+                ...request,
+                sideA: ["player-12"],
+              }
+            );
+
+          assert.equal(
+            wrongOwner.status,
+            "unavailable"
+          );
+
+          const stale =
+            evaluateCurrentBltiHubTrade(
+              input,
+              {
+                ...request,
+                snapshotId: "old-snapshot",
+              }
+            );
+
+          assert.equal(
+            stale.status,
+            "unavailable"
+          );
+
+          const conflictingRosters =
+            rosters.map(
+              (roster, index) =>
+                index === 1
+                  ? {
+                      ...roster,
+                      playerIds: [
+                        ...roster.playerIds,
+                        "player-0",
+                      ],
+                    }
+                  : roster
+            );
+
+          assert.equal(
+            prepareCurrentBltiHub({
+              ...input,
+              rosters: conflictingRosters,
+            }).status,
+            "unavailable"
+          );
+
+          const threshold =
+            evaluateStandalonePackage(
+              [{
+                id: "a",
+                name: "Synthetic A",
+                grade: 100,
+              }],
+              [{
+                id: "b",
+                name: "Synthetic B",
+                grade: 75,
+              }]
+            );
+
+          assert.equal(
+            threshold.assessment?.gap,
+            25
+          );
+
+          assert.equal(
+            threshold.assessment?.withinThreshold,
+            true
+          );
+
+          const aboveThreshold =
+            evaluateStandalonePackage(
+              [{
+                id: "a",
+                name: "Synthetic A",
+                grade: 100,
+              }],
+              [{
+                id: "b",
+                name: "Synthetic B",
+                grade: 74.9,
+              }]
+            );
+
+          assert.equal(
+            aboveThreshold.assessment?.withinThreshold,
+            false
+          );
+
+          console.log(
+            "PASS: Current-season catalog validation."
+          );
+
+          console.log(
+            "PASS: Previous-season grades rejected."
+          );
+
+          console.log(
+            "PASS: Verified roster-only player selection."
+          );
+
+          console.log(
+            "PASS: Proprietary package evaluation."
+          );
+
+          console.log(
+            "PASS: Exact 25-point threshold."
+          );
+
+          console.log(
+            "PASS: No waiver addition values."
+          );
+
+          console.log(
+            "PASS: Stale snapshot protection."
+          );
+
+          console.log(
+            "PASS: Unauthorized publication blocked."
+          );
+          TS
+
+          trap 'rm -f blti-current-ci.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            blti-current-ci.ts
+
+      - name: Verify production build
+        run: npm run build
