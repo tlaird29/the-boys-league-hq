@@ -60,6 +60,8 @@ jobs:
       - name: Test combined newsletter automation
         shell: bash
         run: |
+          set -euo pipefail
+
           cat > newsletter-weekly-fixture.ts <<'TS'
           import assert from "node:assert/strict";
 
@@ -68,6 +70,7 @@ jobs:
             newsletterDeliveryWindow,
             selectScheduledNewsletter,
             type ScheduledNewsletterCandidate,
+            type ScheduledNewsletterEligibility,
           } from "./lib/newsletter-scheduled-selection";
 
           import {
@@ -106,6 +109,22 @@ jobs:
             scoringFinal: true,
             articleValidated: true,
             deliveryStatus: "pending",
+          };
+
+          const eligibility: ScheduledNewsletterEligibility = {
+            activation: {
+              year: 2026,
+              week: 13,
+              activatedAt: "2026-12-07T18:00:00Z",
+            },
+            evidence: {
+              year: 2026,
+              week: 13,
+              scheduledEditionDate: "2026-12-09",
+              scoringFinal: true,
+              sourceVerified: true,
+              seasonActive: true,
+            },
           };
 
           async function main() {
@@ -157,7 +176,8 @@ jobs:
             assert.deepEqual(
               selectScheduledNewsletter(
                 [candidate],
-                winter
+                winter,
+                eligibility
               ),
               {
                 status: "ready",
@@ -168,7 +188,8 @@ jobs:
             assert.equal(
               selectScheduledNewsletter(
                 [],
-                winter
+                winter,
+                eligibility
               ).status,
               "no-candidate"
             );
@@ -176,7 +197,8 @@ jobs:
             assert.equal(
               selectScheduledNewsletter(
                 [candidate, candidate],
-                winter
+                winter,
+                eligibility
               ).status,
               "ambiguous"
             );
@@ -187,17 +209,112 @@ jobs:
 
             assert.equal(
               selectScheduledNewsletter(
+                [candidate],
+                winter
+              ).status,
+              "ineligible"
+            );
+
+            assert.equal(
+              selectScheduledNewsletter(
+                [candidate],
+                winter,
+                {
+                  ...eligibility,
+                  evidence: null,
+                }
+              ).status,
+              "ineligible"
+            );
+
+            assert.equal(
+              selectScheduledNewsletter(
+                [candidate],
+                winter,
+                {
+                  ...eligibility,
+                  activation: {
+                    year: 2026,
+                    week: 14,
+                    activatedAt:
+                      "2026-12-07T18:00:00Z",
+                  },
+                }
+              ).status,
+              "ineligible"
+            );
+
+            console.log(
+              "PASS: Missing evidence and preactivation editions rejected"
+            );
+
+            assert.equal(
+              selectScheduledNewsletter(
                 [{
                   ...candidate,
                   deliveryDate: "2026-12-02",
                 }],
-                winter
+                winter,
+                eligibility
               ).status,
               "no-candidate"
             );
 
+            for (const year of [
+              2020,
+              2021,
+              2022,
+              2023,
+              2024,
+              2025,
+            ]) {
+              assert.equal(
+                selectScheduledNewsletter(
+                  [{
+                    ...candidate,
+                    identity: {
+                      ...candidate.identity,
+                      year,
+                    },
+                  }],
+                  winter,
+                  eligibility
+                ).status,
+                "ineligible"
+              );
+            }
+
+            assert.equal(
+              selectScheduledNewsletter(
+                [{
+                  ...candidate,
+                  identity: {
+                    ...candidate.identity,
+                    week: 12,
+                  },
+                }],
+                winter,
+                eligibility
+              ).status,
+              "ineligible"
+            );
+
+            assert.equal(
+              selectScheduledNewsletter(
+                [{
+                  ...candidate,
+                  deliveryDate: "2026-12-16",
+                }],
+                new Date(
+                  "2026-12-16T16:00:00Z"
+                ),
+                eligibility
+              ).status,
+              "ineligible"
+            );
+
             console.log(
-              "PASS: Previous editions cannot be selected"
+              "PASS: Previous and missed editions cannot be selected"
             );
 
             for (const change of [
@@ -216,7 +333,8 @@ jobs:
                     ...candidate,
                     ...change,
                   }],
-                  winter
+                  winter,
+                  eligibility
                 ).status,
                 "ineligible"
               );
@@ -375,8 +493,18 @@ jobs:
               false
             );
 
+            assert.equal(
+              generation.historicalBackfillEnabled,
+              false
+            );
+
+            assert.equal(
+              generation.missedEditionBackfillEnabled,
+              false
+            );
+
             console.log(
-              "PASS: Generation authorization remains enforced"
+              "PASS: Generation authorization and forward-only safeguards remain enforced"
             );
 
             console.log(
