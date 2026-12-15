@@ -1,0 +1,307 @@
+
+name: BLTI Final Connected Integration
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "app/trade-hub/**"
+      - "app/api/trade-hub/**"
+      - ".github/workflows/blti-final-connected-test.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blti-final-connected-test
+  cancel-in-progress: true
+
+jobs:
+  verify-final-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+      BLTI_REFRESH_ENABLED: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify final connected BLTI
+        run: |
+          cat > .blti-final-connected-test.ts <<'EOF'
+          import assert from "node:assert/strict";
+
+          import {
+            readFileSync,
+          } from "node:fs";
+
+          import {
+            BLTI_COMBINED_VALUATION_POLICY,
+            combineBltiValuations,
+          } from "./lib/blti-combined-valuations";
+
+          import {
+            BLTI_PROPRIETARY_POLICY,
+          } from "./lib/blti-proprietary-policy";
+
+          import {
+            BLTI_FINAL_TRADE_POLICY,
+            calculateBltiPackageValue,
+          } from "./lib/blti-unified-trade-engine";
+
+          assert.equal(
+            BLTI_COMBINED_VALUATION_POLICY
+              .fixedOffensiveCaps,
+            false
+          );
+
+          assert.equal(
+            BLTI_PROPRIETARY_POLICY
+              .normalizeHighestPlayerTo100,
+            false
+          );
+
+          const primary = {
+            players: [
+              {
+                id: "synthetic-qb",
+                name: "Synthetic QB",
+                position: "QB",
+                grade: 92.4,
+                injuryMultiplier: 1,
+                externalSourceCount: 2,
+                valuationReason: "Synthetic test",
+                evidenceConfidence: "limited",
+              },
+              {
+                id: "synthetic-rb",
+                name: "Synthetic RB",
+                position: "RB",
+                grade: 98.2,
+                injuryMultiplier: 1,
+                externalSourceCount: 2,
+                valuationReason: "Synthetic test",
+                evidenceConfidence: "limited",
+              },
+              {
+                id: "synthetic-te",
+                name: "Synthetic TE",
+                position: "TE",
+                grade: 96.5,
+                injuryMultiplier: 1,
+                externalSourceCount: 2,
+                valuationReason: "Synthetic test",
+                evidenceConfidence: "limited",
+              },
+              {
+                id: "synthetic-wr",
+                name: "Synthetic WR",
+                position: "WR",
+                grade: 98.1,
+                injuryMultiplier: 1,
+                externalSourceCount: 2,
+                valuationReason: "Synthetic test",
+                evidenceConfidence: "limited",
+              },
+              {
+                id: "synthetic-ir",
+                name: "Synthetic IR",
+                position: "RB",
+                grade: 80,
+                injuryMultiplier: 0,
+                externalSourceCount: 2,
+                valuationReason: "Synthetic test",
+                evidenceConfidence: "limited",
+              },
+            ],
+          } as unknown as Parameters<
+            typeof combineBltiValuations
+          >[0];
+
+          const supplemental = {
+            players: [],
+          } as unknown as Parameters<
+            typeof combineBltiValuations
+          >[1];
+
+          const combined =
+            combineBltiValuations(
+              primary,
+              supplemental
+            );
+
+          const index = new Map(
+            combined.players.map(
+              player => [player.id, player.grade]
+            )
+          );
+
+          assert.equal(
+            index.get("synthetic-qb"),
+            92.4
+          );
+
+          assert.equal(
+            index.get("synthetic-rb"),
+            98.2
+          );
+
+          assert.equal(
+            index.get("synthetic-te"),
+            96.5
+          );
+
+          assert.equal(
+            index.get("synthetic-wr"),
+            98.1
+          );
+
+          assert.equal(
+            index.get("synthetic-ir"),
+            0
+          );
+
+          console.log(
+            "PASS: Offensive grades preserved without legacy caps"
+          );
+
+          assert.equal(
+            BLTI_COMBINED_VALUATION_POLICY
+              .eliteKickerMaximum,
+            15
+          );
+
+          assert.equal(
+            BLTI_COMBINED_VALUATION_POLICY
+              .eliteDefenseMaximum,
+            20
+          );
+
+          assert.equal(
+            BLTI_PROPRIETARY_POLICY
+              .maximumTradeGap,
+            25
+          );
+
+          assert.equal(
+            BLTI_PROPRIETARY_POLICY
+              .includeWaiverAdditionValues,
+            false
+          );
+
+          assert.equal(
+            BLTI_FINAL_TRADE_POLICY
+              .waiverAdditionValuesEnabled,
+            false
+          );
+
+          assert.equal(
+            BLTI_FINAL_TRADE_POLICY
+              .officialRulingsEnabled,
+            false
+          );
+
+          assert.ok(
+            calculateBltiPackageValue(
+              [90, 40],
+              1
+            )
+          );
+
+          console.log(
+            "PASS: Existing trade package policy retained"
+          );
+
+          const loader = readFileSync(
+            "lib/blti-unified-hub-loader.ts",
+            "utf8"
+          );
+
+          const service = readFileSync(
+            "lib/blti-experimental-valuation-service.ts",
+            "utf8"
+          );
+
+          assert.ok(
+            loader.includes(
+              "prepareBltiHubIdentities("
+            )
+          );
+
+          assert.ok(
+            loader.includes(
+              'reconciledIdentities.status !== "ready"'
+            )
+          );
+
+          assert.ok(
+            loader.includes(
+              "integrateBltiHubValuations({"
+            )
+          );
+
+          assert.ok(
+            loader.includes(
+              "independentValuationPublicationAuthorized: false"
+            )
+          );
+
+          assert.ok(
+            loader.includes(
+              "publicValuationsEnabled: false"
+            )
+          );
+
+          assert.ok(
+            service.includes(
+              "applyLiveProprietaryGrades({"
+            )
+          );
+
+          assert.ok(
+            service.includes(
+              "marketConsensusVerified: false"
+            )
+          );
+
+          console.log(
+            "PASS: Scheduled formula and identity integration connected"
+          );
+
+          console.log(
+            "SUCCESS: Final connected BLTI regression checks passed."
+          );
+          EOF
+
+          npx --yes tsx@4.19.3 .blti-final-connected-test.ts
+
+      - name: Verify production build
+        run: npm run build

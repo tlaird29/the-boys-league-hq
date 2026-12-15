@@ -1,3 +1,4 @@
+
 import type {
   ExperimentalBltiCatalog,
 } from "./blti-experimental-grades";
@@ -15,6 +16,17 @@ type SupplementalCatalog =
 
 type KickerCatalog =
   ReturnType<typeof buildBltiLiveKickerGrades>;
+
+export const BLTI_COMBINED_VALUATION_POLICY = {
+  fixedOffensiveCaps: false,
+  maximumExperimentalGrade: 99.9,
+  eliteKickerMaximum: 15,
+  otherKickerMaximum: 3,
+  eliteDefenseMaximum: 20,
+  otherDefenseMaximum: 8,
+  supplementalEvidenceProvisional: true,
+  officialRulingsEnabled: false,
+} as const;
 
 export function combineBltiValuations(
   primary: ExperimentalBltiCatalog,
@@ -47,7 +59,18 @@ export function combineBltiValuations(
   let supplementalAddedCount = 0;
   let supplementalResolvedCount = 0;
 
+  const supplementalIds =
+    new Set<string>();
+
   for (const player of supplemental.players) {
+    if (supplementalIds.has(player.id)) {
+      throw new Error(
+        "Duplicate supplemental player identity."
+      );
+    }
+
+    supplementalIds.add(player.id);
+
     const existing = index.get(player.id);
 
     if (!existing) {
@@ -68,7 +91,8 @@ export function combineBltiValuations(
 
     if (
       existing.grade === null &&
-      player.grade !== null
+      player.grade !== null &&
+      existing.injuryMultiplier !== null
     ) {
       index.set(player.id, player);
       supplementalResolvedCount++;
@@ -178,69 +202,51 @@ export function combineBltiValuations(
 
     if (
       !Number.isFinite(player.grade) ||
-      player.grade < 0
+      player.grade < 0 ||
+      player.grade > 100 ||
+      player.injuryMultiplier === null
     ) {
       return {
         ...player,
         grade: null,
         valuationReason:
-          "Invalid valuation evidence.",
+          "Invalid or incomplete valuation evidence.",
         confidence: "unavailable",
         evidenceConfidence: "unavailable",
       };
     }
 
-    let maximum = 99.9;
+    let maximum: number =
+      BLTI_COMBINED_VALUATION_POLICY
+        .maximumExperimentalGrade;
 
-    switch (player.position) {
-      case "K":
-        maximum =
-          eliteKickers.has(player.id)
-            ? 15
-            : 3;
-        break;
-
-      case "DEF":
-        maximum =
-          eliteDefenses.has(player.id)
-            ? 20
-            : 8;
-        break;
-
-      case "QB":
-        maximum = 80;
-        break;
-
-      case "TE":
-        maximum = 95;
-        break;
-
-      case "WR":
-        maximum = 97;
-        break;
+    if (player.position === "K") {
+      maximum =
+        eliteKickers.has(player.id)
+          ? BLTI_COMBINED_VALUATION_POLICY
+              .eliteKickerMaximum
+          : BLTI_COMBINED_VALUATION_POLICY
+              .otherKickerMaximum;
     }
 
-    if (
-      player.position === "RB" ||
-      player.position === "WR"
-    ) {
-      const exceptionalProduction =
-        player.positionalRank === 1 &&
-        "recordedGames" in player &&
-        (player.recordedGames ?? 0) >= 8 &&
-        (player.pointsAboveReplacement ?? 0) >= 15 &&
-        (player.dominancePremium ?? 0) >= 40 &&
-        player.externalSourceCount >= 2;
-
-      if (!exceptionalProduction) {
-        maximum = Math.min(maximum, 95);
-      }
+    if (player.position === "DEF") {
+      maximum =
+        eliteDefenses.has(player.id)
+          ? BLTI_COMBINED_VALUATION_POLICY
+              .eliteDefenseMaximum
+          : BLTI_COMBINED_VALUATION_POLICY
+              .otherDefenseMaximum;
     }
 
     const grade =
-      Math.round(
-        Math.min(maximum, player.grade) * 10
-      ) / 10;
+      player.injuryMultiplier === 0
+        ? 0
+        : Math.round(
+            Math.min(
+              maximum,
+              player.grade
+            ) * 10
+          ) / 10;
 
     return {
       ...player,
@@ -401,6 +407,10 @@ export function combineBltiValuations(
               player.grade !== null
           ).length,
         })),
+
+    fixedOffensiveCaps: false,
+
+    supplementalEvidenceProvisional: true,
 
     historicalCalibrationVerified: false,
 

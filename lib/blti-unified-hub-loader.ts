@@ -28,16 +28,21 @@ import {
 } from "./blti-hub-identity-reader";
 
 import {
+  prepareBltiHubIdentities,
+} from "./blti-hub-identity-service";
+
+import {
   integrateBltiHubValuations,
 } from "./blti-hub-valuation-integration";
 
 export const BLTI_HUB_ACCESS_POLICY =
   Object.freeze({
-    version: "1.3.0",
+    version: "1.4.0",
     authorizedProviderIntegration: false,
     authorizedSnapshotReader: false,
     publicValuationsEnabled: false,
     independentValuationPublicationAuthorized: false,
+    automaticIdentityReconciliationConnected: true,
     officialRulingsEnabled: false,
     fictionalFallbackEnabled: false,
   });
@@ -117,6 +122,7 @@ export async function loadBltiHubSnapshot():
           persistSession: false,
           autoRefreshToken: false,
         },
+
         global: {
           fetch: (input, init) =>
             fetch(input, {
@@ -152,17 +158,24 @@ export async function loadBltiHubSnapshot():
 
     const [
       valuations,
-      identities,
+      storedIdentities,
+      reconciledIdentities,
     ] = await Promise.all([
       readBltiValuationSnapshot(),
 
       readBltiHubIdentities(client, {
         season: expectedSeason,
         leagueKey: access.leagueKey,
+
         authorizationReference:
           access.authorizationReference,
+
         authorized: access.readAllowed,
       }),
+
+      prepareBltiHubIdentities(
+        leagueSnapshot
+      ),
     ]);
 
     if (
@@ -173,9 +186,46 @@ export async function loadBltiHubSnapshot():
       );
     }
 
-    if (!identities) {
+    if (
+      reconciledIdentities.status !== "ready"
+    ) {
+      return unavailable(
+        "Current player identity reconciliation is incomplete."
+      );
+    }
+
+    const identities =
+      reconciledIdentities.identities;
+
+    if (!identities.length) {
       return unavailable(
         "Verified player identity mapping is unavailable."
+      );
+    }
+
+    const identityIndex = new Map(
+      identities.map(row => [
+        row.leaguePlayerId,
+        row.valuationPlayerId,
+      ])
+    );
+
+    if (
+      storedIdentities &&
+      storedIdentities.some(row => {
+        const current =
+          identityIndex.get(
+            row.leaguePlayerId
+          );
+
+        return (
+          current !== undefined &&
+          current !== row.valuationPlayerId
+        );
+      })
+    ) {
+      return unavailable(
+        "Stored player identity evidence conflicts with current reconciliation."
       );
     }
 
@@ -185,13 +235,19 @@ export async function loadBltiHubSnapshot():
 
         valuations: {
           season: valuations.season,
-          throughWeek: valuations.throughWeek,
+
+          throughWeek:
+            valuations.throughWeek,
+
           calculatedAt:
             valuations.calculatedAt,
-          players: valuations.players,
+
+          players:
+            valuations.players,
         },
 
         identities,
+
         expectedSeason,
 
         providerPublicationAuthorized:
