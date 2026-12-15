@@ -1,0 +1,292 @@
+
+name: BLTI Live Proprietary Integration
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "app/api/trade-hub/**"
+      - ".github/workflows/blti-live-proprietary-test.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blti-live-proprietary-test
+  cancel-in-progress: true
+
+jobs:
+  verify-proprietary-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+      BLTI_REFRESH_ENABLED: "false"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify proprietary integration
+        run: |
+          cat > .blti-live-proprietary-test.ts <<'EOF'
+          import assert from "node:assert/strict";
+
+          import {
+            readFileSync,
+          } from "node:fs";
+
+          import {
+            resolveBltiSeasonPhase,
+          } from "./lib/blti-live-proprietary-grades";
+
+          import {
+            calculateProprietaryValuation,
+          } from "./lib/blti-proprietary-valuation";
+
+          import {
+            BLTI_PROPRIETARY_POLICY,
+          } from "./lib/blti-proprietary-policy";
+
+          const now =
+            Date.parse("2026-12-14T18:00:00Z");
+
+          assert.equal(
+            resolveBltiSeasonPhase(0),
+            "preseason"
+          );
+
+          assert.equal(
+            resolveBltiSeasonPhase(3),
+            "early-season"
+          );
+
+          assert.equal(
+            resolveBltiSeasonPhase(8),
+            "midseason"
+          );
+
+          assert.equal(
+            resolveBltiSeasonPhase(13),
+            "late-season"
+          );
+
+          assert.equal(
+            resolveBltiSeasonPhase(16),
+            "playoffs"
+          );
+
+          console.log(
+            "PASS: Season-specific valuation phases"
+          );
+
+          const player = {
+            id: "synthetic-rb",
+            name: "Synthetic Running Back",
+            position: "RB" as const,
+            season: 2026,
+            phase: "late-season" as const,
+
+            observedAt:
+              new Date(now).toISOString(),
+
+            identityVerified: true,
+            currentSeasonEligible: true,
+
+            marketGrade: 95,
+
+            independentMarketSources: 2,
+
+            positionalDominanceGrade: 95,
+
+            generationalEvidenceVerified:
+              false,
+
+            now,
+
+            production: {
+              position: "RB" as const,
+              actualPointsPerGame: 24,
+              projectedPointsPerGame: 25,
+              gamesPlayed: 12,
+              remainingTeamGames: 3,
+              expectedAvailableGames: 3,
+              workloadGrade: null,
+              projectionIncludesAvailability:
+                false,
+            },
+          };
+
+          const healthy =
+            calculateProprietaryValuation(
+              player
+            );
+
+          assert.ok(
+            healthy.grade !== null
+          );
+
+          assert.equal(
+            healthy.components?.marketVerified,
+            false
+          );
+
+          const injured =
+            calculateProprietaryValuation({
+              ...player,
+
+              production: {
+                ...player.production,
+                expectedAvailableGames: 1,
+              },
+            });
+
+          assert.ok(
+            injured.grade !== null
+          );
+
+          assert.ok(
+            injured.grade! < healthy.grade!
+          );
+
+          const unavailable =
+            calculateProprietaryValuation({
+              ...player,
+
+              production: {
+                ...player.production,
+                expectedAvailableGames: 0,
+              },
+            });
+
+          assert.equal(
+            unavailable.grade,
+            0
+          );
+
+          console.log(
+            "PASS: Injury and remaining-season adjustments"
+          );
+
+          const stale =
+            calculateProprietaryValuation({
+              ...player,
+
+              observedAt:
+                new Date(
+                  now - 49 * 3600000
+                ).toISOString(),
+            });
+
+          assert.equal(
+            stale.grade,
+            null
+          );
+
+          assert.equal(
+            BLTI_PROPRIETARY_POLICY
+              .fixedPositionalCaps,
+            false
+          );
+
+          assert.equal(
+            BLTI_PROPRIETARY_POLICY
+              .maximumTradeGap,
+            25
+          );
+
+          assert.equal(
+            BLTI_PROPRIETARY_POLICY
+              .includeWaiverAdditionValues,
+            false
+          );
+
+          assert.equal(
+            BLTI_PROPRIETARY_POLICY
+              .normalizeHighestPlayerTo100,
+            false
+          );
+
+          console.log(
+            "PASS: Proprietary policy safeguards"
+          );
+
+          const service = readFileSync(
+            "lib/blti-experimental-valuation-service.ts",
+            "utf8"
+          );
+
+          const adapter = readFileSync(
+            "lib/blti-live-proprietary-grades.ts",
+            "utf8"
+          );
+
+          assert.ok(
+            service.includes(
+              "applyLiveProprietaryGrades({"
+            )
+          );
+
+          assert.ok(
+            service.includes(
+              "proprietaryFormulaEnabled: true"
+            )
+          );
+
+          assert.ok(
+            service.includes(
+              "marketConsensusVerified: false"
+            )
+          );
+
+          assert.ok(
+            adapter.includes(
+              "evidence.marketSourceCount"
+            )
+          );
+
+          assert.ok(
+            adapter.includes(
+              "buildProprietaryCatalog({"
+            )
+          );
+
+          console.log(
+            "PASS: Scheduled valuation service connected to proprietary formula"
+          );
+
+          console.log(
+            "SUCCESS: Proprietary integration verification passed."
+          );
+          EOF
+
+          npx --yes tsx@4.19.3 .blti-live-proprietary-test.ts
+
+      - name: Verify production build
+        run: npm run build

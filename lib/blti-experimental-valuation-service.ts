@@ -42,6 +42,10 @@ import {
 } from "./blti-experimental-grades";
 
 import {
+  applyLiveProprietaryGrades,
+} from "./blti-live-proprietary-grades";
+
+import {
   buildBltiInjuryContext,
 } from "./blti-injury-timeline";
 
@@ -196,12 +200,23 @@ export async function loadExperimentalBltiCatalog() {
           .championshipWeek
       );
 
-    const primary =
+    const baseline =
       calculateExperimentalBltiGrades(
         expanded,
         forecasts,
         injuryContext
       );
+
+    const primary =
+      applyLiveProprietaryGrades({
+        primary: baseline,
+        evidence: expanded,
+        season: period.season,
+        throughWeek: period.throughWeek,
+        championshipWeek:
+          BLTI_FANTASY_SEASON_POLICY
+            .championshipWeek,
+      });
 
     const supplemental =
       buildSupplementalBltiValuations({
@@ -245,6 +260,17 @@ export async function loadExperimentalBltiCatalog() {
       season: period.season,
 
       throughWeek: period.throughWeek,
+
+      proprietaryFormulaEnabled: true,
+
+      proprietaryFormulaVersion:
+        "4.0.0-experimental",
+
+      marketConsensusVerified: false,
+
+      marketProviderCount: 2,
+
+      independentModelProviderCount: 1,
 
       forecastCount:
         expanded.forecastCount,
@@ -354,6 +380,7 @@ export async function loadExperimentalBltiCatalog() {
 
       officialRulingsEnabled: false,
     };
+
   } catch (error) {
     console.error(
       "Experimental BLTI catalog:",
