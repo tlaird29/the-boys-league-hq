@@ -1,0 +1,190 @@
+
+name: Newsletter Generation Pipeline
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/newsletter-*.ts"
+      - ".github/workflows/newsletter-generation-pipeline-test.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: newsletter-generation-pipeline
+  cancel-in-progress: true
+
+jobs:
+  verify-generation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+      SUPABASE_SERVICE_ROLE_KEY: "ci-placeholder-service-role"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEWSLETTER_GENERATION: "disabled"
+      NEWSLETTER_SCHEDULED_DELIVERY: "disabled"
+      NEWSLETTER_VERIFIED_DELIVERY: "disabled"
+      NEWSLETTER_VERIFIED_PUBLICATION: "disabled"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify disabled execution and preservation
+        run: |
+          cat > .newsletter-pipeline-test.ts <<'EOF'
+          import assert from "node:assert/strict";
+          import { readFileSync } from "node:fs";
+
+          import type {
+            SupabaseClient,
+          } from "@supabase/supabase-js";
+
+          import {
+            runNewsletterGenerationPipeline,
+            NEWSLETTER_GENERATION_PIPELINE_POLICY,
+          } from "./lib/newsletter-generation-pipeline";
+
+          import {
+            saveGeneratedNewsletterDraft,
+          } from "./lib/newsletter-generated-draft-store";
+
+          async function main() {
+            let calls = 0;
+
+            const client = {
+              from() {
+                calls++;
+                throw new Error(
+                  "Database access must remain disabled."
+                );
+              },
+            } as unknown as SupabaseClient;
+
+            const now =
+              new Date("2026-12-16T16:00:00Z");
+
+            const result =
+              await runNewsletterGenerationPipeline(
+                client,
+                {
+                  async loadVerifiedInput() {
+                    calls++;
+                    throw new Error(
+                      "Source loading must remain disabled."
+                    );
+                  },
+                  async reviewArticle() {
+                    calls++;
+                    throw new Error(
+                      "Review must remain disabled."
+                    );
+                  },
+                },
+                now
+              );
+
+            assert.equal(result.status, "blocked");
+            assert.equal(result.draftCreated, false);
+            assert.equal(result.generationAttempts, 0);
+            assert.equal(result.registered, false);
+            assert.equal(result.published, false);
+
+            const draft =
+              await saveGeneratedNewsletterDraft(
+                client,
+                {
+                  year: 2026,
+                  week: 15,
+                  scheduledEditionDate: "2026-12-16",
+                  sourceVerified: true,
+                  scoringFinal: true,
+                  seasonActive: true,
+                },
+                [],
+                now
+              );
+
+            assert.equal(draft.status, "blocked");
+            assert.equal(draft.identity, null);
+            assert.equal(calls, 0);
+
+            const policy =
+              NEWSLETTER_GENERATION_PIPELINE_POLICY;
+
+            assert.equal(
+              policy.historicalBackfillEnabled,
+              false
+            );
+
+            assert.equal(
+              policy.missedEditionBackfillEnabled,
+              false
+            );
+
+            assert.equal(
+              policy.overwriteExistingEditions,
+              false
+            );
+
+            assert.equal(
+              policy.automaticPublicationEnabled,
+              false
+            );
+
+            assert.equal(
+              policy.commissionerApprovalRequired,
+              true
+            );
+
+            const store = readFileSync(
+              "lib/newsletter-generated-draft-store.ts",
+              "utf8"
+            );
+
+            assert.ok(store.includes(".insert("));
+            assert.ok(store.includes("23505"));
+            assert.ok(store.includes('outcome("existing")'));
+            assert.equal(store.includes(".upsert("), false);
+            assert.equal(store.includes(".update("), false);
+
+            console.log(
+              "PASS: Disabled execution, no database side effects and insert-only preservation safeguards."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          EOF
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 .newsletter-pipeline-test.ts
+
+      - name: Verify production build
+        run: npm run build
