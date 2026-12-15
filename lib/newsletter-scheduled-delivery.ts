@@ -26,6 +26,14 @@ import {
   type ScheduledNewsletterCandidate,
 } from "./newsletter-scheduled-selection";
 
+import {
+  readNewsletterActivation,
+} from "./newsletter-forward-only";
+
+import {
+  readNewsletterWeekEvidence,
+} from "./newsletter-week-evidence-reader";
+
 export type ScheduledDeliveryResult = {
   status:
     | "blocked"
@@ -53,7 +61,6 @@ function outcome(
   delivery:
     NewsletterDeliveryServiceResult | null = null
 ): ScheduledDeliveryResult {
-
   return {
     status,
     deliveryDate,
@@ -66,7 +73,6 @@ function outcome(
 export async function runScheduledNewsletterDelivery(
   now = new Date()
 ): Promise<ScheduledDeliveryResult> {
-
   const readiness =
     getNewsletterDeliveryServiceReadiness();
 
@@ -75,13 +81,11 @@ export async function runScheduledNewsletterDelivery(
     process.env.NEWSLETTER_SCHEDULED_DELIVERY
       !== "enabled"
   ) {
-
     return outcome(
       "blocked",
       null,
       [
         ...readiness.blockers,
-
         ...(
           process.env.NEWSLETTER_SCHEDULED_DELIVERY
             !== "enabled"
@@ -99,9 +103,37 @@ export async function runScheduledNewsletterDelivery(
   const deliveryDate =
     newsletterLocalDate(now);
 
-  try {
+  const activation =
+    readNewsletterActivation();
 
+  if (!activation) {
+    return outcome(
+      "blocked",
+      deliveryDate,
+      [
+        "Newsletter activation cutoff is not configured.",
+      ]
+    );
+  }
+
+  try {
     const client = db();
+
+    const evidence =
+      await readNewsletterWeekEvidence(
+        client,
+        now
+      );
+
+    if (!evidence) {
+      return outcome(
+        "blocked",
+        deliveryDate,
+        [
+          "Verified current-week newsletter evidence is unavailable.",
+        ]
+      );
+    }
 
     const { data, error } =
       await client
@@ -126,7 +158,6 @@ export async function runScheduledNewsletterDelivery(
     const candidates:
       ScheduledNewsletterCandidate[] =
       (data ?? []).map(record => ({
-
         identity: {
           year: record.season,
           week: record.week,
@@ -153,7 +184,11 @@ export async function runScheduledNewsletterDelivery(
     const selected =
       selectScheduledNewsletter(
         candidates,
-        now
+        now,
+        {
+          activation,
+          evidence,
+        }
       );
 
     if (selected.status !== "ready") {
@@ -178,7 +213,6 @@ export async function runScheduledNewsletterDelivery(
     const delivery =
       await runNewsletterDeliveryService(
         async () => {
-
           const draft =
             await loadDraft();
 
@@ -265,7 +299,6 @@ export async function runScheduledNewsletterDelivery(
     );
 
   } catch {
-
     return outcome(
       "failed",
       deliveryDate,
