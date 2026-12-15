@@ -73,8 +73,6 @@ export function applyLiveProprietaryGrades(
       !evidence ||
       !evidence.identityVerified ||
       !player.team ||
-      player.position === "K" ||
-      player.position === "DEF" ||
       player.estimatedPointsPerGame === null ||
       !Number.isFinite(
         player.estimatedPointsPerGame
@@ -159,13 +157,6 @@ export function applyLiveProprietaryGrades(
 
   const updated = input.primary.players.map(
     player => {
-      if (
-        player.position === "K" ||
-        player.position === "DEF"
-      ) {
-        return player;
-      }
-
       if (
         player.grade === 0 &&
         player.injuryMultiplier === 0 &&
