@@ -1,0 +1,212 @@
+
+name: Newsletter Factual Review
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/newsletter-*.ts"
+      - ".github/workflows/newsletter-factual-review-test.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-factual-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+      SUPABASE_SERVICE_ROLE_KEY: "ci-placeholder-service-role"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEWSLETTER_GENERATION: "disabled"
+      NEWSLETTER_SCHEDULED_DELIVERY: "disabled"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify factual review behavior
+        run: |
+          cat > .newsletter-factual-review-test.ts <<'EOF'
+          import assert from "node:assert/strict";
+
+          import {
+            ARTICLE_SECTION_IDS,
+          } from "./lib/newsletter-article-generation";
+
+          import {
+            reviewNewsletterFacts,
+            NEWSLETTER_FACTUAL_REVIEW_POLICY,
+          } from "./lib/newsletter-factual-review";
+
+          async function main() {
+            const sections =
+              ARTICLE_SECTION_IDS.map(
+                (id, index) => ({
+                  id,
+                  title:
+                    index === 0
+                      ? "WEEK 15"
+                      : "",
+                  body:
+                    "This is a synthetic article used exclusively for testing." +
+                    (
+                      id === "closing"
+                        ? " ICE TF UP! 🏈"
+                        : ""
+                    ),
+                })
+              );
+
+            const evidence = {
+              synthetic: true,
+              year: 2026,
+              week: 15,
+            };
+
+            const accepted =
+              await reviewNewsletterFacts(
+                sections,
+                evidence,
+                async () =>
+                  JSON.stringify({
+                    passed: true,
+                    issues: [],
+                  })
+              );
+
+            assert.equal(
+              accepted.status,
+              "passed"
+            );
+
+            const rejected =
+              await reviewNewsletterFacts(
+                sections,
+                evidence,
+                async () => ({
+                  passed: false,
+                  issues: [
+                    "Unsupported scoring claim.",
+                  ],
+                })
+              );
+
+            assert.equal(
+              rejected.status,
+              "rejected"
+            );
+
+            const contradictory =
+              await reviewNewsletterFacts(
+                sections,
+                evidence,
+                async () => ({
+                  passed: true,
+                  issues: [
+                    "Incorrect matchup result.",
+                  ],
+                })
+              );
+
+            assert.equal(
+              contradictory.status,
+              "rejected"
+            );
+
+            const malformed =
+              await reviewNewsletterFacts(
+                sections,
+                evidence,
+                async () => "invalid JSON"
+              );
+
+            assert.equal(
+              malformed.status,
+              "failed"
+            );
+
+            const unavailable =
+              await reviewNewsletterFacts(
+                sections,
+                evidence,
+                async () => {
+                  throw new Error(
+                    "Provider unavailable."
+                  );
+                }
+              );
+
+            assert.equal(
+              unavailable.status,
+              "failed"
+            );
+
+            let calls = 0;
+
+            const missing =
+              await reviewNewsletterFacts(
+                sections,
+                null,
+                async () => {
+                  calls++;
+                  return {};
+                }
+              );
+
+            assert.equal(
+              missing.status,
+              "rejected"
+            );
+
+            assert.equal(calls, 0);
+
+            assert.equal(
+              NEWSLETTER_FACTUAL_REVIEW_POLICY
+                .automaticPublicationAllowed,
+              false
+            );
+
+            assert.equal(
+              NEWSLETTER_FACTUAL_REVIEW_POLICY
+                .commissionerApprovalRequired,
+              true
+            );
+
+            console.log(
+              "PASS: Accepted, rejected, contradictory, malformed, unavailable and missing-evidence cases."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          EOF
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 .newsletter-factual-review-test.ts
+
+      - name: Verify production build
+        run: npm run build
