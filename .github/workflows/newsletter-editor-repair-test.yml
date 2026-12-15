@@ -1,0 +1,201 @@
+
+name: Newsletter Editor Repair
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "app/api/commissioner/newsletters/**"
+      - "lib/newsletter-*.ts"
+      - ".github/workflows/newsletter-editor-repair-test.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: newsletter-editor-repair
+  cancel-in-progress: true
+
+jobs:
+  verify-editor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+      SUPABASE_SERVICE_ROLE_KEY: "ci-placeholder-service-role"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEWSLETTER_GENERATION: "disabled"
+      NEWSLETTER_VERIFIED_DELIVERY: "disabled"
+      NEWSLETTER_VERIFIED_PUBLICATION: "disabled"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify newsletter editor safeguards
+        run: |
+          cat > .newsletter-editor-repair-test.ts <<'EOF'
+          import assert from "node:assert/strict";
+          import { readFileSync } from "node:fs";
+
+          import {
+            defaultNewsletterSections,
+            validEditorSections,
+            validEditorHistory,
+            sameEditorSections,
+            readEditorSelection,
+          } from "./lib/newsletter-editor-validation";
+
+          const sections =
+            defaultNewsletterSections(12);
+
+          assert.equal(sections.length, 8);
+          assert.equal(sections[0].id, "intro");
+          assert.equal(sections[7].id, "closing");
+          assert.equal(validEditorSections(sections), true);
+
+          assert.equal(
+            validEditorSections(sections.slice(0, 7)),
+            false
+          );
+
+          assert.equal(
+            validEditorSections(
+              sections.map(section => ({
+                ...section,
+                body: "x".repeat(12001),
+              }))
+            ),
+            false
+          );
+
+          const edited = sections.map(
+            (section, index) => ({
+              ...section,
+              body: index === 0
+                ? "Commissioner test edit."
+                : section.body,
+            })
+          );
+
+          assert.equal(
+            sameEditorSections(sections, edited),
+            false
+          );
+
+          assert.equal(
+            sameEditorSections(
+              sections,
+              defaultNewsletterSections(12)
+            ),
+            true
+          );
+
+          assert.equal(
+            validEditorHistory([
+              {
+                at: "2026-12-15T16:00:00Z",
+                reason: "Synthetic revision",
+                sections,
+              },
+            ]),
+            true
+          );
+
+          assert.equal(
+            validEditorHistory([
+              {
+                at: "invalid",
+                reason: "Invalid revision",
+                sections,
+              },
+            ]),
+            false
+          );
+
+          assert.deepEqual(
+            readEditorSelection(
+              new URLSearchParams(
+                "year=2025&week=12"
+              )
+            ),
+            { year: 2025, week: 12 }
+          );
+
+          assert.equal(
+            readEditorSelection(
+              new URLSearchParams(
+                "year=2025&week=21"
+              )
+            ),
+            null
+          );
+
+          const route = readFileSync(
+            "app/api/commissioner/newsletters/route.ts",
+            "utf8"
+          );
+
+          for (const required of [
+            "export async function GET",
+            "export async function POST",
+            "client.auth.getUser()",
+            "COMMISSIONER_USER_ID",
+            "expectedRevision",
+            "getNewsletterDraftRevision",
+            "sameOrigin(req)",
+            "approveAndPublishNewsletter",
+            "validArticleSections",
+            '.eq("updated_at", draft.updated_at)',
+            '.eq("status", "draft")',
+          ]) {
+            assert.ok(
+              route.includes(required),
+              `Missing safeguard: ${required}`
+            );
+          }
+
+          assert.equal(
+            route.includes("CRON_SECRET"),
+            false
+          );
+
+          assert.equal(
+            route.includes("claimWeeklyRun"),
+            false
+          );
+
+          console.log(
+            "PASS: Editor validation, revision checks and route separation."
+          );
+          EOF
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 .newsletter-editor-repair-test.ts
+
+      - name: Verify production build
+        run: npm run build
