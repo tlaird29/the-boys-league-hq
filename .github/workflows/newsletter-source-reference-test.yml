@@ -1,0 +1,165 @@
+
+name: Newsletter Source Reference Verification
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/newsletter-*.ts"
+      - ".github/workflows/newsletter-source-reference-test.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+      SUPABASE_SERVICE_ROLE_KEY: "ci-placeholder-service-role"
+      NEXT_TELEMETRY_DISABLED: "1"
+      NEWSLETTER_GENERATION: "disabled"
+      NEWSLETTER_SCHEDULED_DELIVERY: "disabled"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify source safeguards
+        run: |
+          cat > .newsletter-source-reference-test.ts <<'EOF'
+          import assert from "node:assert/strict";
+          import { readFileSync } from "node:fs";
+
+          import type {
+            SupabaseClient,
+          } from "@supabase/supabase-js";
+
+          import {
+            verifyNewsletterSourceReference,
+          } from "./lib/newsletter-source-reference";
+
+          async function main() {
+            let calls = 0;
+
+            const client = {
+              from() {
+                calls++;
+                throw new Error(
+                  "Unauthorized database access."
+                );
+              },
+            } as unknown as SupabaseClient;
+
+            const evidence = {
+              year: 2026,
+              week: 15,
+              scheduledEditionDate: "2026-12-16",
+              sourceVerified: true,
+              scoringFinal: true,
+              seasonActive: true,
+            };
+
+            const verified =
+              await verifyNewsletterSourceReference(
+                client,
+                evidence,
+                "synthetic-source",
+                new Date("2026-12-16T16:00:00Z")
+              );
+
+            assert.equal(verified, false);
+            assert.equal(calls, 0);
+
+            const source = readFileSync(
+              "lib/newsletter-source-reference.ts",
+              "utf8"
+            );
+
+            assert.ok(
+              source.includes(
+                'getNewsletterAuthorization()'
+              )
+            );
+
+            assert.ok(
+              source.includes(
+                'validateNewsletterWeekEvidence('
+              )
+            );
+
+            assert.ok(
+              source.includes(
+                '"source_reference"'
+              )
+            );
+
+            const pipeline = readFileSync(
+              "lib/newsletter-generation-pipeline.ts",
+              "utf8"
+            );
+
+            assert.ok(
+              pipeline.includes(
+                "sourceReferenceVerificationConnected: true"
+              )
+            );
+
+            assert.ok(
+              pipeline.indexOf(
+                "await verifyNewsletterSourceReference("
+              ) <
+              pipeline.indexOf(
+                "await generateVerifiedSourceArticle("
+              )
+            );
+
+            assert.ok(
+              pipeline.includes(
+                "if (!confirmedSource)"
+              )
+            );
+
+            assert.ok(
+              pipeline.includes(
+                "trustedSourceIntegrationVerified: false"
+              )
+            );
+
+            console.log(
+              "PASS: Source verification guards and disabled execution."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          EOF
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 .newsletter-source-reference-test.ts
+
+      - name: Verify production build
+        run: npm run build

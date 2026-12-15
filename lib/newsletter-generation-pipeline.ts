@@ -19,6 +19,10 @@ import {
 } from "./newsletter-week-evidence-reader";
 
 import {
+  verifyNewsletterSourceReference,
+} from "./newsletter-source-reference";
+
+import {
   saveGeneratedNewsletterDraft,
 } from "./newsletter-generated-draft-store";
 
@@ -30,9 +34,10 @@ import {
   newsletterDeliveryWindow,
 } from "./newsletter-scheduled-selection";
 
-import type {
-  ArticleGenerationInput,
-  ArticleSection,
+import {
+  validArticleSections,
+  type ArticleGenerationInput,
+  type ArticleSection,
 } from "./newsletter-article-generation";
 
 import type {
@@ -65,6 +70,7 @@ export const NEWSLETTER_GENERATION_PIPELINE_POLICY =
     commissionerApprovalRequired: true,
     automaticPublicationEnabled: false,
     trustedSourceIntegrationVerified: false,
+    sourceReferenceVerificationConnected: true,
   });
 
 export async function runNewsletterGenerationPipeline(
@@ -165,7 +171,7 @@ export async function runNewsletterGenerationPipeline(
       input.sourceReference.length > 200 ||
       input.articleInput.historical.mode !==
         "production" ||
-      input.articleInput.historical.matchups.length === 0 ||
+      input.articleInput.historical.matchups.length !== 5 ||
       !input.articleInput.historical.matchups.every(
         matchup =>
           matchup.season === evidence.year &&
@@ -175,6 +181,21 @@ export async function runNewsletterGenerationPipeline(
       return outcome(
         "blocked",
         "The article source does not match the eligible edition."
+      );
+    }
+
+    const sourceVerified =
+      await verifyNewsletterSourceReference(
+        client,
+        evidence,
+        input.sourceReference,
+        now
+      );
+
+    if (!sourceVerified) {
+      return outcome(
+        "blocked",
+        "The article source reference could not be verified."
       );
     }
 
@@ -200,6 +221,17 @@ export async function runNewsletterGenerationPipeline(
       );
     }
 
+    if (
+      !validArticleSections(
+        generated.sections
+      )
+    ) {
+      return outcome(
+        "review-failed",
+        "The generated article structure is invalid."
+      );
+    }
+
     const reviewed =
       await dependencies.reviewArticle(
         generated.sections,
@@ -210,6 +242,21 @@ export async function runNewsletterGenerationPipeline(
       return outcome(
         "review-failed",
         "The article did not pass independent factual review."
+      );
+    }
+
+    const confirmedSource =
+      await verifyNewsletterSourceReference(
+        client,
+        evidence,
+        input.sourceReference,
+        new Date()
+      );
+
+    if (!confirmedSource) {
+      return outcome(
+        "blocked",
+        "Source verification expired or changed during generation."
       );
     }
 
