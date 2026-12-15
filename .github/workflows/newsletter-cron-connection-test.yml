@@ -1,0 +1,267 @@
+
+name: Newsletter Cron Connection
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/newsletter-*.ts"
+      - "app/api/cron/weekly-update/**"
+      - ".github/workflows/newsletter-cron-connection-test.yml"
+      - "package.json"
+      - "package-lock.json"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: newsletter-cron-connection
+  cancel-in-progress: true
+
+jobs:
+  verify-newsletter-cron:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+      SUPABASE_SERVICE_ROLE_KEY: "ci-placeholder-service-role"
+      NEWSLETTER_WEEKLY_EXECUTION: "disabled"
+      NEWSLETTER_GENERATION: "disabled"
+      NEWSLETTER_SCHEDULED_DELIVERY: "disabled"
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify Wednesday execution safeguards
+        run: |
+          cat > .newsletter-cron-connection-test.ts <<'EOF'
+          import assert from "node:assert/strict";
+
+          import {
+            readFileSync,
+          } from "node:fs";
+
+          import {
+            newsletterDeliveryWindow,
+            newsletterLocalDate,
+          } from "./lib/newsletter-scheduled-selection";
+
+          import {
+            NEWSLETTER_CRON_POLICY,
+            getNewsletterCronReadiness,
+            runNewsletterCron,
+          } from "./lib/newsletter-cron-coordinator";
+
+          async function main() {
+            const winter =
+              new Date(
+                "2026-12-16T16:00:00Z"
+              );
+
+            const summer =
+              new Date(
+                "2026-07-15T16:00:00Z"
+              );
+
+            assert.equal(
+              newsletterDeliveryWindow(winter),
+              true
+            );
+
+            assert.equal(
+              newsletterDeliveryWindow(summer),
+              true
+            );
+
+            assert.equal(
+              newsletterLocalDate(winter),
+              "2026-12-16"
+            );
+
+            assert.equal(
+              newsletterDeliveryWindow(
+                new Date(
+                  "2026-12-17T16:00:00Z"
+                )
+              ),
+              false
+            );
+
+            assert.equal(
+              newsletterDeliveryWindow(
+                new Date(
+                  "2026-12-16T19:00:00Z"
+                )
+              ),
+              false
+            );
+
+            console.log(
+              "PASS: Wednesday Mountain Time schedule"
+            );
+
+            assert.equal(
+              NEWSLETTER_CRON_POLICY
+                .historicalBackfillEnabled,
+              false
+            );
+
+            assert.equal(
+              NEWSLETTER_CRON_POLICY
+                .missedEditionBackfillEnabled,
+              false
+            );
+
+            assert.equal(
+              NEWSLETTER_CRON_POLICY
+                .commissionerApprovalRequired,
+              true
+            );
+
+            assert.equal(
+              NEWSLETTER_CRON_POLICY
+                .automaticPublicationWithoutApproval,
+              false
+            );
+
+            const readiness =
+              getNewsletterCronReadiness(
+                winter
+              );
+
+            assert.equal(
+              readiness.ready,
+              false
+            );
+
+            const execution =
+              await runNewsletterCron(
+                winter
+              );
+
+            assert.equal(
+              execution.status,
+              "blocked"
+            );
+
+            assert.equal(
+              execution.providerRequests,
+              0
+            );
+
+            assert.equal(
+              execution.emailsAccepted,
+              0
+            );
+
+            assert.equal(
+              execution.newsletterPublished,
+              false
+            );
+
+            process.env
+              .NEWSLETTER_WEEKLY_EXECUTION =
+                "enabled";
+
+            process.env
+              .NEWSLETTER_SCHEDULED_DELIVERY =
+                "enabled";
+
+            const stillBlocked =
+              await runNewsletterCron(
+                winter
+              );
+
+            assert.equal(
+              stillBlocked.status,
+              "blocked"
+            );
+
+            assert.equal(
+              stillBlocked.providerRequests,
+              0
+            );
+
+            console.log(
+              "PASS: Environment settings cannot bypass authorization"
+            );
+
+            const route = readFileSync(
+              "app/api/cron/weekly-update/route.ts",
+              "utf8"
+            );
+
+            assert.ok(
+              route.includes(
+                "getNewsletterCronReadiness(now)"
+              )
+            );
+
+            assert.ok(
+              route.includes(
+                "await runNewsletterCron(now)"
+              )
+            );
+
+            assert.ok(
+              route.includes(
+                '"fictional-dry-run"'
+              )
+            );
+
+            assert.ok(
+              route.includes(
+                "timingSafeEqual"
+              )
+            );
+
+            assert.ok(
+              route.includes(
+                "await claimWeeklyRun("
+              )
+            );
+
+            console.log(
+              "PASS: Existing cron connected with dry-run safeguards retained"
+            );
+
+            console.log(
+              "SUCCESS: Newsletter cron connection verified."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          EOF
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 .newsletter-cron-connection-test.ts
+
+      - name: Verify production build
+        run: npm run build

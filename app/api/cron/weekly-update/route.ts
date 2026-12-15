@@ -5,6 +5,10 @@ import {
 } from "next/server";
 
 import {
+  timingSafeEqual,
+} from "node:crypto";
+
+import {
   getBoiseDate,
   claimWeeklyRun,
   finishWeeklyRun,
@@ -18,6 +22,11 @@ import {
   emptyNewsletterEvidence,
   evaluateNewsletterWorkflow,
 } from "../../../../lib/newsletter-workflow";
+
+import {
+  getNewsletterCronReadiness,
+  runNewsletterCron,
+} from "../../../../lib/newsletter-cron-coordinator";
 
 export const runtime = "nodejs";
 
@@ -39,17 +48,34 @@ function result(
   });
 }
 
-export async function GET(
+function authorized(
   req: NextRequest
-) {
+): boolean {
   const secret =
     process.env.CRON_SECRET;
 
-  if (
-    !secret ||
-    req.headers.get("authorization") !==
-      `Bearer ${secret}`
-  ) {
+  if (!secret) {
+    return false;
+  }
+
+  const expected =
+    Buffer.from(`Bearer ${secret}`);
+
+  const supplied =
+    Buffer.from(
+      req.headers.get("authorization") ?? ""
+    );
+
+  return (
+    expected.length === supplied.length &&
+    timingSafeEqual(expected, supplied)
+  );
+}
+
+export async function GET(
+  req: NextRequest
+) {
+  if (!authorized(req)) {
     return result(
       {
         error: "Unauthorized",
@@ -83,6 +109,62 @@ export async function GET(
   const runDate =
     getBoiseDate(now);
 
+  const newsletterReadiness =
+    getNewsletterCronReadiness(now);
+
+  if (newsletterReadiness.ready) {
+    try {
+      const execution =
+        await runNewsletterCron(now);
+
+      return result(
+        {
+          ok:
+            execution.status ===
+            "completed",
+
+          mode:
+            "authorized-newsletter-delivery",
+
+          runDate,
+
+          execution,
+
+          commissionerApprovalRequired:
+            true,
+
+          newsletterPublished: false,
+
+          recordsPublished: false,
+        },
+
+        execution.status === "failed"
+          ? 500
+          : 200
+      );
+
+    } catch {
+      return result(
+        {
+          ok: false,
+
+          mode:
+            "authorized-newsletter-delivery",
+
+          runDate,
+
+          error:
+            "Newsletter execution failed. Review execution records before retrying.",
+
+          newsletterPublished: false,
+
+          recordsPublished: false,
+        },
+        500
+      );
+    }
+  }
+
   let claimed = false;
   let finalized = false;
 
@@ -103,6 +185,8 @@ export async function GET(
           "Weekly dry run already claimed.",
 
         runDate,
+
+        newsletterReadiness,
       });
     }
 
@@ -132,6 +216,8 @@ export async function GET(
         "fictional-dry-run",
 
       runDate,
+
+      newsletterReadiness,
 
       newsletterWorkflow: {
         stage:
@@ -223,6 +309,7 @@ export async function GET(
 
     console.error(
       "Weekly dry run failed.",
+
       error instanceof Error
         ? error.message
         : "Unexpected error."
@@ -254,6 +341,7 @@ export async function GET(
 
         newsletterPublished: false,
       },
+
       500
     );
   }
