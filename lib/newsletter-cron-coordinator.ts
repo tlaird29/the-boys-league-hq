@@ -1,5 +1,6 @@
-
 import "server-only";
+
+import { db } from "./yahoo";
 
 import {
   getNewsletterAuthorization,
@@ -14,30 +15,67 @@ import {
 } from "./newsletter-generation-service";
 
 import {
+  runNewsletterGenerationPipeline,
+  NEWSLETTER_GENERATION_PIPELINE_POLICY,
+} from "./newsletter-generation-pipeline";
+
+import {
+  loadVerifiedNewsletterInput,
+} from "./newsletter-verified-source-loader";
+
+import {
+  reviewVerifiedNewsletterArticle,
+} from "./newsletter-factual-review-service";
+
+import {
+  NEWSLETTER_WEEK_EVIDENCE_POLICY,
+} from "./newsletter-week-evidence-reader";
+
+import {
+  getNewsletterDeliveryServiceReadiness,
+} from "./newsletter-delivery-service";
+
+import {
   newsletterDeliveryWindow,
 } from "./newsletter-scheduled-selection";
 
 export const NEWSLETTER_CRON_POLICY =
   Object.freeze({
-    version: "1.0.0",
+    version: "2.0.0",
+
     timezone: "America/Boise",
+
     weekday: "Wednesday",
+
     productionExecutionVerified: false,
-    trustedGenerationConnected: false,
+
+    trustedGenerationConnected: true,
+
+    independentFactualReviewConnected: true,
+
+    registrationRecoveryConnected: true,
+
     historicalBackfillEnabled: false,
+
     missedEditionBackfillEnabled: false,
+
     commissionerApprovalRequired: true,
+
     automaticPublicationWithoutApproval: false,
   });
 
 export function getNewsletterCronReadiness(
   now = new Date()
 ) {
+
   const authorization =
     getNewsletterAuthorization();
 
   const generation =
     getNewsletterGenerationReadiness();
+
+  const delivery =
+    getNewsletterDeliveryServiceReadiness();
 
   const requirements = [
     {
@@ -60,16 +98,41 @@ export function getNewsletterCronReadiness(
       passed: generation.ready,
     },
     {
+      id: "delivery-readiness",
+      passed: delivery.ready,
+    },
+    {
       id: "trusted-generation-connection",
       passed:
         NEWSLETTER_CRON_POLICY
           .trustedGenerationConnected,
     },
     {
+      id: "trusted-source-verification",
+      passed:
+        NEWSLETTER_GENERATION_PIPELINE_POLICY
+          .trustedSourceIntegrationVerified,
+    },
+    {
+      id: "trusted-evidence-writer",
+      passed:
+        NEWSLETTER_WEEK_EVIDENCE_POLICY
+          .trustedEvidenceWriterVerified,
+    },
+    {
       id: "production-execution-verification",
       passed:
         NEWSLETTER_CRON_POLICY
           .productionExecutionVerified,
+    },
+    {
+      id: "authorization-reference",
+      passed:
+        Boolean(
+          process.env
+            .NEWSLETTER_AUTHORIZATION_REFERENCE
+            ?.trim()
+        ),
     },
     {
       id: "scheduled-delivery-configuration",
@@ -91,6 +154,7 @@ export function getNewsletterCronReadiness(
   ];
 
   return {
+
     ready:
       requirements.every(
         requirement => requirement.passed
@@ -120,45 +184,117 @@ export function getNewsletterCronReadiness(
 export async function runNewsletterCron(
   now = new Date()
 ) {
+
   const readiness =
     getNewsletterCronReadiness(now);
 
+  const base = {
+    readiness,
+    newsletterPublished: false,
+    commissionerApprovalRequired: true,
+  };
+
   if (!readiness.ready) {
+
     return {
+      ...base,
+
       status: "blocked" as const,
 
-      readiness,
-
+      generation: null,
       execution: null,
 
       providerRequests: 0,
-
       emailsAccepted: 0,
-
-      newsletterPublished: false,
-
-      commissionerApprovalRequired: true,
     };
   }
 
-  const execution =
-    await runWeeklyNewsletterAutomation(now);
+  try {
 
-  return {
-    status: execution.status,
+    const client = db();
 
-    readiness,
+    const generation =
+      await runNewsletterGenerationPipeline(
+        client,
+        {
+          loadVerifiedInput:
+            evidence =>
+              loadVerifiedNewsletterInput(
+                client,
+                evidence,
+                new Date()
+              ),
 
-    execution,
+          reviewArticle:
+            reviewVerifiedNewsletterArticle,
+        },
+        now
+      );
 
-    providerRequests:
-      execution.providerRequests,
+    if (!generation.registered) {
 
-    emailsAccepted:
-      execution.emailsAccepted,
+      return {
+        ...base,
 
-    newsletterPublished: false,
+        status: generation.status,
 
-    commissionerApprovalRequired: true,
-  };
+        generation,
+        execution: null,
+
+        providerRequests: 0,
+        emailsAccepted: 0,
+      };
+    }
+
+    const deliveryTime = new Date();
+
+    if (!newsletterDeliveryWindow(deliveryTime)) {
+
+      return {
+        ...base,
+
+        status: "outside-window" as const,
+
+        generation,
+        execution: null,
+
+        providerRequests: 0,
+        emailsAccepted: 0,
+      };
+    }
+
+    const execution =
+      await runWeeklyNewsletterAutomation(
+        deliveryTime
+      );
+
+    return {
+      ...base,
+
+      status: execution.status,
+
+      generation,
+      execution,
+
+      providerRequests:
+        execution.providerRequests,
+
+      emailsAccepted:
+        execution.emailsAccepted,
+    };
+
+  } catch {
+
+    return {
+      ...base,
+
+      status: "failed" as const,
+
+      generation: null,
+      execution: null,
+
+      providerRequests: null,
+      emailsAccepted: null,
+    };
+  }
 }

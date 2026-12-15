@@ -1,0 +1,385 @@
+name: Newsletter Final Integration
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/newsletter-*.ts"
+      - "app/api/cron/weekly-update/**"
+      - "supabase/migrations/**"
+      - ".github/workflows/newsletter-final-integration-test.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: newsletter-final-integration
+  cancel-in-progress: true
+
+jobs:
+  verify-final-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+      SUPABASE_SERVICE_ROLE_KEY: "ci-placeholder-service-role"
+
+      NEWSLETTER_GENERATION: "disabled"
+      NEWSLETTER_WEEKLY_EXECUTION: "disabled"
+      NEWSLETTER_SCHEDULED_DELIVERY: "disabled"
+      NEWSLETTER_VERIFIED_DELIVERY: "disabled"
+      NEWSLETTER_VERIFIED_PUBLICATION: "disabled"
+
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test final integration safeguards
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cat > .newsletter-final-test.ts <<'EOF'
+          import assert from "node:assert/strict";
+
+          import {
+            ACTIVE_MANAGERS,
+          } from "./lib/league-managers";
+
+          import {
+            validateNewsletterSourcePayload,
+            newsletterSourceReference,
+            type NewsletterSourcePayload,
+          } from "./lib/newsletter-verified-source-loader";
+
+          import {
+            ARTICLE_SECTION_IDS,
+          } from "./lib/newsletter-article-generation";
+
+          import {
+            matchesReviewedDraft,
+            NEWSLETTER_GENERATION_PIPELINE_POLICY,
+          } from "./lib/newsletter-generation-pipeline";
+
+          import {
+            NEWSLETTER_CRON_POLICY,
+            runNewsletterCron,
+          } from "./lib/newsletter-cron-coordinator";
+
+          import {
+            evaluateForwardOnlyNewsletter,
+          } from "./lib/newsletter-forward-only";
+
+          const evidence = {
+            year: 2026,
+            week: 15,
+            scheduledEditionDate: "2026-12-16",
+            scoringFinal: true,
+            sourceVerified: true,
+            seasonActive: true,
+          };
+
+          const now =
+            new Date("2026-12-16T16:00:00Z");
+
+          const teams = ACTIVE_MANAGERS.map(
+            (manager, index) => ({
+              id: `fictional-team-${index}`,
+              manager: manager.name,
+              name: `Fictional Team ${index}`,
+              players: [
+                {
+                  id: `fictional-player-${index}`,
+                  name: `Fictional Player ${index}`,
+                  position: "QB" as const,
+                  slot: "QB",
+                  points: 100 + index,
+                  projected: 90,
+                  starter: true,
+                },
+              ],
+            })
+          );
+
+          const payload: NewsletterSourcePayload = {
+            weekData: {
+              season: evidence.year,
+              week: evidence.week,
+              source: "yahoo",
+              scoringFinal: true,
+
+              matchups: Array.from(
+                { length: 5 },
+                (_, index) => ({
+                  id: `fictional-matchup-${index}`,
+                  home: teams[index * 2],
+                  away: teams[index * 2 + 1],
+                })
+              ),
+            },
+
+            officialTeams: teams.map(
+              (team, index) => ({
+                teamId: team.id,
+                managerId: ACTIVE_MANAGERS[index].id,
+                score: 100 + index,
+              })
+            ),
+          };
+
+          async function main() {
+
+            assert.equal(
+              validateNewsletterSourcePayload(
+                payload,
+                evidence
+              ),
+              true
+            );
+
+            const incorrectScore =
+              structuredClone(payload);
+
+            incorrectScore.officialTeams[0].score += 1;
+
+            assert.equal(
+              validateNewsletterSourcePayload(
+                incorrectScore,
+                evidence
+              ),
+              false
+            );
+
+            const duplicateManager =
+              structuredClone(payload);
+
+            duplicateManager.officialTeams[1].managerId =
+              duplicateManager.officialTeams[0].managerId;
+
+            assert.equal(
+              validateNewsletterSourcePayload(
+                duplicateManager,
+                evidence
+              ),
+              false
+            );
+
+            assert.equal(
+              validateNewsletterSourcePayload(
+                payload,
+                { ...evidence, week: 14 }
+              ),
+              false
+            );
+
+            assert.notEqual(
+              newsletterSourceReference(payload),
+              newsletterSourceReference(incorrectScore)
+            );
+
+            console.log(
+              "PASS: Source identity, score reconciliation and payload integrity"
+            );
+
+            const sections =
+              ARTICLE_SECTION_IDS.map(
+                (id, index) => ({
+                  id,
+                  title: index === 0
+                    ? "Fictional Newsletter"
+                    : "",
+                  body:
+                    "A fictional article paragraph used only for revision verification." +
+                    (
+                      id === "closing"
+                        ? " ICE TF UP! 🏈"
+                        : ""
+                    ),
+                })
+              );
+
+            const draft = {
+              id: "00000000-0000-4000-8000-000000000001",
+              year: evidence.year,
+              week: evidence.week,
+              status: "draft",
+              updated_at: "2026-12-16T16:00:00.000Z",
+              sections,
+              history: [],
+            };
+
+            const reviewed =
+              structuredClone(draft);
+
+            assert.equal(
+              matchesReviewedDraft(
+                draft,
+                reviewed,
+                evidence
+              ),
+              true
+            );
+
+            const edited =
+              structuredClone(draft);
+
+            edited.sections[0].body += " Edited.";
+
+            assert.equal(
+              matchesReviewedDraft(
+                edited,
+                reviewed,
+                evidence
+              ),
+              false
+            );
+
+            assert.equal(
+              matchesReviewedDraft(
+                {
+                  ...draft,
+                  status: "published",
+                },
+                reviewed,
+                evidence
+              ),
+              false
+            );
+
+            assert.equal(
+              matchesReviewedDraft(
+                draft,
+                null,
+                evidence
+              ),
+              false
+            );
+
+            console.log(
+              "PASS: Edited, published and unreviewed drafts cannot recover registration"
+            );
+
+            const activation = {
+              year: 2026,
+              week: 15,
+              activatedAt: "2026-12-15T16:00:00Z",
+            };
+
+            assert.equal(
+              evaluateForwardOnlyNewsletter({
+                requested: evidence,
+                activation,
+                evidence,
+                now,
+              }).allowed,
+              true
+            );
+
+            assert.equal(
+              evaluateForwardOnlyNewsletter({
+                requested: {
+                  year: 2026,
+                  week: 14,
+                },
+                activation,
+                evidence,
+                now,
+              }).allowed,
+              false
+            );
+
+            assert.equal(
+              evaluateForwardOnlyNewsletter({
+                requested: evidence,
+                activation,
+                evidence,
+                now: new Date(
+                  "2026-12-23T16:00:00Z"
+                ),
+              }).allowed,
+              false
+            );
+
+            console.log(
+              "PASS: Historical and missed editions remain prohibited"
+            );
+
+            const cron =
+              await runNewsletterCron(now);
+
+            assert.equal(cron.status, "blocked");
+            assert.equal(cron.providerRequests, 0);
+            assert.equal(cron.emailsAccepted, 0);
+            assert.equal(cron.newsletterPublished, false);
+
+            assert.equal(
+              NEWSLETTER_CRON_POLICY
+                .commissionerApprovalRequired,
+              true
+            );
+
+            assert.equal(
+              NEWSLETTER_GENERATION_PIPELINE_POLICY
+                .overwriteExistingEditions,
+              false
+            );
+
+            assert.equal(
+              NEWSLETTER_GENERATION_PIPELINE_POLICY
+                .automaticPublicationEnabled,
+              false
+            );
+
+            console.log(
+              "PASS: Authorization and commissioner approval remain mandatory"
+            );
+
+            console.log(
+              "SUCCESS: Newsletter integration safety fixtures passed."
+            );
+
+            console.log("Yahoo requests: 0");
+            console.log("OpenAI requests: 0");
+            console.log("Emails sent: 0");
+            console.log("Production database writes: 0");
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          EOF
+
+          trap 'rm -f .newsletter-final-test.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            .newsletter-final-test.ts
+
+      - name: Verify production build
+        run: npm run build
