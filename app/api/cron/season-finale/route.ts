@@ -23,6 +23,11 @@ import {
   getAnnualAwardDatabaseAccess,
 } from "../../../../lib/annual-award-database-service";
 
+import {
+  getApprovedFinalePublicationReadiness,
+  processApprovedFinalePublications,
+} from "../../../../lib/approved-finale-publication-service";
+
 export const runtime = "nodejs";
 
 export const dynamic = "force-dynamic";
@@ -99,12 +104,24 @@ export async function GET(
     const awardAccess =
       getAnnualAwardDatabaseAccess();
 
+    const publicationReadiness =
+      getApprovedFinalePublicationReadiness();
+
+    const publication =
+      await processApprovedFinalePublications();
+
+    const publicationEnabled =
+      publicationReadiness.awardsEnabled ||
+      publicationReadiness.documentariesEnabled;
+
     return NextResponse.json(
       {
         job: "season-finale",
 
         executionMode:
-          "readiness-check-only",
+          publicationEnabled
+            ? "approved-publication"
+            : "readiness-check-only",
 
         ...status,
 
@@ -119,13 +136,33 @@ export async function GET(
 
           commissionerApprovalRequired: true,
 
-          automaticPublicationEnabled: false,
+          automaticPublicationEnabled:
+            publicationReadiness.awardsEnabled,
 
-          databaseWrites: 0,
+          databaseWrites:
+            publication.awardsPublished * 2,
+
           emailsSent: 0,
         },
 
         annualFinale,
+
+        approvedPublication: {
+          ...publication,
+
+          awardsEnabled:
+            publicationReadiness.awardsEnabled,
+
+          documentariesEnabled:
+            publicationReadiness.documentariesEnabled,
+
+          historicalNewsletterBackfillEnabled:
+            false,
+
+          privateStorageRequired: true,
+
+          commissionerApprovalRequired: true,
+        },
 
         documentaries: {
           status: documentaries.status,
@@ -143,21 +180,38 @@ export async function GET(
             documentaries.queue,
 
           productionActivationEnabled: false,
+
           readyForExecution: false,
-          readyForPublication: false,
+
+          readyForPublication:
+            publicationReadiness
+              .documentariesEnabled,
+
           narrationRequests: 0,
+
           renderingRequests: 0,
-          databaseWrites: 0,
+
+          databaseWrites:
+            publication.documentariesPublished * 3,
+
           storageWrites: 0,
+
           emailsSent: 0,
+
           amountSpentCents: 0,
         },
       },
       {
-        status: 200,
+        status:
+          publication.status ===
+            "reconciliation-required"
+            ? 503
+            : 200,
+
         headers: RESPONSE_HEADERS,
       }
     );
+
   } catch {
     console.error(
       "Postseason readiness check failed."

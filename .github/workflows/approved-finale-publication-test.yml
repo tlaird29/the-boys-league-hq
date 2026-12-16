@@ -1,0 +1,390 @@
+name: Approved Finale Publication Integration
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/approved-finale-publication-service.ts"
+      - "lib/annual-award-*.ts"
+      - "lib/annual-season-*.ts"
+      - "lib/historical-access-policy.ts"
+      - "lib/documentary-*.ts"
+      - "app/api/cron/season-finale/**"
+      - "supabase/**"
+      - ".github/workflows/approved-finale-publication-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: approved-finale-publication-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  approved-finale-publication:
+    name: Verify Approved Finale Publication
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:16
+
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: finale_publication_ci
+
+        ports:
+          - 5432:5432
+
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: finale_publication_ci
+
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+      SUPABASE_SERVICE_ROLE_KEY: "ci-placeholder-service-role"
+
+      NEXT_TELEMETRY_DISABLED: "1"
+
+      CRON_SECRET: "isolated-finale-publication-ci"
+
+      FINALE_APPROVED_PUBLICATION: "disabled"
+      ANNUAL_AWARD_PUBLICATION: "disabled"
+      SEASON_VIDEO_PUBLICATION: "disabled"
+      HISTORICAL_FINALE_EXECUTION: "disabled"
+      ANNUAL_AWARD_REGISTRATION: "disabled"
+      ANNUAL_AWARD_APPROVAL: "disabled"
+      DOCUMENTARY_PRIVATE_UPLOAD: "disabled"
+      SEASON_VIDEO_REGISTRATION: "disabled"
+      SEASON_VIDEO_APPROVAL: "disabled"
+      NEWSLETTER_VERIFIED_DELIVERY: "disabled"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: |
+          npx tsc --noEmit
+
+      - name: Prepare isolated database roles
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+
+          create role anon;
+          create role authenticated;
+          create role service_role bypassrls;
+
+          SQL
+
+      - name: Apply publication dependencies
+        run: |
+          set -euo pipefail
+
+          for migration in \
+            supabase/007_season_archive_storage.sql \
+            supabase/migrations/202612090014_season_video_reviews.sql \
+            supabase/migrations/202612090015_commissioner_approval_queue.sql \
+            supabase/migrations/202612110001_annual_award_editions.sql \
+            supabase/migrations/202612140001_historical_finale_execution.sql \
+            supabase/migrations/202612160001_documentary_approval_integration.sql \
+            supabase/migrations/202612160002_documentary_private_storage.sql \
+            supabase/migrations/202612160003_documentary_commissioner_review.sql \
+            supabase/migrations/202612160005_annual_award_approval_integration.sql \
+            supabase/migrations/202612160006_approved_finale_publication.sql
+          do
+            echo "Applying $migration"
+
+            psql \
+              -v ON_ERROR_STOP=1 \
+              -f "$migration"
+          done
+
+      - name: Verify commissioner approval regressions
+        run: |
+          set -euo pipefail
+
+          psql \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/tests/annual_award_approval_integration_test.sql
+
+          psql \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/tests/documentary_commissioner_review_test.sql
+
+      - name: Verify atomic finale publication
+        run: |
+          psql \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/tests/approved_finale_publication_test.sql
+
+      - name: Verify publication authorization safeguards
+        run: |
+          set -euo pipefail
+
+          cat > approved-finale-publication-ci.ts <<'TS'
+          import assert from "node:assert/strict";
+
+          import {
+            APPROVED_FINALE_PUBLICATION_POLICY,
+            getApprovedFinalePublicationReadiness,
+            processApprovedFinalePublications,
+          } from "./lib/approved-finale-publication-service";
+
+          async function main() {
+
+            const initial =
+              getApprovedFinalePublicationReadiness();
+
+            assert.equal(initial.awardsEnabled, false);
+
+            assert.equal(
+              initial.documentariesEnabled,
+              false
+            );
+
+            assert.equal(
+              initial.automaticApprovalEnabled,
+              false
+            );
+
+            assert.equal(
+              initial.historicalNewsletterBackfillEnabled,
+              false
+            );
+
+            process.env.FINALE_APPROVED_PUBLICATION =
+              "enabled";
+
+            process.env.ANNUAL_AWARD_PUBLICATION =
+              "enabled";
+
+            process.env.SEASON_VIDEO_PUBLICATION =
+              "enabled";
+
+            process.env.HISTORICAL_COMMISSIONER_ID =
+              "synthetic-commissioner";
+
+            process.env.COMMISSIONER_EMAIL =
+              "commissioner@example.invalid";
+
+            process.env.ANNUAL_AWARD_AUTHORIZATION_REFERENCE =
+              "synthetic-award-reference";
+
+            process.env.HISTORICAL_FINALE_AUTHORIZATION_REFERENCE =
+              "synthetic-video-reference";
+
+            process.env.SEASON_ARCHIVE_AUTHORIZATION_REFERENCE =
+              "synthetic-archive-reference";
+
+            const attempted =
+              getApprovedFinalePublicationReadiness();
+
+            assert.equal(attempted.awardsEnabled, false);
+
+            assert.equal(
+              attempted.documentariesEnabled,
+              false
+            );
+
+            assert.equal(
+              APPROVED_FINALE_PUBLICATION_POLICY
+                .productionPublicationVerified,
+              false
+            );
+
+            const result =
+              await processApprovedFinalePublications();
+
+            assert.equal(result.status, "blocked");
+
+            assert.equal(result.awardsPublished, 0);
+
+            assert.equal(
+              result.documentariesPublished,
+              0
+            );
+
+            assert.equal(
+              result.historicalNewsletterJobs,
+              0
+            );
+
+            assert.equal(result.yahooRequests, 0);
+            assert.equal(result.aiRequests, 0);
+            assert.equal(result.renderingRequests, 0);
+            assert.equal(result.emailsSent, 0);
+            assert.equal(result.amountSpentCents, 0);
+
+            assert.equal(
+              result.publicStorageEnabled,
+              false
+            );
+
+            assert.equal(
+              result.automaticApprovalPerformed,
+              false
+            );
+
+            console.log(
+              "PASS: Environment flags cannot bypass authorization."
+            );
+
+            console.log(
+              "PASS: No live publication, spending, or historical newsletters."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            approved-finale-publication-ci.ts
+
+          rm approved-finale-publication-ci.ts
+
+      - name: Verify production website build
+        run: |
+          npm run build
+
+      - name: Verify scheduled publication safeguards
+        run: |
+          set -euo pipefail
+
+          npm run start -- --port 3100 \
+            > finale-publication-server.log 2>&1 &
+
+          SERVER_PID=$!
+
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+
+          for attempt in $(seq 1 60); do
+
+            if curl -fsS \
+              -H "Authorization: Bearer $CRON_SECRET" \
+              http://localhost:3100/api/cron/season-finale \
+              > finale-publication-response.json
+            then
+              break
+            fi
+
+            sleep 2
+
+          done
+
+          STATUS=$(curl -s \
+            -o /dev/null \
+            -w "%{http_code}" \
+            http://localhost:3100/api/cron/season-finale)
+
+          test "$STATUS" = "401"
+
+          node <<'JS'
+          const assert = require("node:assert/strict");
+
+          const data = require(
+            "./finale-publication-response.json"
+          );
+
+          assert.equal(
+            data.job,
+            "season-finale"
+          );
+
+          assert.equal(
+            data.executionMode,
+            "readiness-check-only"
+          );
+
+          assert.equal(
+            data.approvedPublication.status,
+            "blocked"
+          );
+
+          assert.equal(
+            data.approvedPublication.awardsPublished,
+            0
+          );
+
+          assert.equal(
+            data.approvedPublication.documentariesPublished,
+            0
+          );
+
+          assert.equal(
+            data.approvedPublication.historicalNewsletterJobs,
+            0
+          );
+
+          assert.equal(
+            data.approvedPublication.amountSpentCents,
+            0
+          );
+
+          assert.equal(
+            data.approvedPublication.publicStorageEnabled,
+            false
+          );
+
+          assert.equal(
+            data.approvedPublication.automaticApprovalPerformed,
+            false
+          );
+
+          console.log(
+            "PASS: Scheduled finale publication is safely blocked."
+          );
+          JS
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# The Boys League HQ"
+            echo "## Approved Finale Publication"
+            echo ""
+            echo "- Atomic annual award publication verified."
+            echo "- Commissioner-approved content preserved."
+            echo "- Documentary publication dependencies verified."
+            echo "- Private storage and fingerprint safeguards verified."
+            echo "- Publication queue synchronization verified."
+            echo "- Duplicate publication safeguards verified."
+            echo "- Website production build passed."
+            echo "- Scheduled endpoint authorization passed."
+            echo ""
+            echo "Live publication remains disabled."
+            echo "Historical newsletters generated: 0."
+            echo "Production spending: zero."
+          } >> "$GITHUB_STEP_SUMMARY"
