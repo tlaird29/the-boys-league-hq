@@ -41,27 +41,9 @@ jobs:
   verify-archive-integration:
     name: Verify Complete Season Archive Pipeline
 
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     timeout-minutes: 25
-
-    services:
-      postgres:
-        image: postgres:16
-
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: archive_integration_ci_password
-          POSTGRES_DB: archive_integration_ci
-
-        ports:
-          - 5432:5432
-
-        options: >-
-          --health-cmd "pg_isready -U postgres -d archive_integration_ci"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 10
 
     env:
       PGHOST: localhost
@@ -76,6 +58,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Start isolated PostgreSQL test database
+        env:
+          CI_POSTGRES_VERSION: "16"
+          CI_POSTGRES_DATABASE: "archive_integration_ci"
+          CI_POSTGRES_PASSWORD: "archive_integration_ci_password"
+        run: bash scripts/setup-ci-postgres.sh
 
       - name: Configure Node.js
         uses: actions/setup-node@v4

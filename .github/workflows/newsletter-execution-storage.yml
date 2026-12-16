@@ -14,32 +14,9 @@ permissions:
 jobs:
   verify-newsletter-execution-storage:
 
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     timeout-minutes: 15
-
-    services:
-
-      postgres:
-
-        image: postgres:16
-
-        env:
-
-          POSTGRES_USER: postgres
-
-          POSTGRES_PASSWORD: newsletter_ci
-
-          POSTGRES_DB: newsletter_ci
-
-        ports:
-          - 5432:5432
-
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
 
     env:
 
@@ -57,6 +34,13 @@ jobs:
 
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Start isolated PostgreSQL test database
+        env:
+          CI_POSTGRES_VERSION: "16"
+          CI_POSTGRES_DATABASE: "newsletter_ci"
+          CI_POSTGRES_PASSWORD: "newsletter_ci"
+        run: bash scripts/setup-ci-postgres.sh
 
       - name: Setup Node.js
         uses: actions/setup-node@v5

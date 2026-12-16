@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   historical-finale-execution:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     env:
@@ -38,23 +38,16 @@ jobs:
       NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
       HISTORICAL_FINALE_EXECUTION: "disabled"
 
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: ci-password
-          POSTGRES_DB: finale_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Start isolated PostgreSQL test database
+        env:
+          CI_POSTGRES_VERSION: "16"
+          CI_POSTGRES_DATABASE: "finale_test"
+          CI_POSTGRES_PASSWORD: "ci-password"
+        run: bash scripts/setup-ci-postgres.sh
 
       - name: Configure Node.js
         uses: actions/setup-node@v4

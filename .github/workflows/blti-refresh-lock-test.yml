@@ -337,27 +337,9 @@ jobs:
   verify-postgresql-lock:
     name: Verify PostgreSQL Distributed Lock
 
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     timeout-minutes: 10
-
-    services:
-      postgres:
-        image: postgres:15
-
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: blti_ci_test_only
-          POSTGRES_DB: blti_test
-
-        ports:
-          - 5432:5432
-
-        options: >-
-          --health-cmd "pg_isready -U postgres -d blti_test"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
 
     env:
       PGHOST: localhost
@@ -369,6 +351,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Start isolated PostgreSQL test database
+        env:
+          CI_POSTGRES_VERSION: "15"
+          CI_POSTGRES_DATABASE: "blti_test"
+          CI_POSTGRES_PASSWORD: "blti_ci_test_only"
+        run: bash scripts/setup-ci-postgres.sh
 
       - name: Install PostgreSQL client
         run: |

@@ -14,24 +14,9 @@ permissions:
 jobs:
   verify-historical-approval-persistence:
 
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     timeout-minutes: 15
-
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: fictional_test_password
-          POSTGRES_DB: approval_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres -d approval_test"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
 
     env:
       PGHOST: localhost
@@ -44,6 +29,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Start isolated PostgreSQL test database
+        env:
+          CI_POSTGRES_VERSION: "16"
+          CI_POSTGRES_DATABASE: "approval_test"
+          CI_POSTGRES_PASSWORD: "fictional_test_password"
+        run: bash scripts/setup-ci-postgres.sh
 
       - name: Setup Node.js
         uses: actions/setup-node@v5
