@@ -1,0 +1,679 @@
+name: Documentary Approval Integration
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  documentary-approval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16
+
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: documentary_test
+
+        ports:
+          - 5432:5432
+
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGPASSWORD: postgres
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript verification
+        run: npx tsc --noEmit
+
+      - name: Prepare isolated database
+        run: |
+          psql -h localhost \
+            -U postgres \
+            -d documentary_test \
+            -v ON_ERROR_STOP=1 <<'SQL'
+
+          create role anon;
+          create role authenticated;
+          create role service_role bypassrls;
+
+          SQL
+
+      - name: Apply review storage migrations
+        run: |
+          psql -h localhost \
+            -U postgres \
+            -d documentary_test \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612090014_season_video_reviews.sql
+
+          psql -h localhost \
+            -U postgres \
+            -d documentary_test \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612090015_commissioner_approval_queue.sql
+
+          psql -h localhost \
+            -U postgres \
+            -d documentary_test \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/migrations/202612160001_documentary_approval_integration.sql
+
+      - name: Verify production safeguards
+        run: |
+          cat > documentary-approval-ci.ts <<'TS'
+
+          import assert from "node:assert/strict";
+
+          import {
+            createHash,
+          } from "node:crypto";
+
+          import type {
+            SupabaseClient,
+          } from "@supabase/supabase-js";
+
+          import {
+            getSeasonVideoServiceReadiness,
+            getSeasonVideoApprovalRevision,
+            approveSeasonVideo,
+            SEASON_VIDEO_SERVICE_POLICY,
+          } from "./lib/season-video-review-service";
+
+          import {
+            getApprovalTaskKey,
+          } from "./lib/commissioner-approval-schedule";
+
+          async function main() {
+
+            const identity = {
+              season: 2025,
+              revision: 1,
+              sourceFingerprint: "a".repeat(64),
+              videoFingerprint: "b".repeat(64),
+            };
+
+            const revision =
+              getSeasonVideoApprovalRevision(
+                identity
+              );
+
+            assert.equal(
+              revision,
+              createHash("sha256")
+                .update(
+                  JSON.stringify([
+                    2025,
+                    1,
+                    "a".repeat(64),
+                    "b".repeat(64),
+                  ])
+                )
+                .digest("hex")
+            );
+
+            assert.notEqual(
+              revision,
+              getSeasonVideoApprovalRevision({
+                ...identity,
+                videoFingerprint:
+                  "c".repeat(64),
+              })
+            );
+
+            const taskKey =
+              getApprovalTaskKey({
+                category: "season-video",
+                season: 2025,
+                week: null,
+                revision,
+                readyAt:
+                  "2026-01-01T16:00:00Z",
+                status: "pending",
+                verified: true,
+                initialNotificationAt: null,
+                reminderNotificationAt: null,
+              });
+
+            assert.match(
+              taskKey,
+              /^[a-f0-9]{64}$/
+            );
+
+            const readiness =
+              getSeasonVideoServiceReadiness();
+
+            assert.equal(
+              readiness.ready,
+              false
+            );
+
+            assert.equal(
+              readiness.registrationEnabled,
+              false
+            );
+
+            assert.equal(
+              readiness.approvalEnabled,
+              false
+            );
+
+            assert.equal(
+              readiness.publicationEnabled,
+              false
+            );
+
+            assert.equal(
+              SEASON_VIDEO_SERVICE_POLICY
+                .automaticSpendingEnabled,
+              false
+            );
+
+            const fakeClient =
+              new Proxy({}, {
+                get() {
+                  throw new Error(
+                    "Database must not be contacted while authorization is blocked."
+                  );
+                },
+              }) as SupabaseClient;
+
+            const result =
+              await approveSeasonVideo(
+                fakeClient,
+                {
+                  identity,
+
+                  commissionerId:
+                    "fictional-commissioner",
+
+                  commissionerAuthenticated:
+                    true,
+                }
+              );
+
+            assert.equal(
+              result.status,
+              "blocked"
+            );
+
+            assert.equal(
+              result.databaseWrites,
+              0
+            );
+
+            assert.equal(
+              result.published,
+              false
+            );
+
+            console.log(
+              "PASS: Exact video revision identity"
+            );
+
+            console.log(
+              "PASS: Commissioner approval safety"
+            );
+
+            console.log(
+              "PASS: Production access remains locked"
+            );
+
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            documentary-approval-ci.ts
+
+      - name: Verify database permissions
+        run: |
+          psql -h localhost \
+            -U postgres \
+            -d documentary_test \
+            -v ON_ERROR_STOP=1 <<'SQL'
+
+          do $$
+          begin
+
+            if has_table_privilege(
+              'authenticated',
+              'public.season_video_reviews',
+              'SELECT'
+            ) then
+              raise exception
+                'Member video review access must remain disabled';
+            end if;
+
+            if has_function_privilege(
+              'authenticated',
+              'public.approve_registered_season_video(integer,integer,text,text,text,text)',
+              'EXECUTE'
+            ) then
+              raise exception
+                'Members must not approve documentaries';
+            end if;
+
+            if has_function_privilege(
+              'anon',
+              'public.register_verified_season_video(integer,integer,text,text,text,numeric,timestamptz,text)',
+              'EXECUTE'
+            ) then
+              raise exception
+                'Anonymous registration must be denied';
+            end if;
+
+            if has_function_privilege(
+              'service_role',
+              'public.approve_season_video_revision(integer,integer,text,text,text)',
+              'EXECUTE'
+            ) then
+              raise exception
+                'Legacy approval bypass remains enabled';
+            end if;
+
+            if has_table_privilege(
+              'service_role',
+              'public.season_video_reviews',
+              'INSERT'
+            ) then
+              raise exception
+                'Reviews must use atomic registration';
+            end if;
+
+          end;
+          $$;
+
+          SQL
+
+      - name: Verify atomic review registration
+        run: |
+          psql -h localhost \
+            -U postgres \
+            -d documentary_test \
+            -v ON_ERROR_STOP=1 <<'SQL'
+
+          do $$
+          declare
+            source_hash text := repeat('a', 64);
+            video_one text := repeat('b', 64);
+            video_two text := repeat('c', 64);
+            video_three text := repeat('d', 64);
+
+            inspected timestamptz :=
+              now() - interval '1 hour';
+
+            auth_ref text :=
+              'fictional-test-only';
+
+            result text;
+            first_key text;
+            second_key text;
+            third_key text;
+
+          begin
+
+            result :=
+              public.register_verified_season_video(
+                2025,
+                1,
+                source_hash,
+                video_one,
+                'incorrect/path.mp4',
+                120,
+                inspected,
+                auth_ref
+              );
+
+            if result <> 'invalid' then
+              raise exception
+                'Invalid storage path accepted';
+            end if;
+
+            result :=
+              public.register_verified_season_video(
+                2025,
+                1,
+                source_hash,
+                video_one,
+                format(
+                  '2025/revision-1/%s.mp4',
+                  video_one
+                ),
+                120,
+                inspected,
+                auth_ref
+              );
+
+            if result <> 'registered' then
+              raise exception
+                'Initial registration failed: %',
+                result;
+            end if;
+
+            select approval_task_key
+            into first_key
+            from public.season_video_reviews
+            where season = 2025
+              and revision = 1;
+
+            if first_key is null then
+              raise exception
+                'Approval queue identity missing';
+            end if;
+
+            result :=
+              public.register_verified_season_video(
+                2025,
+                1,
+                source_hash,
+                video_one,
+                format(
+                  '2025/revision-1/%s.mp4',
+                  video_one
+                ),
+                120,
+                inspected,
+                auth_ref
+              );
+
+            if result <> 'already-registered' then
+              raise exception
+                'Duplicate registration was not recovered';
+            end if;
+
+            result :=
+              public.register_verified_season_video(
+                2025,
+                1,
+                source_hash,
+                video_two,
+                format(
+                  '2025/revision-1/%s.mp4',
+                  video_two
+                ),
+                120,
+                inspected,
+                auth_ref
+              );
+
+            if result <> 'conflict' then
+              raise exception
+                'Existing video revision was replaced';
+            end if;
+
+            result :=
+              public.register_verified_season_video(
+                2025,
+                2,
+                source_hash,
+                video_two,
+                format(
+                  '2025/revision-2/%s.mp4',
+                  video_two
+                ),
+                120,
+                inspected,
+                auth_ref
+              );
+
+            if result <> 'registered' then
+              raise exception
+                'Second registration failed';
+            end if;
+
+            if not exists (
+              select 1
+              from public.commissioner_approval_tasks
+              where task_key = first_key
+                and status = 'superseded'
+            ) then
+              raise exception
+                'Previous pending revision was not superseded';
+            end if;
+
+            result :=
+              public.approve_registered_season_video(
+                2025,
+                1,
+                source_hash,
+                video_one,
+                'fictional-commissioner',
+                auth_ref
+              );
+
+            if result <> 'stale' then
+              raise exception
+                'Outdated video approval accepted';
+            end if;
+
+            result :=
+              public.approve_registered_season_video(
+                2025,
+                2,
+                source_hash,
+                video_two,
+                'fictional-commissioner',
+                'incorrect-authorization'
+              );
+
+            if result <> 'conflict' then
+              raise exception
+                'Changed authorization accepted';
+            end if;
+
+            result :=
+              public.approve_registered_season_video(
+                2025,
+                2,
+                source_hash,
+                video_one,
+                'fictional-commissioner',
+                auth_ref
+              );
+
+            if result <> 'conflict' then
+              raise exception
+                'Mismatched fingerprint accepted';
+            end if;
+
+            result :=
+              public.approve_registered_season_video(
+                2025,
+                2,
+                source_hash,
+                video_two,
+                'fictional-commissioner',
+                auth_ref
+              );
+
+            if result <> 'approved' then
+              raise exception
+                'Valid approval failed: %',
+                result;
+            end if;
+
+            select approval_task_key
+            into second_key
+            from public.season_video_reviews
+            where season = 2025
+              and revision = 2;
+
+            if not exists (
+              select 1
+              from public.season_video_reviews v
+              join public.commissioner_approval_tasks t
+                on t.task_key = v.approval_task_key
+              where v.season = 2025
+                and v.revision = 2
+                and t.status = 'approved'
+                and v.approved_by = t.approved_by
+                and v.approved_at = t.approved_at
+                and v.published_at is null
+            ) then
+              raise exception
+                'Review and approval queue are not synchronized';
+            end if;
+
+            if public.claim_commissioner_notification(
+              second_key,
+              'initial'
+            ) then
+              raise exception
+                'Approved video remains eligible for reminders';
+            end if;
+
+            result :=
+              public.approve_registered_season_video(
+                2025,
+                2,
+                source_hash,
+                video_two,
+                'fictional-commissioner',
+                auth_ref
+              );
+
+            if result <> 'already-approved' then
+              raise exception
+                'Approval retry was not idempotent';
+            end if;
+
+            -- Simulate an existing published revision
+            -- within this fictional test database.
+
+            update public.season_video_reviews
+            set published_at = now()
+            where season = 2025
+              and revision = 2;
+
+            update public.commissioner_approval_tasks
+            set status = 'published'
+            where task_key = second_key;
+
+            result :=
+              public.register_verified_season_video(
+                2025,
+                3,
+                source_hash,
+                video_three,
+                format(
+                  '2025/revision-3/%s.mp4',
+                  video_three
+                ),
+                120,
+                inspected,
+                auth_ref
+              );
+
+            if result <> 'registered' then
+              raise exception
+                'New revision registration failed';
+            end if;
+
+            if not exists (
+              select 1
+              from public.season_video_reviews v
+              join public.commissioner_approval_tasks t
+                on t.task_key = v.approval_task_key
+              where v.season = 2025
+                and v.revision = 2
+                and v.published_at is not null
+                and t.status = 'published'
+            ) then
+              raise exception
+                'Previously published video was altered';
+            end if;
+
+            select approval_task_key
+            into third_key
+            from public.season_video_reviews
+            where season = 2025
+              and revision = 3;
+
+            if (
+              select count(*)
+              from public.commissioner_approval_tasks
+              where season = 2025
+                and category = 'season-video'
+                and status = 'pending'
+            ) <> 1 then
+              raise exception
+                'Multiple active approvals exist';
+            end if;
+
+            if not exists (
+              select 1
+              from public.commissioner_approval_tasks
+              where task_key = third_key
+                and status = 'pending'
+                and verified = true
+            ) then
+              raise exception
+                'Latest video approval missing';
+            end if;
+
+            if exists (
+              select 1
+              from public.commissioner_approval_tasks
+              where category = 'newsletter'
+            ) then
+              raise exception
+                'Historical newsletter creation detected';
+            end if;
+
+            raise notice
+              'PASS: Atomic registration';
+
+            raise notice
+              'PASS: Stale revision rejection';
+
+            raise notice
+              'PASS: Commissioner approval synchronization';
+
+            raise notice
+              'PASS: Duplicate execution protection';
+
+            raise notice
+              'PASS: Existing published video preserved';
+
+            raise notice
+              'PASS: No historical newsletter backfill';
+
+          end;
+          $$;
+
+          SQL
+
+      - name: Verify production website build
+        run: npm run build
