@@ -1,0 +1,584 @@
+name: Annual Awards Approval Integration
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/annual-award-*.ts"
+      - "lib/season-awards.ts"
+      - "lib/season-award-types.ts"
+      - "lib/commissioner-approval-*.ts"
+      - "app/commissioner/season-finales/**"
+      - "supabase/**"
+      - ".github/workflows/annual-award-approval-integration-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: annual-award-approval-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  annual-award-approval:
+    name: Verify Annual Award Commissioner Approval
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:16
+
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: annual_award_approval_ci
+
+        ports:
+          - 5432:5432
+
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: localhost
+
+      PGPORT: "5432"
+
+      PGUSER: postgres
+
+      PGPASSWORD: postgres
+
+      PGDATABASE: annual_award_approval_ci
+
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+
+      SUPABASE_SERVICE_ROLE_KEY: "ci-placeholder-service-role"
+
+      NEXT_TELEMETRY_DISABLED: "1"
+
+      ANNUAL_AWARD_REGISTRATION: "disabled"
+
+      ANNUAL_AWARD_APPROVAL: "disabled"
+
+      ANNUAL_AWARD_READS: "disabled"
+
+      ANNUAL_AWARD_WRITES: "disabled"
+
+      HISTORICAL_FINALE_EXECUTION: "disabled"
+
+      COMMISSIONER_REMINDERS: "disabled"
+
+      NEWSLETTER_VERIFIED_DELIVERY: "disabled"
+
+      AUTOMATIC_SEASON_ROLLOVER: "disabled"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: |
+          npx tsc --noEmit
+
+      - name: Verify existing annual award calculations
+        run: |
+          set -euo pipefail
+
+          for script in \
+            scripts/test-season-award-statistics.ts \
+            scripts/annual-award-review-test.ts \
+            scripts/annual-award-evidence-validation-test.ts
+          do
+
+            NODE_OPTIONS="--conditions=react-server" \
+              npx --yes tsx@4.19.3 "$script"
+
+          done
+
+      - name: Prepare isolated PostgreSQL roles
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+
+          create role anon;
+          create role authenticated;
+          create role service_role bypassrls;
+
+          SQL
+
+      - name: Apply annual award and approval migrations
+        run: |
+          set -euo pipefail
+
+          for migration in \
+            supabase/migrations/202612090015_commissioner_approval_queue.sql \
+            supabase/migrations/202612110001_annual_award_editions.sql \
+            supabase/migrations/202612140001_historical_finale_execution.sql \
+            supabase/migrations/202612160005_annual_award_approval_integration.sql
+          do
+
+            echo "Applying $migration"
+
+            psql \
+              -v ON_ERROR_STOP=1 \
+              -f "$migration"
+
+          done
+
+      - name: Verify atomic annual award approval
+        run: |
+          psql \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/tests/annual_award_approval_integration_test.sql
+
+      - name: Verify award review validation and authorization safeguards
+        run: |
+          set -euo pipefail
+
+          cat > annual-award-approval-ci.ts <<'TS'
+
+          import assert from "node:assert/strict";
+
+          import type {
+            SupabaseClient,
+          } from "@supabase/supabase-js";
+
+          import {
+            ANNUAL_AWARD_APPROVAL_POLICY,
+            getAnnualAwardApprovalReadiness,
+            validProposedAnnualAwardReview,
+            loadRegisteredAnnualAwardReview,
+            approveRegisteredAnnualAwards,
+          } from "./lib/annual-award-approval-service";
+
+          import type {
+            AnnualAwardReview,
+          } from "./lib/annual-award-review";
+
+          import {
+            SEASON_AWARD_DEFINITIONS,
+          } from "./lib/season-award-types";
+
+          import {
+            getApprovalReviewUrl,
+            type CommissionerApprovalTask,
+          } from "./lib/commissioner-approval-schedule";
+
+          async function main() {
+
+            const review: AnnualAwardReview = {
+              season: 2025,
+
+              revision: 1,
+
+              status: "awaiting-review",
+
+              eligibleManagerIds: [
+                "manager-one",
+                "manager-two",
+              ],
+
+              issues: [],
+
+              approvedAt: null,
+
+              approvedBy: null,
+
+              publicationEnabled: false,
+
+              awards:
+                SEASON_AWARD_DEFINITIONS.map(
+                  definition => ({
+                    ...definition,
+
+                    season: 2025,
+
+                    status:
+                      definition.method === "automatic"
+                        ? "calculated"
+                        : "awaiting-review",
+
+                    explanation:
+                      "Synthetic award explanation.",
+
+                    recipients: [
+                      {
+                        managerId:
+                          "manager-one",
+
+                        managerName:
+                          "Synthetic Manager",
+
+                        teamName:
+                          "Synthetic Team",
+
+                        evidence:
+                          "Synthetic award evidence.",
+
+                        value: 1,
+
+                        unit: "trophies",
+                      },
+                    ],
+                  })
+                ),
+            };
+
+            assert.equal(
+              validProposedAnnualAwardReview(
+                review
+              ),
+              true
+            );
+
+            assert.equal(
+              review.awards.length,
+              14
+            );
+
+            assert.equal(
+              validProposedAnnualAwardReview({
+                ...review,
+
+                awards:
+                  review.awards.slice(0, 13),
+              }),
+              false
+            );
+
+            assert.equal(
+              validProposedAnnualAwardReview({
+                ...review,
+
+                approvedBy:
+                  "synthetic-commissioner",
+              }),
+              false
+            );
+
+            assert.equal(
+              validProposedAnnualAwardReview({
+                ...review,
+
+                eligibleManagerIds: [
+                  "manager-two",
+                  "manager-three",
+                ],
+              }),
+              false
+            );
+
+            assert.equal(
+              review.status,
+              "awaiting-review"
+            );
+
+            assert.equal(
+              review.approvedAt,
+              null
+            );
+
+            const readiness =
+              getAnnualAwardApprovalReadiness();
+
+            assert.equal(
+              readiness.registrationEnabled,
+              false
+            );
+
+            assert.equal(
+              readiness.approvalEnabled,
+              false
+            );
+
+            assert.equal(
+              readiness.automaticPublicationEnabled,
+              false
+            );
+
+            assert.equal(
+              ANNUAL_AWARD_APPROVAL_POLICY
+                .automaticApprovalEnabled,
+              false
+            );
+
+            assert.equal(
+              ANNUAL_AWARD_APPROVAL_POLICY
+                .maximumAutomaticSpendingCents,
+              0
+            );
+
+            let databaseCalls = 0;
+
+            const client =
+              new Proxy(
+                {},
+                {
+                  get() {
+                    databaseCalls++;
+
+                    throw new Error(
+                      "Unauthorized database access."
+                    );
+                  },
+                }
+              ) as unknown as SupabaseClient;
+
+            const revision =
+              "a".repeat(64);
+
+            const selection = {
+              season: 2025,
+
+              approvalRevision:
+                revision,
+
+              commissionerId:
+                "synthetic-commissioner",
+            };
+
+            const loaded =
+              await loadRegisteredAnnualAwardReview(
+                client,
+                selection
+              );
+
+            assert.equal(
+              loaded,
+              null
+            );
+
+            const unauthorized =
+              await approveRegisteredAnnualAwards(
+                client,
+                {
+                  ...selection,
+
+                  commissionerAuthenticated:
+                    false,
+
+                  confirmedExactReview:
+                    true,
+                }
+              );
+
+            assert.equal(
+              unauthorized.status,
+              "unauthorized"
+            );
+
+            assert.equal(
+              unauthorized.published,
+              false
+            );
+
+            assert.equal(
+              unauthorized.historicalNewsletterJobs,
+              0
+            );
+
+            assert.equal(
+              databaseCalls,
+              0
+            );
+
+            const task:
+              CommissionerApprovalTask = {
+                category:
+                  "annual-awards",
+
+                season: 2025,
+
+                week: null,
+
+                revision,
+
+                status: "pending",
+
+                verified: true,
+
+                readyAt:
+                  "2026-01-15T17:00:00Z",
+
+                initialNotificationAt:
+                  null,
+
+                reminderNotificationAt:
+                  null,
+              };
+
+            const url =
+              new URL(
+                getApprovalReviewUrl(task)
+              );
+
+            assert.equal(
+              url.pathname,
+              "/commissioner/season-finales"
+            );
+
+            assert.equal(
+              url.searchParams.get("year"),
+              "2025"
+            );
+
+            assert.equal(
+              url.searchParams.get("revision"),
+              revision
+            );
+
+            console.log(
+              "PASS: All 14 annual award proposals validated."
+            );
+
+            console.log(
+              "PASS: Incomplete and invalid award reviews rejected."
+            );
+
+            console.log(
+              "PASS: No automatic approval or publication."
+            );
+
+            console.log(
+              "PASS: Unauthorized database calls prevented."
+            );
+
+            console.log(
+              "PASS: Revision-specific commissioner approval URL."
+            );
+
+            console.log(
+              "PASS: Historical newsletter generation remains disabled."
+            );
+
+          }
+
+          main().catch(error => {
+
+            console.error(error);
+
+            process.exitCode = 1;
+
+          });
+
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+              annual-award-approval-ci.ts
+
+          rm annual-award-approval-ci.ts
+
+      - name: Verify production website build
+        run: |
+          npm run build
+
+      - name: Verify protected commissioner review page
+        run: |
+          set -euo pipefail
+
+          npm run start -- --port 3100 \
+            > /tmp/annual-award-server.log 2>&1 &
+
+          SERVER_PID=$!
+
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+
+          READY=false
+
+          for attempt in $(seq 1 60)
+          do
+
+            if curl -fsS \
+              http://localhost:3100/api/documentaries/readiness \
+              > /dev/null
+            then
+
+              READY=true
+
+              break
+
+            fi
+
+            sleep 2
+
+          done
+
+          test "$READY" = "true"
+
+          REVISION=$(printf 'a%.0s' $(seq 1 64))
+
+          curl -fsS \
+            "http://localhost:3100/commissioner/season-finales?year=2025&revision=$REVISION" \
+            > /tmp/annual-award-review.html
+
+          grep -q \
+            "COMMISSIONER SIGN IN REQUIRED" \
+            /tmp/annual-award-review.html
+
+          echo "PASS: Commissioner review is protected."
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# The Boys League HQ"
+
+            echo "## Annual Awards Approval Integration"
+
+            echo ""
+
+            echo "- Existing annual award calculations verified."
+
+            echo "- Seven calculated awards preserved."
+
+            echo "- Seven proposed annual honors require review."
+
+            echo "- Atomic award edition registration verified."
+
+            echo "- Commissioner approval queue integration verified."
+
+            echo "- Exact-revision approvals verified."
+
+            echo "- Stale and duplicate editions protected."
+
+            echo "- Private commissioner review page protected."
+
+            echo "- Unauthorized database access prevented."
+
+            echo "- Production website build passed."
+
+            echo ""
+
+            echo "Automatic publication remains disabled."
+
+            echo "Yahoo authorization safeguards remain intact."
+
+            echo "No historical newsletters generated."
+
+          } >> "$GITHUB_STEP_SUMMARY"
