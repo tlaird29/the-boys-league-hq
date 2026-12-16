@@ -1,4 +1,3 @@
-
 import { createHash } from "node:crypto";
 
 export type ApprovalCategory =
@@ -7,7 +6,7 @@ export type ApprovalCategory =
   | "season-video";
 
 export const COMMISSIONER_APPROVAL_POLICY = {
-  version: "1.0.0",
+  version: "1.1.0",
   timezone: "America/Boise",
   newsletterDay: "Wed",
   newsletterReminderDay: "Thu",
@@ -23,8 +22,10 @@ export const APPROVAL_RESPONSIBILITIES = {
     title: "Weekly Newsletter",
     href: "/commissioner/newsletters",
     frequency: "Weekly during the fantasy season",
-    initialNotification: "Wednesday when ready",
-    reminder: "Thursday morning if pending",
+    initialNotification:
+      "Wednesday when ready",
+    reminder:
+      "Thursday morning if pending",
     description:
       "Review the weekly newspaper, request changes if needed, and approve publication.",
   },
@@ -32,10 +33,12 @@ export const APPROVAL_RESPONSIBILITIES = {
   "annual-awards": {
     title: "Annual Awards",
     href: "/commissioner/season-finales",
-    frequency: "Once per completed season",
+    frequency:
+      "Once per completed season",
     initialNotification:
       "After championship finalization",
-    reminder: "48 hours after notification",
+    reminder:
+      "48 hours after notification",
     description:
       "Review annual awards and manager superlatives before publication.",
   },
@@ -43,10 +46,12 @@ export const APPROVAL_RESPONSIBILITIES = {
   "season-video": {
     title: "Season Recap Video",
     href: "/commissioner/documentaries",
-    frequency: "Once per completed season",
+    frequency:
+      "Once per completed season",
     initialNotification:
       "When the finished video is ready",
-    reminder: "48 hours after notification",
+    reminder:
+      "48 hours after notification",
     description:
       "Watch the finished documentary and approve the exact video revision.",
   },
@@ -58,19 +63,26 @@ export type CommissionerApprovalTask = {
   week: number | null;
   revision: string;
   readyAt: string;
+
   status:
     | "pending"
     | "approved"
     | "published"
     | "superseded";
+
   verified: boolean;
-  initialNotificationAt: string | null;
-  reminderNotificationAt: string | null;
+
+  initialNotificationAt:
+    string | null;
+
+  reminderNotificationAt:
+    string | null;
 };
 
 export function validApprovalTask(
   task: CommissionerApprovalTask
 ): boolean {
+
   return (
     !!task &&
     Object.prototype.hasOwnProperty.call(
@@ -80,6 +92,7 @@ export function validApprovalTask(
     Number.isInteger(task.season) &&
     task.season >= 2020 &&
     task.season <= 2100 &&
+    typeof task.revision === "string" &&
     /^[a-f0-9]{64}$/.test(task.revision) &&
     Number.isFinite(Date.parse(task.readyAt)) &&
     (
@@ -87,6 +100,7 @@ export function validApprovalTask(
         ? Number.isInteger(task.week) &&
           Number(task.week) >= 1 &&
           Number(task.week) <= 18
+
         : task.week === null
     ) &&
     [
@@ -101,54 +115,82 @@ export function validApprovalTask(
 export function getApprovalTaskKey(
   task: CommissionerApprovalTask
 ): string {
+
   if (!validApprovalTask(task)) {
-    throw new Error("Invalid approval task.");
+    throw new Error(
+      "Invalid approval task."
+    );
   }
 
   return createHash("sha256")
-    .update(JSON.stringify([
-      task.category,
-      task.season,
-      task.week,
-      task.revision,
-    ]))
+    .update(
+      JSON.stringify([
+        task.category,
+        task.season,
+        task.week,
+        task.revision,
+      ])
+    )
     .digest("hex");
 }
 
-function localDate(date: Date): string {
-  const parts = new Intl.DateTimeFormat(
-    "en-US",
-    {
-      timeZone: "America/Boise",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }
-  ).formatToParts(date);
+function localDate(
+  date: Date
+): string {
+
+  const parts =
+    new Intl.DateTimeFormat(
+      "en-US",
+      {
+        timeZone: "America/Boise",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }
+    ).formatToParts(date);
 
   const get = (type: string) =>
-    parts.find(p => p.type === type)?.value;
+    parts.find(
+      part => part.type === type
+    )?.value;
 
-  return `${get("year")}-${get("month")}-${get("day")}`;
+  return (
+    `${get("year")}-` +
+    `${get("month")}-` +
+    `${get("day")}`
+  );
 }
 
-function nextThursday(date: Date): string {
-  const local = localDate(date);
+function nextThursday(
+  date: Date
+): string {
 
-  const cursor = new Date(
-    `${local}T12:00:00Z`
-  );
+  const local =
+    localDate(date);
+
+  const cursor =
+    new Date(
+      `${local}T12:00:00Z`
+    );
 
   do {
     cursor.setUTCDate(
       cursor.getUTCDate() + 1
     );
-  } while (cursor.getUTCDay() !== 4);
 
-  return cursor.toISOString().slice(0, 10);
+  } while (
+    cursor.getUTCDay() !== 4
+  );
+
+  return cursor
+    .toISOString()
+    .slice(0, 10);
 }
 
-function localHour(date: Date): number {
+function localHour(
+  date: Date
+): number {
+
   return Number(
     new Intl.DateTimeFormat(
       "en-US",
@@ -164,14 +206,23 @@ function localHour(date: Date): number {
 export function getApprovalReviewUrl(
   task: CommissionerApprovalTask
 ): string {
+
   if (!validApprovalTask(task)) {
-    throw new Error("Invalid approval task.");
+    throw new Error(
+      "Invalid approval task."
+    );
   }
 
+  // Keep the original Documentary HQ workspace.
+  // Revision-specific approval emails open the
+  // private final-video review page instead.
+
   const path =
-    APPROVAL_RESPONSIBILITIES[
-      task.category
-    ].href;
+    task.category === "season-video"
+      ? "/commissioner/documentaries/final-review"
+      : APPROVAL_RESPONSIBILITIES[
+          task.category
+        ].href;
 
   const url = new URL(
     path,
@@ -202,12 +253,14 @@ export function evaluateApprovalNotification(
   task: CommissionerApprovalTask,
   now = new Date()
 ) {
-  const stop = (reason: string) => ({
-    due: false as const,
-    kind: null,
-    notificationKey: null,
-    reason,
-  });
+
+  const stop =
+    (reason: string) => ({
+      due: false as const,
+      kind: null,
+      notificationKey: null,
+      reason,
+    });
 
   if (
     !Number.isFinite(now.getTime()) ||
@@ -220,26 +273,36 @@ export function evaluateApprovalNotification(
     );
   }
 
-  const readyAt = Date.parse(task.readyAt);
+  const readyAt =
+    Date.parse(task.readyAt);
 
   if (readyAt > now.getTime()) {
-    return stop("Task is not ready.");
+    return stop(
+      "Task is not ready."
+    );
   }
 
   const due = (
     kind: "initial" | "reminder"
   ) => ({
     due: true as const,
+
     kind,
+
     notificationKey:
       `boys-approval-${getApprovalTaskKey(task)}-${kind}`,
-    reason: "Commissioner review required.",
+
+    reason:
+      "Commissioner review required.",
   });
 
   if (
     task.initialNotificationAt === null
   ) {
-    if (task.reminderNotificationAt !== null) {
+
+    if (
+      task.reminderNotificationAt !== null
+    ) {
       return stop(
         "Invalid notification history."
       );
@@ -270,12 +333,17 @@ export function evaluateApprovalNotification(
     );
   }
 
-  if (task.category === "newsletter") {
-    const reminderDate = nextThursday(
-      new Date(initial)
-    );
+  if (
+    task.category === "newsletter"
+  ) {
 
-    const today = localDate(now);
+    const reminderDate =
+      nextThursday(
+        new Date(initial)
+      );
+
+    const today =
+      localDate(now);
 
     if (
       today < reminderDate ||
@@ -293,7 +361,8 @@ export function evaluateApprovalNotification(
   }
 
   const elapsedHours =
-    (now.getTime() - initial) / 3600000;
+    (now.getTime() - initial) /
+      3600000;
 
   if (
     elapsedHours <

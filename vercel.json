@@ -27,6 +27,10 @@
     {
       "path": "/api/cron/blti-valuations",
       "schedule": "0 14 * * *"
+    },
+    {
+      "path": "/api/cron/commissioner-maintenance",
+      "schedule": "0 15 * * *"
     }
   ]
 }
