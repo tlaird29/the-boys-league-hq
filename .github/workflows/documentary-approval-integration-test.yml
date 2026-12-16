@@ -36,6 +36,20 @@ jobs:
     env:
       PGPASSWORD: postgres
 
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+      SUPABASE_SERVICE_ROLE_KEY: "ci-placeholder-service-role"
+
+      HISTORICAL_FINALE_EXECUTION: "disabled"
+      DOCUMENTARY_RENDER_WORKER: "disabled"
+      SEASON_VIDEO_REGISTRATION: "disabled"
+      SEASON_VIDEO_APPROVAL: "disabled"
+      SEASON_VIDEO_PUBLICATION: "disabled"
+      COMMISSIONER_REMINDERS: "disabled"
+
+      NEXT_TELEMETRY_DISABLED: "1"
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -43,7 +57,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: "22"
 
       - name: Install dependencies
         run: npm install --no-audit --no-fund
@@ -89,10 +103,7 @@ jobs:
           cat > documentary-approval-ci.ts <<'TS'
 
           import assert from "node:assert/strict";
-
-          import {
-            createHash,
-          } from "node:crypto";
+          import { createHash } from "node:crypto";
 
           import type {
             SupabaseClient,
@@ -110,7 +121,6 @@ jobs:
           } from "./lib/commissioner-approval-schedule";
 
           async function main() {
-
             const identity = {
               season: 2025,
               revision: 1,
@@ -119,9 +129,7 @@ jobs:
             };
 
             const revision =
-              getSeasonVideoApprovalRevision(
-                identity
-              );
+              getSeasonVideoApprovalRevision(identity);
 
             assert.equal(
               revision,
@@ -141,24 +149,21 @@ jobs:
               revision,
               getSeasonVideoApprovalRevision({
                 ...identity,
-                videoFingerprint:
-                  "c".repeat(64),
+                videoFingerprint: "c".repeat(64),
               })
             );
 
-            const taskKey =
-              getApprovalTaskKey({
-                category: "season-video",
-                season: 2025,
-                week: null,
-                revision,
-                readyAt:
-                  "2026-01-01T16:00:00Z",
-                status: "pending",
-                verified: true,
-                initialNotificationAt: null,
-                reminderNotificationAt: null,
-              });
+            const taskKey = getApprovalTaskKey({
+              category: "season-video",
+              season: 2025,
+              week: null,
+              revision,
+              readyAt: "2026-01-01T16:00:00Z",
+              status: "pending",
+              verified: true,
+              initialNotificationAt: null,
+              reminderNotificationAt: null,
+            });
 
             assert.match(
               taskKey,
@@ -168,25 +173,10 @@ jobs:
             const readiness =
               getSeasonVideoServiceReadiness();
 
-            assert.equal(
-              readiness.ready,
-              false
-            );
-
-            assert.equal(
-              readiness.registrationEnabled,
-              false
-            );
-
-            assert.equal(
-              readiness.approvalEnabled,
-              false
-            );
-
-            assert.equal(
-              readiness.publicationEnabled,
-              false
-            );
+            assert.equal(readiness.ready, false);
+            assert.equal(readiness.registrationEnabled, false);
+            assert.equal(readiness.approvalEnabled, false);
+            assert.equal(readiness.publicationEnabled, false);
 
             assert.equal(
               SEASON_VIDEO_SERVICE_POLICY
@@ -194,56 +184,30 @@ jobs:
               false
             );
 
-            const fakeClient =
-              new Proxy({}, {
-                get() {
-                  throw new Error(
-                    "Database must not be contacted while authorization is blocked."
-                  );
-                },
-              }) as SupabaseClient;
+            const fakeClient = new Proxy({}, {
+              get() {
+                throw new Error(
+                  "Database must not be contacted while authorization is blocked."
+                );
+              },
+            }) as SupabaseClient;
 
-            const result =
-              await approveSeasonVideo(
-                fakeClient,
-                {
-                  identity,
-
-                  commissionerId:
-                    "fictional-commissioner",
-
-                  commissionerAuthenticated:
-                    true,
-                }
-              );
-
-            assert.equal(
-              result.status,
-              "blocked"
+            const result = await approveSeasonVideo(
+              fakeClient,
+              {
+                identity,
+                commissionerId: "fictional-commissioner",
+                commissionerAuthenticated: true,
+              }
             );
 
-            assert.equal(
-              result.databaseWrites,
-              0
-            );
+            assert.equal(result.status, "blocked");
+            assert.equal(result.databaseWrites, 0);
+            assert.equal(result.published, false);
 
-            assert.equal(
-              result.published,
-              false
-            );
-
-            console.log(
-              "PASS: Exact video revision identity"
-            );
-
-            console.log(
-              "PASS: Commissioner approval safety"
-            );
-
-            console.log(
-              "PASS: Production access remains locked"
-            );
-
+            console.log("PASS: Exact video revision identity");
+            console.log("PASS: Commissioner approval safety");
+            console.log("PASS: Production access remains locked");
           }
 
           main().catch(error => {
@@ -252,6 +216,8 @@ jobs:
           });
 
           TS
+
+          trap 'rm -f documentary-approval-ci.ts' EXIT
 
           NODE_OPTIONS="--conditions=react-server" \
             npx --yes tsx@4.19.3 \
@@ -346,14 +312,9 @@ jobs:
 
             result :=
               public.register_verified_season_video(
-                2025,
-                1,
-                source_hash,
-                video_one,
+                2025, 1, source_hash, video_one,
                 'incorrect/path.mp4',
-                120,
-                inspected,
-                auth_ref
+                120, inspected, auth_ref
               );
 
             if result <> 'invalid' then
@@ -363,17 +324,12 @@ jobs:
 
             result :=
               public.register_verified_season_video(
-                2025,
-                1,
-                source_hash,
-                video_one,
+                2025, 1, source_hash, video_one,
                 format(
                   '2025/revision-1/%s.mp4',
                   video_one
                 ),
-                120,
-                inspected,
-                auth_ref
+                120, inspected, auth_ref
               );
 
             if result <> 'registered' then
@@ -395,17 +351,12 @@ jobs:
 
             result :=
               public.register_verified_season_video(
-                2025,
-                1,
-                source_hash,
-                video_one,
+                2025, 1, source_hash, video_one,
                 format(
                   '2025/revision-1/%s.mp4',
                   video_one
                 ),
-                120,
-                inspected,
-                auth_ref
+                120, inspected, auth_ref
               );
 
             if result <> 'already-registered' then
@@ -415,17 +366,12 @@ jobs:
 
             result :=
               public.register_verified_season_video(
-                2025,
-                1,
-                source_hash,
-                video_two,
+                2025, 1, source_hash, video_two,
                 format(
                   '2025/revision-1/%s.mp4',
                   video_two
                 ),
-                120,
-                inspected,
-                auth_ref
+                120, inspected, auth_ref
               );
 
             if result <> 'conflict' then
@@ -435,17 +381,12 @@ jobs:
 
             result :=
               public.register_verified_season_video(
-                2025,
-                2,
-                source_hash,
-                video_two,
+                2025, 2, source_hash, video_two,
                 format(
                   '2025/revision-2/%s.mp4',
                   video_two
                 ),
-                120,
-                inspected,
-                auth_ref
+                120, inspected, auth_ref
               );
 
             if result <> 'registered' then
@@ -465,10 +406,8 @@ jobs:
 
             result :=
               public.approve_registered_season_video(
-                2025,
-                1,
-                source_hash,
-                video_one,
+                2025, 1,
+                source_hash, video_one,
                 'fictional-commissioner',
                 auth_ref
               );
@@ -480,10 +419,8 @@ jobs:
 
             result :=
               public.approve_registered_season_video(
-                2025,
-                2,
-                source_hash,
-                video_two,
+                2025, 2,
+                source_hash, video_two,
                 'fictional-commissioner',
                 'incorrect-authorization'
               );
@@ -495,10 +432,8 @@ jobs:
 
             result :=
               public.approve_registered_season_video(
-                2025,
-                2,
-                source_hash,
-                video_one,
+                2025, 2,
+                source_hash, video_one,
                 'fictional-commissioner',
                 auth_ref
               );
@@ -510,10 +445,8 @@ jobs:
 
             result :=
               public.approve_registered_season_video(
-                2025,
-                2,
-                source_hash,
-                video_two,
+                2025, 2,
+                source_hash, video_two,
                 'fictional-commissioner',
                 auth_ref
               );
@@ -556,10 +489,8 @@ jobs:
 
             result :=
               public.approve_registered_season_video(
-                2025,
-                2,
-                source_hash,
-                video_two,
+                2025, 2,
+                source_hash, video_two,
                 'fictional-commissioner',
                 auth_ref
               );
@@ -568,9 +499,6 @@ jobs:
               raise exception
                 'Approval retry was not idempotent';
             end if;
-
-            -- Simulate an existing published revision
-            -- within this fictional test database.
 
             update public.season_video_reviews
             set published_at = now()
@@ -583,17 +511,12 @@ jobs:
 
             result :=
               public.register_verified_season_video(
-                2025,
-                3,
-                source_hash,
-                video_three,
+                2025, 3, source_hash, video_three,
                 format(
                   '2025/revision-3/%s.mp4',
                   video_three
                 ),
-                120,
-                inspected,
-                auth_ref
+                120, inspected, auth_ref
               );
 
             if result <> 'registered' then
@@ -652,23 +575,12 @@ jobs:
                 'Historical newsletter creation detected';
             end if;
 
-            raise notice
-              'PASS: Atomic registration';
-
-            raise notice
-              'PASS: Stale revision rejection';
-
-            raise notice
-              'PASS: Commissioner approval synchronization';
-
-            raise notice
-              'PASS: Duplicate execution protection';
-
-            raise notice
-              'PASS: Existing published video preserved';
-
-            raise notice
-              'PASS: No historical newsletter backfill';
+            raise notice 'PASS: Atomic registration';
+            raise notice 'PASS: Stale revision rejection';
+            raise notice 'PASS: Commissioner approval synchronization';
+            raise notice 'PASS: Duplicate execution protection';
+            raise notice 'PASS: Existing published video preserved';
+            raise notice 'PASS: No historical newsletter backfill';
 
           end;
           $$;

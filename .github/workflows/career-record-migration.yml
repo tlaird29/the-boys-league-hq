@@ -1,4 +1,3 @@
-
 name: Career Record Database Migration
 
 on:
@@ -15,6 +14,7 @@ jobs:
   career-record-migration:
     name: Career Record Database Migration Regression
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
 
     services:
       postgres:
@@ -45,10 +45,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Install PostgreSQL client
+      - name: Verify PostgreSQL client
         run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client
+          command -v psql
+          psql --version
 
       - name: Verify isolated database
         run: |
@@ -59,9 +59,11 @@ jobs:
       - name: Prepare simulated Supabase roles
         run: |
           psql -v ON_ERROR_STOP=1 <<'SQL'
+
           create role anon nologin;
           create role authenticated nologin;
           create role service_role nologin bypassrls;
+
           SQL
 
       - name: Apply career record migration
@@ -107,13 +109,19 @@ jobs:
         run: npx tsc --noEmit
 
       - name: Career snapshot preparation regression
-        run: npx --yes tsx scripts/test-career-record-snapshot.ts
+        run: |
+          npx --yes tsx \
+            scripts/test-career-record-snapshot.ts
 
       - name: Publication adapter regression
-        run: npx --yes tsx scripts/test-historical-record-publication.ts
+        run: |
+          npx --yes tsx \
+            scripts/test-historical-record-publication.ts
 
       - name: Database reader regression
-        run: npx --yes tsx scripts/test-career-record-database-reader.ts
+        run: |
+          npx --yes tsx \
+            scripts/test-career-record-database-reader.ts
 
       - name: Verification summary
         run: |
