@@ -128,9 +128,7 @@ jobs:
             };
 
             assert.equal(
-              validateDocumentaryProbe(
-                fixture
-              ).verified,
+              validateDocumentaryProbe(fixture).verified,
               true
             );
 
@@ -188,8 +186,7 @@ jobs:
             );
 
             // Synthetic header bytes only.
-            // This fixture tests storage identity,
-            // not actual MP4 playback.
+            // Tests storage identity, not actual playback.
 
             const bytes =
               Buffer.from(
@@ -275,25 +272,10 @@ jobs:
                 }
               );
 
-            assert.equal(
-              upload.status,
-              "blocked"
-            );
-
-            assert.equal(
-              upload.uploadAttempts,
-              0
-            );
-
-            assert.equal(
-              upload.publicUrl,
-              null
-            );
-
-            assert.equal(
-              upload.published,
-              false
-            );
+            assert.equal(upload.status, "blocked");
+            assert.equal(upload.uploadAttempts, 0);
+            assert.equal(upload.publicUrl, null);
+            assert.equal(upload.published, false);
 
             const run =
               await runDocumentaryProductionWorker(
@@ -301,30 +283,11 @@ jobs:
                 {} as DocumentaryProductionWorkerInput
               );
 
-            assert.equal(
-              run.status,
-              "blocked"
-            );
-
-            assert.equal(
-              run.renderingPerformed,
-              false
-            );
-
-            assert.equal(
-              run.uploadAttempts,
-              0
-            );
-
-            assert.equal(
-              run.published,
-              false
-            );
-
-            assert.equal(
-              run.historicalNewsletterJobs,
-              0
-            );
+            assert.equal(run.status, "blocked");
+            assert.equal(run.renderingPerformed, false);
+            assert.equal(run.uploadAttempts, 0);
+            assert.equal(run.published, false);
+            assert.equal(run.historicalNewsletterJobs, 0);
 
             console.log(
               "PASS: Independent inspection validation"
@@ -391,33 +354,33 @@ jobs:
           do $$
           declare
 
-            execution_key text :=
+            v_execution_key text :=
               repeat('a', 64);
 
-            source_hash text :=
+            v_source_hash text :=
               repeat('b', 64);
 
-            video_hash text :=
+            v_video_hash text :=
               repeat('c', 64);
 
-            owner uuid :=
+            v_owner uuid :=
               '11111111-1111-4111-8111-111111111111';
 
-            wrong_owner uuid :=
+            v_wrong_owner uuid :=
               '22222222-2222-4222-8222-222222222222';
 
-            input_revision text :=
+            v_input_revision text :=
               repeat('d', 64);
 
-            storage_path text :=
+            v_storage_path text :=
               '2025/revision-1/'
-              || video_hash
+              || v_video_hash
               || '.mp4';
 
-            inspected timestamptz :=
+            v_inspected timestamptz :=
               now() - interval '1 minute';
 
-            result text;
+            v_result text;
 
           begin
 
@@ -439,91 +402,91 @@ jobs:
                 'Legacy direct registration remains available';
             end if;
 
-            result :=
+            v_result :=
               public.claim_historical_finale_execution(
-                execution_key,
+                v_execution_key,
                 2025,
                 'produce-documentary',
-                input_revision,
-                owner,
+                v_input_revision,
+                v_owner,
                 900
               );
 
-            if result <> 'claimed' then
+            if v_result <> 'claimed' then
               raise exception
                 'Execution claim failed';
             end if;
 
-            result :=
+            v_result :=
               public.register_documentary_private_review(
-                execution_key,
-                wrong_owner,
-                input_revision,
+                v_execution_key,
+                v_wrong_owner,
+                v_input_revision,
                 2025,
                 1,
-                source_hash,
-                video_hash,
-                storage_path,
+                v_source_hash,
+                v_video_hash,
+                v_storage_path,
                 1000000,
                 120,
-                inspected,
+                v_inspected,
                 'fictional-test-only'
               );
 
-            if result <> 'claim-invalid' then
+            if v_result <> 'claim-invalid' then
               raise exception
                 'Wrong execution owner accepted';
             end if;
 
-            result :=
+            v_result :=
               public.register_documentary_private_review(
-                execution_key,
-                owner,
-                input_revision,
+                v_execution_key,
+                v_owner,
+                v_input_revision,
                 2025,
                 1,
-                source_hash,
-                video_hash,
+                v_source_hash,
+                v_video_hash,
                 'invalid/path.mp4',
                 1000000,
                 120,
-                inspected,
+                v_inspected,
                 'fictional-test-only'
               );
 
-            if result <> 'invalid' then
+            if v_result <> 'invalid' then
               raise exception
                 'Incorrect storage path accepted';
             end if;
 
             if exists (
               select 1
-              from public.documentary_storage_registry
+              from public.documentary_storage_registry s
             ) then
               raise exception
                 'Invalid execution produced storage records';
             end if;
 
-            result :=
+            v_result :=
               public.register_documentary_private_review(
-                execution_key,
-                owner,
-                input_revision,
+                v_execution_key,
+                v_owner,
+                v_input_revision,
                 2025,
                 1,
-                source_hash,
-                video_hash,
-                storage_path,
+                v_source_hash,
+                v_video_hash,
+                v_storage_path,
                 1000000,
                 120,
-                inspected,
+                v_inspected,
                 'fictional-test-only'
               );
 
-            if result <> 'registered' then
+            if v_result <> 'registered' then
               raise exception
                 'Atomic registration failed: %',
-                result;
+                v_result;
             end if;
 
             if not exists (
@@ -553,41 +516,40 @@ jobs:
 
             if not exists (
               select 1
-              from public.historical_finale_executions
-              where execution_key =
-                repeat('a', 64)
-                and status = 'completed'
-                and result_reference = storage_path
+              from public.historical_finale_executions e
+              where e.execution_key = v_execution_key
+                and e.status = 'completed'
+                and e.result_reference = v_storage_path
             ) then
               raise exception
                 'Execution was not completed atomically';
             end if;
 
-            result :=
+            v_result :=
               public.register_documentary_private_review(
-                execution_key,
-                owner,
-                input_revision,
+                v_execution_key,
+                v_owner,
+                v_input_revision,
                 2025,
                 1,
-                source_hash,
-                video_hash,
-                storage_path,
+                v_source_hash,
+                v_video_hash,
+                v_storage_path,
                 1000000,
                 120,
-                inspected,
+                v_inspected,
                 'fictional-test-only'
               );
 
-            if result <> 'already-completed' then
+            if v_result <> 'already-completed' then
               raise exception
                 'Repeated registration was not idempotent';
             end if;
 
             if exists (
               select 1
-              from public.commissioner_approval_tasks
-              where category = 'newsletter'
+              from public.commissioner_approval_tasks t
+              where t.category = 'newsletter'
             ) then
               raise exception
                 'Historical newsletter creation detected';
