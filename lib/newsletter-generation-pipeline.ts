@@ -375,8 +375,7 @@ export async function runNewsletterGenerationPipeline(
     const receipt = await client
       .from("newsletter_generation_receipts")
       .select(
-        "draft_id,draft_snapshot,source_reference," +
-        "authorization_reference,scheduled_edition_date"
+        "draft_id,draft_snapshot,source_reference,authorization_reference,scheduled_edition_date"
       )
       .eq("season", evidence.year)
       .eq("week", evidence.week)
@@ -426,9 +425,7 @@ export async function runNewsletterGenerationPipeline(
     const execution = await client
       .from("newsletter_execution_records")
       .select(
-        "draft_id,revision,source_reference," +
-        "delivery_status,scheduled_delivery_date," +
-        "source_verified,scoring_final,article_validated"
+        "draft_id,revision,source_reference,delivery_status,scheduled_delivery_date,source_verified,scoring_final,article_validated"
       )
       .eq("season", evidence.year)
       .eq("week", evidence.week)

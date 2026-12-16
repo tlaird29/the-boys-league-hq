@@ -319,10 +319,7 @@ export async function loadVerifiedNewsletterInput(
     const { data, error } = await client
       .from("newsletter_week_evidence")
       .select(
-        "season,week,scheduled_edition_date," +
-        "source_reference,authorization_reference," +
-        "source_verified,scoring_final,season_active," +
-        "retrieved_at,source_payload"
+        "season,week,scheduled_edition_date,source_reference,authorization_reference,source_verified,scoring_final,season_active,retrieved_at,source_payload"
       )
       .eq("season", evidence.year)
       .eq("week", evidence.week)
