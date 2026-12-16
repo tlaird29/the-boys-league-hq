@@ -36,12 +36,17 @@ import {
 } from "./newsletter-delivery-service";
 
 import {
+  getNewsletterEvidenceWriterReadiness,
+  writeCurrentNewsletterWeekEvidence,
+} from "./newsletter-week-evidence-writer";
+
+import {
   newsletterDeliveryWindow,
 } from "./newsletter-scheduled-selection";
 
 export const NEWSLETTER_CRON_POLICY =
   Object.freeze({
-    version: "2.0.0",
+    version: "2.1.0",
 
     timezone: "America/Boise",
 
@@ -50,6 +55,8 @@ export const NEWSLETTER_CRON_POLICY =
     productionExecutionVerified: false,
 
     trustedGenerationConnected: true,
+
+    trustedSourceWriterConnected: true,
 
     independentFactualReviewConnected: true,
 
@@ -76,6 +83,9 @@ export function getNewsletterCronReadiness(
 
   const delivery =
     getNewsletterDeliveryServiceReadiness();
+
+  const writer =
+    getNewsletterEvidenceWriterReadiness();
 
   const requirements = [
     {
@@ -106,6 +116,16 @@ export function getNewsletterCronReadiness(
       passed:
         NEWSLETTER_CRON_POLICY
           .trustedGenerationConnected,
+    },
+    {
+      id: "source-writer-connection",
+      passed:
+        NEWSLETTER_CRON_POLICY
+          .trustedSourceWriterConnected,
+    },
+    {
+      id: "source-writer-readiness",
+      passed: writer.ready,
     },
     {
       id: "trusted-source-verification",
@@ -154,7 +174,6 @@ export function getNewsletterCronReadiness(
   ];
 
   return {
-
     ready:
       requirements.every(
         requirement => requirement.passed
@@ -201,9 +220,11 @@ export async function runNewsletterCron(
 
       status: "blocked" as const,
 
+      source: null,
       generation: null,
       execution: null,
 
+      yahooRequests: 0,
       providerRequests: 0,
       emailsAccepted: 0,
     };
@@ -212,6 +233,63 @@ export async function runNewsletterCron(
   try {
 
     const client = db();
+
+    const source =
+      await writeCurrentNewsletterWeekEvidence(
+        client,
+        now
+      );
+
+    if (
+      source.status !== "ready" ||
+      !source.evidence
+    ) {
+
+      return {
+        ...base,
+
+        status:
+          source.status === "failed" ||
+          source.status === "conflict"
+            ? "failed" as const
+            : "blocked" as const,
+
+        source,
+        generation: null,
+        execution: null,
+
+        yahooRequests:
+          source.requestCount,
+
+        providerRequests: 0,
+        emailsAccepted: 0,
+      };
+    }
+
+    const generationTime = new Date();
+
+    if (
+      !newsletterDeliveryWindow(
+        generationTime
+      )
+    ) {
+
+      return {
+        ...base,
+
+        status: "outside-window" as const,
+
+        source,
+        generation: null,
+        execution: null,
+
+        yahooRequests:
+          source.requestCount,
+
+        providerRequests: 0,
+        emailsAccepted: 0,
+      };
+    }
 
     const generation =
       await runNewsletterGenerationPipeline(
@@ -228,7 +306,7 @@ export async function runNewsletterCron(
           reviewArticle:
             reviewVerifiedNewsletterArticle,
         },
-        now
+        generationTime
       );
 
     if (!generation.registered) {
@@ -238,8 +316,12 @@ export async function runNewsletterCron(
 
         status: generation.status,
 
+        source,
         generation,
         execution: null,
+
+        yahooRequests:
+          source.requestCount,
 
         providerRequests: 0,
         emailsAccepted: 0,
@@ -248,15 +330,23 @@ export async function runNewsletterCron(
 
     const deliveryTime = new Date();
 
-    if (!newsletterDeliveryWindow(deliveryTime)) {
+    if (
+      !newsletterDeliveryWindow(
+        deliveryTime
+      )
+    ) {
 
       return {
         ...base,
 
         status: "outside-window" as const,
 
+        source,
         generation,
         execution: null,
+
+        yahooRequests:
+          source.requestCount,
 
         providerRequests: 0,
         emailsAccepted: 0,
@@ -273,8 +363,12 @@ export async function runNewsletterCron(
 
       status: execution.status,
 
+      source,
       generation,
       execution,
+
+      yahooRequests:
+        source.requestCount,
 
       providerRequests:
         execution.providerRequests,
@@ -290,9 +384,11 @@ export async function runNewsletterCron(
 
       status: "failed" as const,
 
+      source: null,
       generation: null,
       execution: null,
 
+      yahooRequests: null,
       providerRequests: null,
       emailsAccepted: null,
     };

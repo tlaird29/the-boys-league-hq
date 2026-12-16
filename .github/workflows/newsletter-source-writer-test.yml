@@ -1,0 +1,396 @@
+name: Newsletter Trusted Source Writer
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/newsletter-*.ts"
+      - "lib/yahoo-week-data.ts"
+      - ".github/workflows/newsletter-source-writer-test.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: newsletter-source-writer
+  cancel-in-progress: true
+
+jobs:
+  verify-source-writer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+      SUPABASE_SERVICE_ROLE_KEY: "ci-placeholder-service-role"
+
+      NEWSLETTER_SOURCE_WRITER: "disabled"
+      NEWSLETTER_GENERATION: "disabled"
+      NEWSLETTER_WEEKLY_EXECUTION: "disabled"
+      NEWSLETTER_SCHEDULED_DELIVERY: "disabled"
+      NEWSLETTER_VERIFIED_DELIVERY: "disabled"
+      NEWSLETTER_VERIFIED_PUBLICATION: "disabled"
+
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test trusted source safeguards
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cat > .newsletter-source-writer-test.ts <<'EOF'
+          import assert from "node:assert/strict";
+
+          import type {
+            SupabaseClient,
+          } from "@supabase/supabase-js";
+
+          import {
+            ACTIVE_MANAGERS,
+          } from "./lib/league-managers";
+
+          import {
+            completedWeekMatchesEdition,
+            extractNewsletterManagerMap,
+            getNewsletterEvidenceWriterReadiness,
+            writeCurrentNewsletterWeekEvidence,
+            NEWSLETTER_EVIDENCE_WRITER_POLICY,
+          } from "./lib/newsletter-week-evidence-writer";
+
+          import {
+            runNewsletterCron,
+            NEWSLETTER_CRON_POLICY,
+          } from "./lib/newsletter-cron-coordinator";
+
+          async function main() {
+
+            const today =
+              new Date("2026-12-16T16:00:00Z");
+
+            assert.equal(
+              completedWeekMatchesEdition(
+                "2026-12-14",
+                "2026-12-16"
+              ),
+              true
+            );
+
+            assert.equal(
+              completedWeekMatchesEdition(
+                "2026-12-15",
+                "2026-12-16"
+              ),
+              true
+            );
+
+            for (const invalid of [
+              "2026-12-07",
+              "2026-12-01",
+              "2025-12-15",
+              "2026-12-16",
+              "2026-12-17",
+              "2026-02-30",
+              "invalid",
+            ]) {
+
+              assert.equal(
+                completedWeekMatchesEdition(
+                  invalid,
+                  "2026-12-16"
+                ),
+                false
+              );
+            }
+
+            assert.equal(
+              completedWeekMatchesEdition(
+                "2026-12-14",
+                "2026-12-15"
+              ),
+              false
+            );
+
+            console.log(
+              "PASS: Only the immediately completed edition week is eligible"
+            );
+
+            const leagueKey =
+              "999.l.123";
+
+            const payload = {
+              fantasy_content: {
+                league: [
+                  {
+                    league_key: leagueKey,
+                  },
+                  {
+                    teams:
+                      ACTIVE_MANAGERS.map(
+                        (manager, index) => ({
+                          team: [
+                            {
+                              team_key:
+                                `${leagueKey}.t.${index + 1}`,
+                            },
+                            {
+                              managers: [
+                                {
+                                  manager: {
+                                    nickname:
+                                      manager.name,
+                                  },
+                                },
+                              ],
+                            },
+                          ],
+                        })
+                      ),
+                  },
+                ],
+              },
+            };
+
+            const mapping =
+              extractNewsletterManagerMap(
+                payload,
+                leagueKey
+              );
+
+            assert.equal(
+              mapping?.size,
+              10
+            );
+
+            assert.equal(
+              mapping?.get(
+                `${leagueKey}.t.1`
+              ),
+              ACTIVE_MANAGERS[0].id
+            );
+
+            assert.equal(
+              extractNewsletterManagerMap(
+                payload,
+                "999.l.456"
+              ),
+              null
+            );
+
+            const incomplete = {
+              fantasy_content: {
+                league: [
+                  {
+                    league_key: leagueKey,
+                  },
+                  {
+                    teams:
+                      ACTIVE_MANAGERS.slice(0, 9)
+                        .map(
+                          (manager, index) => ({
+                            team: [
+                              {
+                                team_key:
+                                  `${leagueKey}.t.${index + 1}`,
+                              },
+                              {
+                                managers: [
+                                  {
+                                    manager: {
+                                      nickname:
+                                        manager.name,
+                                    },
+                                  },
+                                ],
+                              },
+                            ],
+                          })
+                        ),
+                  },
+                ],
+              },
+            };
+
+            assert.equal(
+              extractNewsletterManagerMap(
+                incomplete,
+                leagueKey
+              ),
+              null
+            );
+
+            console.log(
+              "PASS: Complete verified manager identity mapping"
+            );
+
+            assert.equal(
+              getNewsletterEvidenceWriterReadiness()
+                .ready,
+              false
+            );
+
+            let databaseOperations = 0;
+
+            const client = new Proxy(
+              {},
+              {
+                get() {
+                  databaseOperations++;
+
+                  throw new Error(
+                    "Unauthorized database access."
+                  );
+                },
+              }
+            ) as SupabaseClient;
+
+            process.env.NEWSLETTER_SOURCE_WRITER =
+              "enabled";
+
+            const blocked =
+              await writeCurrentNewsletterWeekEvidence(
+                client,
+                today
+              );
+
+            assert.equal(
+              blocked.status,
+              "blocked"
+            );
+
+            assert.equal(
+              blocked.requestCount,
+              0
+            );
+
+            assert.equal(
+              databaseOperations,
+              0
+            );
+
+            assert.equal(
+              blocked.newsletterPublished,
+              false
+            );
+
+            assert.equal(
+              NEWSLETTER_EVIDENCE_WRITER_POLICY
+                .historicalBackfillEnabled,
+              false
+            );
+
+            assert.equal(
+              NEWSLETTER_EVIDENCE_WRITER_POLICY
+                .missedEditionBackfillEnabled,
+              false
+            );
+
+            assert.equal(
+              NEWSLETTER_EVIDENCE_WRITER_POLICY
+                .overwriteExistingEvidence,
+              false
+            );
+
+            console.log(
+              "PASS: Environment settings cannot bypass authorization"
+            );
+
+            const cron =
+              await runNewsletterCron(today);
+
+            assert.equal(
+              cron.status,
+              "blocked"
+            );
+
+            assert.equal(
+              cron.yahooRequests,
+              0
+            );
+
+            assert.equal(
+              cron.providerRequests,
+              0
+            );
+
+            assert.equal(
+              cron.emailsAccepted,
+              0
+            );
+
+            assert.equal(
+              cron.newsletterPublished,
+              false
+            );
+
+            assert.equal(
+              NEWSLETTER_CRON_POLICY
+                .commissionerApprovalRequired,
+              true
+            );
+
+            assert.equal(
+              NEWSLETTER_CRON_POLICY
+                .trustedSourceWriterConnected,
+              true
+            );
+
+            assert.equal(
+              NEWSLETTER_CRON_POLICY
+                .productionExecutionVerified,
+              false
+            );
+
+            console.log(
+              "PASS: Connected weekly automation remains safely locked"
+            );
+
+            console.log(
+              "SUCCESS: Newsletter source writer safety tests passed."
+            );
+
+            console.log("Yahoo requests: 0");
+            console.log("OpenAI requests: 0");
+            console.log("Emails sent: 0");
+            console.log("Production database writes: 0");
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          EOF
+
+          trap 'rm -f .newsletter-source-writer-test.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            .newsletter-source-writer-test.ts
+
+      - name: Verify production build
+        run: npm run build

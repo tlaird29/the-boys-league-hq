@@ -1,7 +1,15 @@
-
 import { yahooAccessToken } from "./yahoo";
 import { nodes, field } from "./season-analysis";
-import { importYahooScoreboard } from "./yahoo-scoreboard";
+
+import {
+  importYahooScoreboard,
+  type YahooScoreboard,
+  type YahooRequestSession,
+} from "./yahoo-scoreboard";
+
+import {
+  createYahooRequestSession,
+} from "./yahoo-request";
 
 import {
   analyzeWeek,
@@ -13,27 +21,13 @@ import {
 } from "./matchup-analysis";
 
 const supportedPositions: Position[] = [
-  "QB",
-  "RB",
-  "WR",
-  "TE",
-  "K",
-  "DEF",
+  "QB", "RB", "WR", "TE", "K", "DEF",
 ];
 
 const supportedSlots = new Set([
-  "QB",
-  "RB",
-  "WR",
-  "TE",
-  "K",
-  "DEF",
-  "FLEX",
-  "W/R/T",
-  "SUPERFLEX",
-  "Q/W/R/T",
-  "BN",
-  "IR",
+  "QB", "RB", "WR", "TE", "K", "DEF",
+  "FLEX", "W/R/T", "SUPERFLEX", "Q/W/R/T",
+  "BN", "IR",
 ]);
 
 type TeamScore = {
@@ -41,45 +35,6 @@ type TeamScore = {
   name: string;
   points: number;
 };
-
-async function yahooRequest(
-  path: string,
-  token: string
-): Promise<unknown> {
-  const response = await fetch(
-    "https://fantasysports.yahooapis.com/fantasy/v2/" +
-      path +
-      "?format=json",
-    {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/json",
-      },
-      cache: "no-store",
-      signal: AbortSignal.timeout(15000),
-    }
-  );
-
-  if (!response.ok) {
-    throw new Error(
-      `Yahoo Fantasy API returned HTTP ${response.status}.`
-    );
-  }
-
-  const payload: unknown = await response.json();
-
-  if (
-    !payload ||
-    typeof payload !== "object" ||
-    !("fantasy_content" in payload)
-  ) {
-    throw new Error(
-      "Yahoo returned an unexpected response."
-    );
-  }
-
-  return payload;
-}
 
 function numeric(
   value: string | undefined
@@ -114,7 +69,7 @@ function normalizePosition(
   return supportedPositions.includes(
     normalized as Position
   )
-    ? (normalized as Position)
+    ? normalized as Position
     : null;
 }
 
@@ -122,6 +77,7 @@ function extractPlayer(
   payload: unknown,
   week: number
 ): Player {
+
   const id = field(payload, "player_key");
 
   const nameNode = nodes(payload).find(
@@ -168,8 +124,7 @@ function extractPlayer(
     selectedWeek !== week
   ) {
     throw new Error(
-      "A Yahoo player or lineup assignment " +
-        "could not be verified."
+      "Yahoo player or lineup assignment could not be verified."
     );
   }
 
@@ -203,8 +158,7 @@ function extractPlayer(
   const projectionNode = nodes(payload).find(
     item =>
       item.player_projected_points &&
-      typeof item.player_projected_points ===
-        "object"
+      typeof item.player_projected_points === "object"
   );
 
   const projectionWeek = projectionNode
@@ -241,19 +195,17 @@ function extractPlayer(
 async function retrieveTeam(
   team: TeamScore,
   week: number,
-  token: string
+  session: YahooRequestSession
 ): Promise<FantasyTeam> {
+
   const key = encodeURIComponent(team.key);
 
-  const payload = await yahooRequest(
-    `team/${key}/roster;week=${week}/players/stats;type=week;week=${week}`,
-    token
+  const payload = await session.request(
+    `team/${key}/roster;week=${week}/players/stats;type=week;week=${week}`
   );
 
-  const returnedTeamKey = field(
-    payload,
-    "team_key"
-  );
+  const returnedTeamKey =
+    field(payload, "team_key");
 
   if (returnedTeamKey !== team.key) {
     throw new Error(
@@ -313,8 +265,6 @@ async function retrieveTeam(
     );
   }
 
-  // Exclude injured reserve players from
-  // bench-replacement analysis.
   const activeRoster = players.filter(
     player => player.slot !== "IR"
   );
@@ -339,13 +289,10 @@ async function retrieveTeam(
     0.005
   ) {
     throw new Error(
-      `Player totals do not match Yahoo's ` +
-        `official score for ${team.name}.`
+      `Player totals do not match Yahoo's official score for ${team.name}.`
     );
   }
 
-  // Use the verified team name until the
-  // historical manager mapping is configured.
   return {
     id: team.key,
     name: team.name,
@@ -354,37 +301,53 @@ async function retrieveTeam(
   };
 }
 
-export async function importYahooWeekData(
-  userId: string,
-  leagueKey: string,
-  week: number
+export async function importYahooWeekDataFromScoreboard(
+  scoreboard: YahooScoreboard,
+  session: YahooRequestSession
 ): Promise<WeekData> {
-  const scoreboard =
-    await importYahooScoreboard(
-      userId,
-      leagueKey,
-      week
-    );
 
-  if (!scoreboard.scoringFinal) {
+  if (
+    !scoreboard.scoringFinal ||
+    !Number.isInteger(scoreboard.week) ||
+    scoreboard.week < 1 ||
+    scoreboard.week > 18 ||
+    !scoreboard.games.length
+  ) {
     throw new Error(
-      "Yahoo scoreboard completion has not " +
-        "been verified. " +
-        scoreboard.warnings.join(" ")
+      "Yahoo scoreboard completion has not been verified."
     );
   }
 
-  const token = await yahooAccessToken(userId);
-
+  const week = scoreboard.week;
   const matchups: FantasyMatchup[] = [];
 
-  // Process matchups sequentially to avoid
-  // excessive simultaneous Yahoo requests.
   for (const game of scoreboard.games) {
-    const [home, away] = await Promise.all([
-      retrieveTeam(game.a, week, token),
-      retrieveTeam(game.b, week, token),
-    ]);
+
+    if (
+      game.week !== week ||
+      !game.a.key.startsWith(
+        `${scoreboard.leagueKey}.t.`
+      ) ||
+      !game.b.key.startsWith(
+        `${scoreboard.leagueKey}.t.`
+      )
+    ) {
+      throw new Error(
+        "Scoreboard matchup identity mismatch."
+      );
+    }
+
+    const home = await retrieveTeam(
+      game.a,
+      week,
+      session
+    );
+
+    const away = await retrieveTeam(
+      game.b,
+      week,
+      session
+    );
 
     matchups.push({
       id: `${week}-${game.a.key}-${game.b.key}`,
@@ -398,8 +361,7 @@ export async function importYahooWeekData(
     matchups.length !== scoreboard.games.length
   ) {
     throw new Error(
-      "The complete matchup dataset " +
-        "could not be retrieved."
+      "The complete matchup dataset could not be retrieved."
     );
   }
 
@@ -412,11 +374,37 @@ export async function importYahooWeekData(
   };
 }
 
+export async function importYahooWeekData(
+  userId: string,
+  leagueKey: string,
+  week: number
+): Promise<WeekData> {
+
+  const session = createYahooRequestSession(
+    await yahooAccessToken(userId),
+    30
+  );
+
+  const scoreboard =
+    await importYahooScoreboard(
+      userId,
+      leagueKey,
+      week,
+      session
+    );
+
+  return importYahooWeekDataFromScoreboard(
+    scoreboard,
+    session
+  );
+}
+
 export async function analyzeYahooWeek(
   userId: string,
   leagueKey: string,
   week: number
 ) {
+
   const data = await importYahooWeekData(
     userId,
     leagueKey,
