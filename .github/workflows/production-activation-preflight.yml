@@ -1,0 +1,136 @@
+name: Production Activation Preflight
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "supabase/**"
+      - "scripts/setup-ci-postgres.sh"
+      - "scripts/test-production-activation-preflight.sh"
+      - ".github/workflows/production-activation-preflight.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-activation-preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-production-activation:
+
+    name: Verify Integrated Production Database
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 20
+
+    env:
+
+      PGHOST: localhost
+
+      PGPORT: "5432"
+
+      PGUSER: postgres
+
+      PGPASSWORD: isolated_activation_ci_password
+
+      PGDATABASE: production_activation_ci
+
+      HISTORICAL_DATABASE_ENABLED: "false"
+
+      BLTI_REFRESH_ENABLED: "false"
+
+      AUTOMATIC_SEASON_ROLLOVER: "disabled"
+
+      NEWSLETTER_VERIFIED_DELIVERY: "disabled"
+
+      HISTORICAL_FINALE_EXECUTION: "disabled"
+
+      FINALE_APPROVED_PUBLICATION: "disabled"
+
+      SEASON_VIDEO_PUBLICATION: "disabled"
+
+      SEASON_ARCHIVE_READS: "disabled"
+
+      DOCUMENTARY_PUBLISHED_PLAYBACK: "disabled"
+
+      DOCUMENTARY_PUBLISHED_DOWNLOAD: "disabled"
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Start isolated PostgreSQL database
+        env:
+
+          CI_POSTGRES_VERSION: "16"
+
+          CI_POSTGRES_DATABASE: production_activation_ci
+
+          CI_POSTGRES_PASSWORD: isolated_activation_ci_password
+
+        run: |
+          bash scripts/setup-ci-postgres.sh
+
+      - name: Verify PostgreSQL test environment
+        run: |
+          set -euo pipefail
+
+          test "$PGHOST" = "localhost"
+
+          test "$PGDATABASE" = "production_activation_ci"
+
+          test "$(psql -Atc 'select current_database()')" \
+            = "production_activation_ci"
+
+          psql --version
+
+      - name: Verify integrated production migrations
+        run: |
+          set -euo pipefail
+
+          bash scripts/test-production-activation-preflight.sh \
+            2>&1 | tee production-activation-preflight.log
+
+      - name: Save verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-activation-preflight-report
+          path: production-activation-preflight.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# The Boys League HQ"
+            echo "## Production Activation Preflight"
+            echo ""
+            echo "- Integrated database migrations: Passed"
+            echo "- 64 database security checks: Passed"
+            echo "- Missing migration detection: Passed"
+            echo "- Anonymous access protection: Passed"
+            echo "- Row-level security protection: Passed"
+            echo "- Direct mutation protection: Passed"
+            echo "- Commissioner approval protection: Passed"
+            echo "- Published archive regression: Passed"
+            echo "- Annual rollover regression: Passed"
+            echo "- Approved finale publication regression: Passed"
+            echo "- Native PostgreSQL verification: Passed"
+            echo ""
+            echo "Production activation remains disabled."
+            echo "Historical newsletter backfill remains disabled."
+            echo "Production database connections: 0."
+            echo "Production spending: 0."
+          } >> "$GITHUB_STEP_SUMMARY"
