@@ -1,0 +1,517 @@
+name: Verified Annual Season Rollover
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/automatic-season-*.ts"
+      - "lib/annual-rollover-coordinator.ts"
+      - "lib/blti-annual-season-policy.ts"
+      - "lib/blti-preseason-valuation.ts"
+      - "lib/blti-season-snapshot-selection.ts"
+      - "supabase/**"
+      - "scripts/blti-annual-rollover-test.ts"
+      - ".github/workflows/verified-season-rollover-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verified-season-rollover-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verified-rollover:
+    name: Verify Annual Transition and Record Preservation
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16
+
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: verified_rollover_ci
+
+        ports:
+          - 5432:5432
+
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: localhost
+
+      PGPORT: "5432"
+
+      PGUSER: postgres
+
+      PGPASSWORD: postgres
+
+      PGDATABASE: verified_rollover_ci
+
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+
+      SUPABASE_SERVICE_ROLE_KEY: "ci-placeholder-service-role"
+
+      NEXT_TELEMETRY_DISABLED: "1"
+
+      AUTOMATIC_SEASON_ROLLOVER: "disabled"
+
+      BLTI_REFRESH_ENABLED: "false"
+
+      NEWSLETTER_VERIFIED_DELIVERY: "disabled"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: |
+          npx tsc --noEmit
+
+      - name: Prepare isolated PostgreSQL roles
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+
+          create role anon;
+          create role authenticated;
+          create role service_role bypassrls;
+
+          SQL
+
+      - name: Apply annual rollover migrations
+        run: |
+          set -euo pipefail
+
+          for migration in \
+            supabase/007_season_archive_storage.sql \
+            supabase/migrations/202612070001_career_record_snapshots.sql \
+            supabase/migrations/202612090016_automatic_season_registry.sql \
+            supabase/migrations/202612110001_annual_award_editions.sql \
+            supabase/migrations/202612160004_verified_season_rollover.sql
+          do
+            echo "Applying $migration"
+
+            psql \
+              -v ON_ERROR_STOP=1 \
+              -f "$migration"
+          done
+
+      - name: Verify atomic season registry transition
+        run: |
+          set -euo pipefail
+
+          psql \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/tests/verified_season_rollover_test.sql
+
+      - name: Verify season evaluation and authorization safeguards
+        run: |
+          set -euo pipefail
+
+          cat > verified-rollover-ci.ts <<'TS'
+
+          import assert from "node:assert/strict";
+
+          import type {
+            SupabaseClient,
+          } from "@supabase/supabase-js";
+
+          import {
+            evaluateSeasonRollover,
+            type RegisteredFantasySeason,
+          } from "./lib/automatic-season-rollover";
+
+          import type {
+            DiscoveredFantasySeason,
+          } from "./lib/automatic-season-discovery";
+
+          import {
+            getSeasonRolloverReadiness,
+            runAutomaticSeasonRollover,
+          } from "./lib/automatic-season-rollover-service";
+
+          import {
+            prepareAnnualRollover,
+          } from "./lib/annual-rollover-coordinator";
+
+          async function main() {
+
+            const registeredSeasons:
+              RegisteredFantasySeason[] = [
+                {
+                  season: 2020,
+                  leagueKey: "100.l.123",
+                  status: "active",
+                  archiveVerified: true,
+                },
+              ];
+
+            const candidate:
+              DiscoveredFantasySeason = {
+                season: 2021,
+                leagueKey: "101.l.123",
+                leagueName: "Synthetic League",
+                gameCode: "nfl",
+                teamCount: 10,
+                commissionerVerified: true,
+                continuityVerified: true,
+                sourceAuthorized: true,
+                finished: false,
+                retrievedAt:
+                  "2021-07-01T12:00:00Z",
+              };
+
+            const input = {
+              registeredSeasons,
+
+              discoveredSeasons: [
+                candidate,
+              ],
+
+              sourceAuthorized: true,
+
+              retentionAuthorized: true,
+
+              executionEnabled: true,
+
+              now: Date.parse(
+                "2021-07-01T13:00:00Z"
+              ),
+            };
+
+            const ready =
+              evaluateSeasonRollover(input);
+
+            assert.equal(
+              ready.status,
+              "ready"
+            );
+
+            assert.equal(
+              ready.candidate?.season,
+              2021
+            );
+
+            assert.equal(
+              ready.preserveHistoricalRecords,
+              true
+            );
+
+            assert.equal(
+              ready.resetLifetimeStatistics,
+              false
+            );
+
+            assert.equal(
+              ready.commissionerApprovalRequired,
+              false
+            );
+
+            const completed =
+              evaluateSeasonRollover({
+                ...input,
+
+                discoveredSeasons: [
+                  {
+                    ...candidate,
+                    finished: true,
+                  },
+                ],
+              });
+
+            assert.equal(
+              completed.status,
+              "unverified"
+            );
+
+            const unauthorized =
+              evaluateSeasonRollover({
+                ...input,
+                sourceAuthorized: false,
+              });
+
+            assert.equal(
+              unauthorized.status,
+              "blocked"
+            );
+
+            const ambiguous =
+              evaluateSeasonRollover({
+                ...input,
+
+                discoveredSeasons: [
+                  candidate,
+                  {
+                    ...candidate,
+                    leagueKey: "101.l.999",
+                  },
+                ],
+              });
+
+            assert.equal(
+              ambiguous.status,
+              "unverified"
+            );
+
+            const expired =
+              evaluateSeasonRollover({
+                ...input,
+
+                now: Date.parse(
+                  "2021-07-04T13:00:00Z"
+                ),
+              });
+
+            assert.equal(
+              expired.status,
+              "unverified"
+            );
+
+            const annualPlan =
+              prepareAnnualRollover({
+                ...input,
+
+                evidence: {
+                  season: 2020,
+
+                  championshipFinalized: true,
+
+                  historicalCoverageVerified: true,
+
+                  annualAwardsPublished: true,
+
+                  seasonArchiveVerified: true,
+
+                  careerRecordsVerified: true,
+
+                  managerContinuityVerified: true,
+                },
+              });
+
+            assert.equal(
+              annualPlan.status,
+              "prepared"
+            );
+
+            assert.equal(
+              annualPlan.transition
+                ?.copyPreviousSeasonPlayerGrades,
+              false
+            );
+
+            assert.equal(
+              annualPlan.transition
+                ?.generateHistoricalNewsletters,
+              false
+            );
+
+            assert.equal(
+              annualPlan.transition
+                ?.preserveLifetimeRecords,
+              true
+            );
+
+            assert.equal(
+              annualPlan.transition
+                ?.requireManualSeasonSetup,
+              false
+            );
+
+            const readiness =
+              getSeasonRolloverReadiness();
+
+            assert.equal(
+              readiness.ready,
+              false
+            );
+
+            assert.equal(
+              readiness
+                .persistedFinalizationEvidenceImplemented,
+              true
+            );
+
+            assert.equal(
+              readiness
+                .atomicRegistryTransitionImplemented,
+              true
+            );
+
+            assert.equal(
+              readiness
+                .historicalNewsletterBackfillEnabled,
+              false
+            );
+
+            let databaseCalls = 0;
+
+            let discoveryCalls = 0;
+
+            const client = new Proxy(
+              {},
+              {
+                get() {
+                  databaseCalls++;
+
+                  throw new Error(
+                    "Unauthorized database access attempted."
+                  );
+                },
+              }
+            ) as unknown as SupabaseClient;
+
+            const blocked =
+              await runAutomaticSeasonRollover(
+                client,
+                async () => {
+                  discoveryCalls++;
+
+                  return [candidate];
+                }
+              );
+
+            assert.equal(
+              blocked.status,
+              "blocked"
+            );
+
+            assert.equal(
+              databaseCalls,
+              0
+            );
+
+            assert.equal(
+              discoveryCalls,
+              0
+            );
+
+            assert.equal(
+              blocked
+                .previousPlayerGradesCopied,
+              0
+            );
+
+            assert.equal(
+              blocked
+                .historicalNewsletterJobs,
+              0
+            );
+
+            assert.equal(
+              blocked.amountSpentCents,
+              0
+            );
+
+            console.log(
+              "PASS: Annual rollover decision validation."
+            );
+
+            console.log(
+              "PASS: Existing historical records preserved."
+            );
+
+            console.log(
+              "PASS: Previous-season grades are not copied."
+            );
+
+            console.log(
+              "PASS: Unauthorized execution has zero external effects."
+            );
+
+            console.log(
+              "PASS: No historical newsletter generation."
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+
+            process.exitCode = 1;
+          });
+
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+              verified-rollover-ci.ts
+
+          rm verified-rollover-ci.ts
+
+      - name: Verify BLTI new-season valuation reset
+        run: |
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+              scripts/blti-annual-rollover-test.ts
+
+      - name: Verify production website build
+        run: |
+          npm run build
+
+      - name: Publish annual rollover verification summary
+        if: success()
+        run: |
+          {
+            echo "# The Boys League HQ"
+
+            echo "## Verified Annual Season Rollover"
+
+            echo ""
+
+            echo "- Atomic registry transition verified."
+
+            echo "- Persisted finalization evidence required."
+
+            echo "- Historical records preserved."
+
+            echo "- Duplicate season registration protected."
+
+            echo "- Skipped seasons rejected."
+
+            echo "- Completed candidate seasons rejected."
+
+            echo "- Commissioner identity required."
+
+            echo "- BLTI previous-season grades rejected."
+
+            echo "- Historical newsletter generation disabled."
+
+            echo "- No additional annual rollover approval required."
+
+            echo ""
+
+            echo "Production execution remains disabled."
+
+            echo "Live Yahoo discovery remains pending verification."
+
+            echo "Production spending: zero."
+
+          } >> "$GITHUB_STEP_SUMMARY"

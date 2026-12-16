@@ -1,4 +1,3 @@
-
 import {
   discoverNextFantasySeason,
   type DiscoveredFantasySeason,
@@ -19,11 +18,8 @@ export type SeasonRolloverInput = {
     readonly DiscoveredFantasySeason[];
 
   sourceAuthorized: boolean;
-
   retentionAuthorized: boolean;
-
   executionEnabled: boolean;
-
   now?: number;
 };
 
@@ -44,13 +40,23 @@ export function evaluateSeasonRollover(
   });
 
   if (
-    !input.sourceAuthorized ||
-    !input.retentionAuthorized ||
-    !input.executionEnabled
+    input.sourceAuthorized !== true ||
+    input.retentionAuthorized !== true ||
+    input.executionEnabled !== true
   ) {
     return stop(
       "blocked",
       "Authorized rollover execution unavailable."
+    );
+  }
+
+  const now =
+    input.now ?? Date.now();
+
+  if (!Number.isFinite(now)) {
+    return stop(
+      "invalid",
+      "Invalid season evaluation date."
     );
   }
 
@@ -75,13 +81,16 @@ export function evaluateSeasonRollover(
     if (
       !Number.isInteger(season.season) ||
       season.season !== 2020 + i ||
+      season.season > 2100 ||
       !/^\d+\.l\.\d+$/.test(
         season.leagueKey
       ) ||
       keys.has(season.leagueKey) ||
       !["active", "archived"].includes(
         season.status
-      )
+      ) ||
+      typeof season.archiveVerified !==
+        "boolean"
     ) {
       return stop(
         "invalid",
@@ -96,7 +105,8 @@ export function evaluateSeasonRollover(
     season => season.status === "active"
   );
 
-  const latest = seasons[seasons.length - 1];
+  const latest =
+    seasons[seasons.length - 1];
 
   if (
     active.length !== 1 ||
@@ -112,7 +122,7 @@ export function evaluateSeasonRollover(
     seasons.slice(0, -1).some(
       season =>
         season.status !== "archived" ||
-        !season.archiveVerified
+        season.archiveVerified !== true
     )
   ) {
     return stop(
@@ -128,12 +138,19 @@ export function evaluateSeasonRollover(
     );
   }
 
+  if (latest.season >= 2100) {
+    return stop(
+      "invalid",
+      "Supported season range exceeded."
+    );
+  }
+
   const discovery =
     discoverNextFantasySeason({
       currentSeason: latest.season,
       currentLeagueKey: latest.leagueKey,
       candidates: input.discoveredSeasons,
-      now: input.now,
+      now,
     });
 
   if (
@@ -146,10 +163,30 @@ export function evaluateSeasonRollover(
     );
   }
 
+  const candidate =
+    discovery.candidate;
+
   if (
-    keys.has(
-      discovery.candidate.leagueKey
-    )
+    candidate.finished !== false
+  ) {
+    return stop(
+      "unverified",
+      "A completed season cannot become the new active season."
+    );
+  }
+
+  if (
+    candidate.season !==
+      latest.season + 1
+  ) {
+    return stop(
+      "invalid",
+      "Season rollover cannot skip a year."
+    );
+  }
+
+  if (
+    keys.has(candidate.leagueKey)
   ) {
     return stop(
       "invalid",
@@ -159,11 +196,19 @@ export function evaluateSeasonRollover(
 
   return {
     status: "ready",
-    reason: "Verified annual rollover available.",
-    candidate: discovery.candidate,
-    previousSeason: latest,
+
+    reason:
+      "Verified annual rollover available.",
+
+    candidate,
+
+    previousSeason:
+      latest,
+
     preserveHistoricalRecords: true,
+
     resetLifetimeStatistics: false,
+
     commissionerApprovalRequired: false,
   };
 }
