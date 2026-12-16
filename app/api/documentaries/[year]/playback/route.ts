@@ -6,6 +6,7 @@ import {
 import {
   createPublishedDocumentarySignedUrl,
   getPublishedDocumentaryReadiness,
+  getPublishedDocumentaryLinks,
 } from "../../../../../lib/published-documentary-service";
 
 export const runtime = "nodejs";
@@ -72,10 +73,22 @@ export async function GET(
     const readiness =
       getPublishedDocumentaryReadiness();
 
+    const availabilityParam =
+      request.nextUrl.searchParams.get(
+        "availability"
+      );
+
     const downloadParam =
       request.nextUrl.searchParams.get(
         "download"
       );
+
+    if (
+      availabilityParam !== null &&
+      availabilityParam !== "1"
+    ) {
+      return unavailable();
+    }
 
     if (
       downloadParam !== null &&
@@ -84,18 +97,68 @@ export async function GET(
       return unavailable();
     }
 
+    const availabilityOnly =
+      availabilityParam === "1";
+
     const download =
       downloadParam === "1";
 
     if (
-      !readiness.playbackEnabled ||
-      (
-        download &&
-        !readiness.downloadEnabled
-      )
+      availabilityOnly &&
+      download
     ) {
       return unavailable();
     }
+
+    // All requests require the existing
+    // verified historical publication policy.
+
+    if (!readiness.playbackEnabled) {
+      return unavailable();
+    }
+
+    if (
+      download &&
+      !readiness.downloadEnabled
+    ) {
+      return unavailable();
+    }
+
+    // Client components may request availability.
+    // This does not generate a signed storage URL.
+    //
+    // The server still verifies the authenticated
+    // viewer, exact published revision, completed
+    // archive and commissioner approval.
+
+    if (availabilityOnly) {
+      const links =
+        await getPublishedDocumentaryLinks(
+          season
+        );
+
+      if (!links.videoUrl) {
+        return unavailable();
+      }
+
+      return NextResponse.json(
+        {
+          season,
+
+          playbackAvailable: true,
+
+          downloadAvailable:
+            Boolean(links.downloadUrl),
+        },
+        {
+          status: 200,
+          headers: HEADERS,
+        }
+      );
+    }
+
+    // Reauthorize actual playback and downloads
+    // independently of the availability response.
 
     const signedUrl =
       await createPublishedDocumentarySignedUrl(

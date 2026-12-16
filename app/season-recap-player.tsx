@@ -1,22 +1,111 @@
+"use client";
+
 import Link from "next/link";
+
+import {
+  useEffect,
+  useState,
+} from "react";
 
 import type {
   SeasonRecap,
 } from "./season-recaps";
 
-import {
-  getPublishedDocumentaryLinks,
-} from "../lib/published-documentary-service";
+type PlaybackAvailability = {
+  season: number;
+  playbackAvailable: boolean;
+  downloadAvailable: boolean;
+};
 
-export default async function SeasonRecapPlayer({
+export default function SeasonRecapPlayer({
   recap,
 }: {
   recap: SeasonRecap;
 }) {
-  const playback =
-    await getPublishedDocumentaryLinks(
-      recap.year
+  const [availability, setAvailability] =
+    useState<PlaybackAvailability | null>(
+      null
     );
+
+  const season = recap.year;
+
+  useEffect(() => {
+    const controller =
+      new AbortController();
+
+    let active = true;
+
+    setAvailability(null);
+
+    async function checkAvailability() {
+      try {
+        const response = await fetch(
+          `/api/documentaries/${season}/playback?availability=1`,
+          {
+            method: "GET",
+            cache: "no-store",
+            credentials: "same-origin",
+            signal: controller.signal,
+          }
+        );
+
+        if (!response.ok) {
+          return;
+        }
+
+        const data =
+          await response.json();
+
+        if (
+          !active ||
+          controller.signal.aborted ||
+          !data ||
+          data.season !== season ||
+          data.playbackAvailable !== true ||
+          typeof data.downloadAvailable !==
+            "boolean"
+        ) {
+          return;
+        }
+
+        setAvailability({
+          season,
+          playbackAvailable: true,
+          downloadAvailable:
+            data.downloadAvailable,
+        });
+
+      } catch {
+        // Keep the existing production placeholder
+        // whenever playback is unavailable.
+      }
+    }
+
+    void checkAvailability();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [season]);
+
+  const playbackAvailable =
+    availability?.season === season &&
+    availability.playbackAvailable === true;
+
+  const downloadAvailable =
+    playbackAvailable &&
+    availability?.downloadAvailable === true;
+
+  const videoUrl =
+    playbackAvailable
+      ? `/api/documentaries/${season}/playback`
+      : null;
+
+  const downloadUrl =
+    downloadAvailable
+      ? `/api/documentaries/${season}/playback?download=1`
+      : null;
 
   return (
     <section
@@ -75,12 +164,13 @@ export default async function SeasonRecapPlayer({
           overflow: "hidden",
         }}
       >
-        {playback.videoUrl ? (
+        {videoUrl ? (
           <video
+            key={season}
             controls
             playsInline
             preload="metadata"
-            src={playback.videoUrl}
+            src={videoUrl}
             style={{
               width: "100%",
               height: "100%",
@@ -137,10 +227,10 @@ export default async function SeasonRecapPlayer({
           marginTop: 16,
         }}
       >
-        {playback.downloadUrl ? (
+        {downloadUrl ? (
           <a
             className="button"
-            href={playback.downloadUrl}
+            href={downloadUrl}
             download
           >
             ⬇ Download recap MP4
@@ -168,7 +258,7 @@ export default async function SeasonRecapPlayer({
         </Link>
       </div>
 
-      {playback.videoUrl && (
+      {videoUrl && (
         <p
           style={{
             color: "#d9d0b7",
