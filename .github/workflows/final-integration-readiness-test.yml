@@ -1,0 +1,545 @@
+name: Final Integration Readiness
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "lib/**"
+      - "scripts/**"
+      - "supabase/**"
+      - "vercel.json"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/final-integration-readiness-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: final-integration-readiness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  final-integration:
+    name: Verify Final Integration Safeguards
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:16
+
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: final_integration_ci
+
+        ports:
+          - 5432:5432
+
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      PGHOST: localhost
+      PGPORT: "5432"
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: final_integration_ci
+
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+
+      SUPABASE_SERVICE_ROLE_KEY: "ci-placeholder-service-role"
+
+      NEXT_TELEMETRY_DISABLED: "1"
+
+      BLTI_REFRESH_ENABLED: "false"
+
+      NEWSLETTER_VERIFIED_DELIVERY: "disabled"
+
+      HISTORICAL_FINALE_EXECUTION: "disabled"
+
+      DOCUMENTARY_RENDER_WORKER: "disabled"
+
+      DOCUMENTARY_PRIVATE_UPLOAD: "disabled"
+
+      DOCUMENTARY_PRODUCTION_EXECUTION: "disabled"
+
+      SEASON_VIDEO_REGISTRATION: "disabled"
+
+      SEASON_VIDEO_APPROVAL: "disabled"
+
+      SEASON_VIDEO_PUBLICATION: "disabled"
+
+      COMMISSIONER_REMINDERS: "disabled"
+
+      AUTOMATIC_SEASON_ROLLOVER: "disabled"
+
+      CRON_SECRET: "isolated-final-integration-secret"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: |
+          npx tsc --noEmit
+
+      - name: Prepare isolated PostgreSQL roles
+        run: |
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+
+          create role anon;
+          create role authenticated;
+          create role service_role bypassrls;
+
+          SQL
+
+      - name: Apply documentary and commissioner migrations
+        run: |
+          set -euo pipefail
+
+          for migration in \
+            supabase/migrations/202612090014_season_video_reviews.sql \
+            supabase/migrations/202612090015_commissioner_approval_queue.sql \
+            supabase/migrations/202612140001_historical_finale_execution.sql \
+            supabase/migrations/202612160001_documentary_approval_integration.sql \
+            supabase/migrations/202612160002_documentary_private_storage.sql \
+            supabase/migrations/202612160003_documentary_commissioner_review.sql
+          do
+            echo "Applying $migration"
+
+            psql \
+              -v ON_ERROR_STOP=1 \
+              -f "$migration"
+          done
+
+      - name: Verify atomic final commissioner approvals
+        run: |
+          psql \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/tests/documentary_commissioner_review_test.sql
+
+      - name: Run read-only database audit
+        run: |
+          mkdir -p final-integration-artifacts
+
+          psql \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/tests/production_security_audit.sql \
+            > final-integration-artifacts/database-audit.txt
+
+          echo "Read-only database report generated."
+
+          echo "Uninstalled subsystems in this isolated database are not production-verified."
+
+      - name: Verify existing master production audit
+        run: |
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+              scripts/test-final-production-audit.ts
+
+      - name: Verify integrated readiness safeguards
+        run: |
+          set -euo pipefail
+
+          cat > final-integration-ci.ts <<'TS'
+
+          import assert from "node:assert/strict";
+
+          import {
+            readFileSync,
+          } from "node:fs";
+
+          import {
+            getFinalProductionAudit,
+          } from "./lib/final-production-audit";
+
+          import {
+            getPreproductionIntegrationAudit,
+          } from "./lib/preproduction-integration-audit";
+
+          import {
+            getApprovalReviewUrl,
+            type CommissionerApprovalTask,
+          } from "./lib/commissioner-approval-schedule";
+
+          const now =
+            new Date("2026-12-16T16:00:00Z");
+
+          const master =
+            getFinalProductionAudit(now);
+
+          const audit =
+            getPreproductionIntegrationAudit(now);
+
+          assert.equal(
+            master.verifiedRequirements,
+            0
+          );
+
+          assert.equal(
+            master.pendingRequirements,
+            master.totalRequirements
+          );
+
+          assert.equal(
+            master.productionActivationAllowed,
+            false
+          );
+
+          assert.equal(
+            master.allRestrictionsIntact,
+            true
+          );
+
+          assert.equal(
+            audit.status,
+            "activation-blocked"
+          );
+
+          assert.equal(
+            audit.restrictionsIntact,
+            true
+          );
+
+          assert.equal(
+            audit.totalIntegrationGroups,
+            10
+          );
+
+          assert.equal(
+            audit.productionVerifiedIntegrationGroups,
+            0
+          );
+
+          for (const restriction of Object.values(
+            audit.restrictions
+          )) {
+            assert.equal(
+              restriction,
+              true
+            );
+          }
+
+          for (const check of audit.checks) {
+            assert.equal(
+              check.productionVerified,
+              false
+            );
+
+            assert.ok(
+              check.blockers.length > 0
+            );
+          }
+
+          for (const operation of Object.values(
+            audit.auditOperations
+          )) {
+            assert.equal(
+              operation,
+              0
+            );
+          }
+
+          assert.equal(
+            audit.productionActivationAllowed,
+            false
+          );
+
+          assert.equal(
+            audit.automaticPublicationAllowed,
+            false
+          );
+
+          assert.equal(
+            audit.automaticSpendingAllowed,
+            false
+          );
+
+          assert.equal(
+            audit.historicalNewsletterJobs,
+            0
+          );
+
+          assert.equal(
+            audit.restrictions.newsletterBackfillBlocked,
+            true
+          );
+
+          assert.equal(
+            audit.restrictions.newsletterOverwriteBlocked,
+            true
+          );
+
+          assert.equal(
+            audit.restrictions.newsletterApprovalRequired,
+            true
+          );
+
+          assert.equal(
+            audit.restrictions.documentaryApprovalRequired,
+            true
+          );
+
+          assert.equal(
+            audit.restrictions.previousYearGradesReset,
+            true
+          );
+
+          const revision =
+            "a".repeat(64);
+
+          const task: CommissionerApprovalTask = {
+            category: "season-video",
+
+            season: 2025,
+
+            week: null,
+
+            revision,
+
+            verified: true,
+
+            status: "pending",
+
+            readyAt:
+              "2026-12-16T12:00:00Z",
+
+            initialNotificationAt: null,
+
+            reminderNotificationAt: null,
+          };
+
+          const reviewUrl =
+            new URL(
+              getApprovalReviewUrl(task)
+            );
+
+          assert.equal(
+            reviewUrl.pathname,
+            "/commissioner/documentaries/final-review"
+          );
+
+          assert.equal(
+            reviewUrl.searchParams.get("year"),
+            "2025"
+          );
+
+          assert.equal(
+            reviewUrl.searchParams.get("revision"),
+            revision
+          );
+
+          const configuration =
+            JSON.parse(
+              readFileSync(
+                "vercel.json",
+                "utf8"
+              )
+            ) as {
+              crons: {
+                path: string;
+                schedule: string;
+              }[];
+            };
+
+          const expected = [
+            {
+              path: "/api/cron/weekly-update",
+              schedule: "0 16 * * 3",
+            },
+            {
+              path: "/api/cron/blti-refresh",
+              schedule: "0 17 * * 3",
+            },
+            {
+              path: "/api/cron/season-finale",
+              schedule: "0 18 * * 3",
+            },
+            {
+              path: "/api/cron/commissioner-maintenance",
+              schedule: "0 15 * * *",
+            },
+          ];
+
+          for (const schedule of expected) {
+            assert.ok(
+              configuration.crons.some(
+                cron =>
+                  cron.path === schedule.path &&
+                  cron.schedule === schedule.schedule
+              ),
+              `Missing expected schedule: ${schedule.path}`
+            );
+          }
+
+          assert.equal(
+            new Set(
+              configuration.crons.map(
+                cron => cron.path
+              )
+            ).size,
+            configuration.crons.length
+          );
+
+          console.log(
+            "PASS: Final production restrictions intact."
+          );
+
+          console.log(
+            "PASS: Forward-only newsletter automation."
+          );
+
+          console.log(
+            "PASS: Commissioner revision-specific approval."
+          );
+
+          console.log(
+            "PASS: Existing cron schedules preserved."
+          );
+
+          console.log(
+            "PASS: No production side effects."
+          );
+
+          console.log(
+            JSON.stringify(
+              audit,
+              null,
+              2
+            )
+          );
+
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+              final-integration-ci.ts \
+              | tee final-integration-artifacts/integration-audit.txt
+
+          rm final-integration-ci.ts
+
+      - name: Verify production website build
+        run: |
+          set -euo pipefail
+
+          npm run build \
+            2>&1 | tee final-integration-artifacts/build.log
+
+      - name: Verify protected production endpoints
+        run: |
+          set -euo pipefail
+
+          npm run start -- --port 3100 \
+            > final-integration-artifacts/server.log 2>&1 &
+
+          SERVER_PID=$!
+
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+
+          READY=false
+
+          for attempt in $(seq 1 60)
+          do
+            if curl -fsS \
+              http://localhost:3100/api/documentaries/readiness \
+              > /dev/null
+            then
+              READY=true
+              break
+            fi
+
+            sleep 2
+          done
+
+          test "$READY" = "true"
+
+          for route in \
+            /api/commissioner/production-audit \
+            /api/cron/weekly-update \
+            /api/cron/season-finale \
+            /api/cron/commissioner-maintenance
+          do
+            STATUS=$(curl -sS \
+              -o /dev/null \
+              -w "%{http_code}" \
+              "http://localhost:3100$route")
+
+            test "$STATUS" = "401"
+
+            echo "PASS: Protected endpoint $route"
+          done
+
+      - name: Upload integration reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-integration-readiness
+          path: final-integration-artifacts/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# The Boys League HQ"
+
+            echo "## Final Integration Readiness"
+
+            echo ""
+
+            echo "- TypeScript verified."
+
+            echo "- Documentary and commissioner approval migrations verified in isolated PostgreSQL."
+
+            echo "- Atomic approval and stale-revision protections verified."
+
+            echo "- Read-only database audit generated."
+
+            echo "- Wednesday scheduling preserved."
+
+            echo "- Commissioner endpoints remain protected."
+
+            echo "- Historical newsletter backfill remains disabled."
+
+            echo "- Production safeguards remain intact."
+
+            echo "- Website production build passed."
+
+            echo ""
+
+            echo "Live production verification remains pending."
+
+            echo "Automatic production activation remains disabled."
+
+            echo "No production spending authorized."
+
+          } >> "$GITHUB_STEP_SUMMARY"

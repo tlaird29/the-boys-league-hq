@@ -10,6 +10,10 @@ import {
   getFinalProductionAudit,
 } from "../../../../lib/final-production-audit";
 
+import {
+  getPreproductionIntegrationAudit,
+} from "../../../../lib/preproduction-integration-audit";
+
 export const runtime = "nodejs";
 
 export const dynamic = "force-dynamic";
@@ -42,8 +46,14 @@ export async function GET() {
       );
     }
 
+    const now =
+      new Date();
+
     const audit =
-      getFinalProductionAudit();
+      getFinalProductionAudit(now);
+
+    const preproductionIntegration =
+      getPreproductionIntegrationAudit(now);
 
     return NextResponse.json(
       {
@@ -54,6 +64,8 @@ export async function GET() {
           "final-production-audit",
 
         ...audit,
+
+        preproductionIntegration,
       },
       {
         status: 200,
