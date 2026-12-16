@@ -1,9 +1,8 @@
-
 export type SeasonStandingRow = {
   managerId: string;
   managerName: string;
   teamName: string;
-  regularSeasonRank: number;
+  regularSeasonRank: number | null;
   finalRank: number | null;
   wins: number;
   losses: number;
@@ -25,10 +24,26 @@ export default function SeasonStandings({
   standings = [],
   seasonComplete = false,
 }: Props) {
+  const seedsAvailable =
+    standings.length > 0 &&
+    standings.every(
+      row => row.regularSeasonRank !== null
+    );
+
   const rows = [...standings].sort(
-    (a, b) =>
-      a.regularSeasonRank -
-      b.regularSeasonRank
+    (a, b) => {
+      if (seedsAvailable) {
+        return (
+          (a.regularSeasonRank ?? Infinity) -
+          (b.regularSeasonRank ?? Infinity)
+        );
+      }
+
+      return (
+        (a.finalRank ?? Infinity) -
+        (b.finalRank ?? Infinity)
+      );
+    }
   );
 
   return (
@@ -53,7 +68,7 @@ export default function SeasonStandings({
           style={{
             color: "#48d6a8",
             fontSize: 11,
-            fontWeight: 800,
+            fontWeight: 900,
             letterSpacing: 2,
           }}
         >
@@ -198,7 +213,9 @@ export default function SeasonStandings({
                             : "#68736d",
                       }}
                     >
-                      #{row.regularSeasonRank}
+                      {row.regularSeasonRank !== null
+                        ? `#${row.regularSeasonRank}`
+                        : "—"}
                     </td>
 
                     <td
@@ -255,11 +272,14 @@ export default function SeasonStandings({
           lineHeight: 1.7,
         }}
       >
-        Green seed numbers identify
-        championship-playoff qualifiers.
+        {rows.length > 0 && !seedsAvailable
+          ? "Original playoff seeds are awaiting verification. Teams are ordered by official final placement. "
+          : "Green seed numbers identify championship-playoff qualifiers. "}
+
         Historical standings preserve
         participating managers and original
         team names, including former managers.
+
         Regular-season statistics exclude
         consolation games.
       </div>

@@ -24,16 +24,21 @@ import SeasonHistoricalCollections
 import {
   SEASON_AWARD_DEFINITIONS,
   type AwardDefinition,
+  type SeasonAward,
 } from "../../../lib/season-award-types";
+
+import {
+  loadAuthorizedSeasonArchive,
+  getPublishedDocumentaryLinks,
+} from "../../../lib/published-documentary-service";
+
+import {
+  adaptPublishedSeasonArchive,
+} from "../../../lib/published-season-presentation";
 
 export const dynamic = "force-dynamic";
 
 export const dynamicParams = true;
-
-const ARCHIVE_PUBLICATION_POLICY = {
-  productionRetrievalEnabled: false,
-  automaticPublicationEnabled: false,
-} as const;
 
 type PageProps = {
   params: Promise<{ year: string }>;
@@ -126,12 +131,14 @@ function AwardSection({
   title,
   kicker,
   categories,
+  awards = [],
   shame = false,
 }: {
   year: number;
   title: string;
   kicker: string;
   categories: readonly AwardDefinition[];
+  awards?: readonly SeasonAward[];
   shame?: boolean;
 }) {
   return (
@@ -182,94 +189,176 @@ function AwardSection({
       </div>
 
       <div style={{ padding: 18 }}>
-        {categories.map(category => (
-          <article
-            key={category.id}
-            data-testid="season-award-category"
-            data-award-id={category.id}
-            data-award-group={category.group}
-            data-season={year}
-            style={{
-              display: "flex",
-              alignItems: "flex-start",
-              gap: 14,
-              padding: "18px 0",
-              borderBottom:
-                "1px solid #e2e9e4",
-              minWidth: 0,
-            }}
-          >
-            <div
-              aria-hidden="true"
-              style={{
-                display: "grid",
-                placeItems: "center",
-                width: 46,
-                height: 46,
-                flexShrink: 0,
-                borderRadius: 10,
-                background: "#edf5f0",
-                fontSize: 25,
-              }}
-            >
-              {category.icon}
-            </div>
+        {categories.map(category => {
+          const result = awards.find(
+            award =>
+              award.season === year &&
+              award.id === category.id &&
+              (
+                award.status === "calculated" ||
+                award.status === "approved"
+              ) &&
+              award.recipients.length > 0
+          );
 
-            <div
+          return (
+            <article
+              key={category.id}
+              data-testid="season-award-category"
+              data-award-id={category.id}
+              data-award-group={category.group}
+              data-season={year}
               style={{
-                flex: 1,
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 14,
+                padding: "18px 0",
+                borderBottom:
+                  "1px solid #e2e9e4",
                 minWidth: 0,
               }}
             >
-              <strong
-                style={{
-                  fontSize: 16,
-                  overflowWrap: "anywhere",
-                }}
-              >
-                {category.name}
-              </strong>
-
-              <p
-                style={{
-                  color: "#68736d",
-                  fontSize: 12,
-                  lineHeight: 1.6,
-                  margin: "6px 0",
-                }}
-              >
-                {category.description}
-              </p>
-
               <div
+                aria-hidden="true"
                 style={{
-                  fontSize: 10,
-                  color: "#68736d",
-                  fontWeight: 800,
-                  marginTop: 10,
+                  display: "grid",
+                  placeItems: "center",
+                  width: 46,
+                  height: 46,
+                  flexShrink: 0,
+                  borderRadius: 10,
+                  background: "#edf5f0",
+                  fontSize: 25,
                 }}
               >
-                {category.method === "automatic"
-                  ? "STATISTICAL AWARD"
-                  : "COMMISSIONER-REVIEWED AWARD"}
+                {category.icon}
               </div>
 
               <div
-                data-testid="season-award-status"
                 style={{
-                  color: "#197655",
-                  fontSize: 11,
-                  fontWeight: 800,
-                  marginTop: 8,
+                  flex: 1,
+                  minWidth: 0,
                 }}
               >
-                {shame
-                  ? "RECIPIENT PENDING"
-                  : "WINNER PENDING"}
+                <strong
+                  style={{
+                    fontSize: 16,
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {category.name}
+                </strong>
+
+                <p
+                  style={{
+                    color: "#68736d",
+                    fontSize: 12,
+                    lineHeight: 1.6,
+                    margin: "6px 0",
+                  }}
+                >
+                  {category.description}
+                </p>
+
+                <div
+                  style={{
+                    fontSize: 10,
+                    color: "#68736d",
+                    fontWeight: 800,
+                    marginTop: 10,
+                  }}
+                >
+                  {category.method === "automatic"
+                    ? "STATISTICAL AWARD"
+                    : "COMMISSIONER-REVIEWED AWARD"}
+                </div>
+
+                <div
+                  data-testid="season-award-status"
+                  style={{
+                    color: "#197655",
+                    fontSize: 11,
+                    fontWeight: 800,
+                    marginTop: 8,
+                  }}
+                >
+                  {result
+                    ? (
+                        result.recipients.length > 1
+                          ? "SHARED AWARD"
+                          : "OFFICIAL RECIPIENT"
+                      )
+                    : shame
+                      ? "RECIPIENT PENDING"
+                      : "WINNER PENDING"}
+                </div>
+
+                {result?.recipients.map(
+                  (recipient, index) => (
+                    <div
+                      key={`${recipient.managerId}-${recipient.playerName ?? ""}-${index}`}
+                      style={{
+                        marginTop: 10,
+                        lineHeight: 1.6,
+                        overflowWrap: "anywhere",
+                      }}
+                    >
+                      <strong>
+                        {recipient.playerName ??
+                          recipient.managerName}
+                      </strong>
+
+                      <div
+                        style={{
+                          color: "#68736d",
+                          fontSize: 12,
+                        }}
+                      >
+                        {recipient.playerName
+                          ? `${recipient.managerName} • `
+                          : ""}
+
+                        {recipient.teamName}
+                      </div>
+
+                      {recipient.value !== undefined && (
+                        <div
+                          style={{
+                            color: "#197655",
+                            fontWeight: 800,
+                            fontSize: 13,
+                          }}
+                        >
+                          {recipient.value.toLocaleString(
+                            "en-US",
+                            {
+                              maximumFractionDigits: 2,
+                            }
+                          )}
+
+                          {recipient.unit
+                            ? ` ${recipient.unit}`
+                            : ""}
+                        </div>
+                      )}
+
+                      {recipient.week !== undefined && (
+                        <div
+                          style={{
+                            color: "#68736d",
+                            fontSize: 11,
+                          }}
+                        >
+                          Week {recipient.week}
+                        </div>
+                      )}
+                    </div>
+                  )
+                )}
               </div>
-            </div>
-          </article>
-        ))}
+            </article>
+          );
+        })}
       </div>
     </section>
   );
@@ -278,19 +367,24 @@ function AwardSection({
 function ArchiveStatus({
   year,
   documentaryAvailable,
+  archiveAvailable,
 }: {
   year: number;
   documentaryAvailable: boolean;
+  archiveAvailable: boolean;
 }) {
   const statusItems = [
     {
       label: "STATISTICAL ARCHIVE",
-      value: "AWAITING VERIFICATION",
+      value: archiveAvailable
+        ? "VERIFIED"
+        : "AWAITING VERIFICATION",
     },
     {
       label: "ANNUAL AWARDS",
-      value:
-        `${SEASON_AWARD_DEFINITIONS.length} CATEGORIES`,
+      value: archiveAvailable
+        ? "OFFICIAL RESULTS"
+        : `${SEASON_AWARD_DEFINITIONS.length} CATEGORIES`,
     },
     {
       label: "DOCUMENTARY",
@@ -300,7 +394,9 @@ function ArchiveStatus({
     },
     {
       label: "PUBLICATION",
-      value: "RESULTS NOT CONNECTED",
+      value: archiveAvailable
+        ? "AUTHORIZED ARCHIVE"
+        : "RESULTS NOT CONNECTED",
     },
   ];
 
@@ -309,7 +405,11 @@ function ArchiveStatus({
       data-testid="season-archive-status"
       aria-label="Season archive status"
       data-season={year}
-      data-statistical-status="pending"
+      data-statistical-status={
+        archiveAvailable
+          ? "verified"
+          : "pending"
+      }
       style={{
         background: "#14251f",
         color: "#ffffff",
@@ -348,10 +448,9 @@ function ArchiveStatus({
           lineHeight: 1.8,
         }}
       >
-        This season directory is available.
-        Official statistical results will appear
-        only after historical verification and
-        publication authorization.
+        {archiveAvailable
+          ? "Official verified season results and approved historical awards."
+          : "This season directory is available. Official statistical results will appear only after historical verification and publication authorization."}
       </p>
 
       <div
@@ -427,19 +526,30 @@ export default async function SeasonYearPage({
     item => item.year === recap.year + 1
   );
 
+  const [
+    archivePayload,
+    documentary,
+  ] = await Promise.all([
+    loadAuthorizedSeasonArchive(recap.year),
+
+    getPublishedDocumentaryLinks(recap.year),
+  ]);
+
+  const archive =
+    adaptPublishedSeasonArchive(
+      archivePayload,
+      recap.year
+    );
+
   return (
     <main
       className="shell"
       data-testid="individual-season-archive"
       data-season={recap.year}
       data-production-retrieval={
-        ARCHIVE_PUBLICATION_POLICY
-          .productionRetrievalEnabled
+        Boolean(archive)
       }
-      data-automatic-publication={
-        ARCHIVE_PUBLICATION_POLICY
-          .automaticPublicationEnabled
-      }
+      data-automatic-publication={false}
     >
       <div className="kicker">
         THE BOYS • SEASON ARCHIVES • EST. 2020
@@ -497,8 +607,9 @@ export default async function SeasonYearPage({
 
       <ArchiveStatus
         year={recap.year}
+        archiveAvailable={Boolean(archive)}
         documentaryAvailable={
-          Boolean(recap.videoUrl)
+          Boolean(documentary.videoUrl)
         }
       />
 
@@ -572,6 +683,7 @@ export default async function SeasonYearPage({
       >
         <SeasonOverview
           year={recap.year}
+          summary={archive?.summary ?? null}
         />
       </div>
 
@@ -581,6 +693,8 @@ export default async function SeasonYearPage({
       >
         <SeasonStandings
           year={recap.year}
+          standings={archive?.standings ?? []}
+          seasonComplete={Boolean(archive)}
         />
       </div>
 
@@ -614,6 +728,7 @@ export default async function SeasonYearPage({
             title="🏆 THE SEASON AWARDS"
             kicker={`${recap.year} • SEASON HONORS`}
             categories={HONOR_CATEGORIES}
+            awards={archive?.awards ?? []}
           />
         </div>
 
@@ -629,26 +744,30 @@ export default async function SeasonYearPage({
             title="💀 THE HALL OF SHAME"
             kicker={`${recap.year} • THE RECEIPTS`}
             categories={SHAME_CATEGORIES}
+            awards={archive?.awards ?? []}
             shame
           />
         </div>
       </div>
 
-      {/*
-        Production retrieval remains disabled.
-
-        No unpublished archive data is passed
-        into these collection components.
-
-        A future authorized archive adapter
-        can supply season-specific editions
-        after the production activation gates
-        have been satisfied.
-      */}
-
       <SeasonHistoricalCollections
         key={recap.year}
         year={recap.year}
+        weeklyEditions={
+          archive
+            ? [archive.weeklyEdition]
+            : []
+        }
+        managerEditions={
+          archive
+            ? [archive.managerEdition]
+            : []
+        }
+        playerEditions={
+          archive
+            ? [archive.playerEdition]
+            : []
+        }
       />
 
       <section
@@ -710,10 +829,25 @@ export default async function SeasonYearPage({
           className="muted"
           style={{ fontSize: 12 }}
         >
-          Production statistical retrieval
-          and automatic publication remain
-          disabled.
+          {archive
+            ? "This archive contains verified and authorized published results. Original playoff bracket data will appear when independently verified."
+            : "Production statistical retrieval and automatic publication remain disabled."}
         </p>
+
+        {archive && (
+          <p
+            className="muted"
+            style={{ fontSize: 12 }}
+          >
+            <a
+              href="https://fantasy.yahoo.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Fantasy data provided by Yahoo Fantasy
+            </a>
+          </p>
+        )}
       </section>
 
       <nav

@@ -1,0 +1,638 @@
+name: Published Season Presentation Integration
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/published-season-presentation.ts"
+      - "lib/published-documentary-service.ts"
+      - "lib/weekly-trophy-collection.ts"
+      - "lib/manager-superlative-collection.ts"
+      - "lib/player-superlative-collection.ts"
+      - "app/seasons/**"
+      - "app/components/season-*.tsx"
+      - ".github/workflows/published-season-presentation-test.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: published-season-presentation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  published-season-presentation:
+    name: Verify Published Historical Archive Integration
+
+    runs-on: ubuntu-latest
+
+    timeout-minutes: 25
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+
+      SUPABASE_SERVICE_ROLE_KEY: "ci-placeholder-service-role"
+
+      NEXT_TELEMETRY_DISABLED: "1"
+
+      SEASON_ARCHIVE_READS: "disabled"
+
+      DOCUMENTARY_PUBLISHED_PLAYBACK: "disabled"
+
+      DOCUMENTARY_PUBLISHED_DOWNLOAD: "disabled"
+
+      FINALE_APPROVED_PUBLICATION: "disabled"
+
+      HISTORICAL_FINALE_EXECUTION: "disabled"
+
+      NEWSLETTER_VERIFIED_DELIVERY: "disabled"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: |
+          npx tsc --noEmit
+
+      - name: Verify published season presentation
+        run: |
+          set -euo pipefail
+
+          cat > published-season-presentation-ci.ts <<'TS'
+
+          import assert from "node:assert/strict";
+
+          import {
+            adaptPublishedSeasonArchive,
+          } from "./lib/published-season-presentation";
+
+          import {
+            SEASON_AWARD_DEFINITIONS,
+          } from "./lib/season-award-types";
+
+          import {
+            MANAGER_SUPERLATIVE_CATEGORIES,
+          } from "./lib/manager-superlative-collection";
+
+          import {
+            PLAYER_SUPERLATIVE_CATEGORIES,
+          } from "./lib/player-superlative-collection";
+
+          const season = 2025;
+
+          const weeks = Array.from(
+            { length: 17 },
+            (_, index) => ({
+              week: index + 1,
+
+              isPlayoffs: index + 1 > 14,
+
+              teamCount:
+                index + 1 <= 15
+                  ? 8
+                  : index + 1 === 16
+                    ? 4
+                    : 2,
+
+              highestScore: 100,
+
+              lowestScore: 100,
+            })
+          );
+
+          function record(games: number) {
+            return {
+              games,
+              wins: 0,
+              losses: 0,
+              ties: games,
+              pointsFor: games * 100,
+              pointsAgainst: games * 100,
+            };
+          }
+
+          const managers = Array.from(
+            { length: 8 },
+            (_, index) => {
+
+              const playoffGames =
+                index < 2
+                  ? 3
+                  : index < 4
+                    ? 2
+                    : 1;
+
+              return {
+                managerId:
+                  `synthetic-manager-${index + 1}`,
+
+                managerName:
+                  `Synthetic Manager ${index + 1}`,
+
+                teamName:
+                  `Synthetic Team ${index + 1}`,
+
+                finalRank:
+                  index + 1,
+
+                championshipWinner:
+                  index === 0,
+
+                playoffParticipant:
+                  true,
+
+                regularSeason:
+                  record(14),
+
+                playoffs:
+                  record(playoffGames),
+
+                combined:
+                  record(14 + playoffGames),
+
+                regularSeasonGoatTrophies:
+                  14,
+
+                regularSeasonBumTrophies:
+                  14,
+
+                playoffGoatTrophies:
+                  playoffGames,
+
+                playoffBumTrophies:
+                  playoffGames,
+              };
+            }
+          );
+
+          const weeklyTrophies =
+            weeks.flatMap(week =>
+              managers
+                .slice(0, week.teamCount)
+                .flatMap(manager =>
+                  ["goat", "bum"].map(
+                    trophyType => ({
+                      week: week.week,
+
+                      trophyType,
+
+                      managerId:
+                        manager.managerId,
+
+                      managerName:
+                        manager.managerName,
+
+                      teamName:
+                        manager.teamName,
+
+                      score: 100,
+
+                      isPlayoffs:
+                        week.isPlayoffs,
+                    })
+                  )
+                )
+            );
+
+          const awards =
+            SEASON_AWARD_DEFINITIONS.map(
+              definition => ({
+                awardId: definition.id,
+
+                name: definition.name,
+
+                group: definition.group,
+
+                method: definition.method,
+
+                status:
+                  definition.method === "automatic"
+                    ? "calculated"
+                    : "approved",
+              })
+            );
+
+          const awardRecipients =
+            awards.map(award => ({
+              awardId: award.awardId,
+
+              managerId:
+                managers[0].managerId,
+
+              managerName:
+                managers[0].managerName,
+
+              teamName:
+                managers[0].teamName,
+
+              playerName: null,
+
+              value: null,
+
+              unit: null,
+
+              week: null,
+            }));
+
+          const superlatives = [
+            ...MANAGER_SUPERLATIVE_CATEGORIES.map(
+              category => ({
+                ...category,
+
+                category: "manager",
+
+                status: "unavailable",
+
+                winners: [],
+              })
+            ),
+
+            ...PLAYER_SUPERLATIVE_CATEGORIES.map(
+              category => ({
+                ...category,
+
+                category: "player",
+
+                status: "unavailable",
+
+                winners: [],
+              })
+            ),
+          ];
+
+          // Synthetic presentation fixture only.
+          // No actual Yahoo data or external requests.
+
+          const archive = {
+            season,
+
+            revision: 1,
+
+            schemaVersion: "1.0.0",
+
+            publishedAt:
+              "2025-12-31T18:00:00Z",
+
+            startWeek: 1,
+
+            regularSeasonEndWeek: 14,
+
+            championshipWeek: 17,
+
+            participantCount: 8,
+
+            regularSeasonMatchups: 56,
+
+            playoffMatchups: 7,
+
+            totalMatchups: 63,
+
+            managers,
+
+            weeks,
+
+            weeklyTrophies,
+
+            awards,
+
+            awardRecipients,
+
+            superlatives,
+          };
+
+          const presentation =
+            adaptPublishedSeasonArchive(
+              archive,
+              season
+            );
+
+          assert.ok(
+            presentation,
+            "Verified synthetic archive rejected."
+          );
+
+          assert.equal(
+            presentation.summary.championName,
+            managers[0].managerName
+          );
+
+          assert.equal(
+            presentation.summary.runnerUpName,
+            managers[1].managerName
+          );
+
+          assert.equal(
+            presentation.summary.officialMatchups,
+            63
+          );
+
+          assert.equal(
+            presentation.summary.totalPoints,
+            12600
+          );
+
+          assert.equal(
+            presentation.standings.length,
+            8
+          );
+
+          assert.equal(
+            presentation.awards.length,
+            14
+          );
+
+          assert.equal(
+            presentation.weeklyEdition
+              .weeklyTrophies.length,
+            252
+          );
+
+          assert.equal(
+            presentation.managerEdition
+              .superlatives.length,
+            12
+          );
+
+          assert.equal(
+            presentation.playerEdition
+              .superlatives.length,
+            10
+          );
+
+          assert.ok(
+            presentation.standings.every(
+              row =>
+                row.regularSeasonRank === null
+            )
+          );
+
+          assert.ok(
+            presentation.standings.every(
+              row =>
+                row.activeManager === false
+            )
+          );
+
+          assert.equal(
+            adaptPublishedSeasonArchive(
+              null,
+              season
+            ),
+            null
+          );
+
+          assert.equal(
+            adaptPublishedSeasonArchive(
+              archive,
+              2024
+            ),
+            null
+          );
+
+          assert.equal(
+            adaptPublishedSeasonArchive(
+              {
+                ...archive,
+
+                awards: [],
+              },
+              season
+            ),
+            null
+          );
+
+          assert.equal(
+            adaptPublishedSeasonArchive(
+              {
+                ...archive,
+
+                awardRecipients:
+                  awardRecipients.slice(1),
+              },
+              season
+            ),
+            null
+          );
+
+          assert.equal(
+            adaptPublishedSeasonArchive(
+              {
+                ...archive,
+
+                awards:
+                  awards.map(award => ({
+                    ...award,
+
+                    status:
+                      award.method === "review"
+                        ? "awaiting-review"
+                        : award.status,
+                  })),
+              },
+              season
+            ),
+            null
+          );
+
+          assert.equal(
+            adaptPublishedSeasonArchive(
+              {
+                ...archive,
+
+                weeklyTrophies:
+                  weeklyTrophies.slice(1),
+              },
+              season
+            ),
+            null
+          );
+
+          assert.equal(
+            adaptPublishedSeasonArchive(
+              {
+                ...archive,
+
+                superlatives:
+                  superlatives.slice(1),
+              },
+              season
+            ),
+            null
+          );
+
+          assert.equal(
+            adaptPublishedSeasonArchive(
+              {
+                ...archive,
+
+                managers:
+                  managers.map(
+                    (manager, index) =>
+                      index === 0
+                        ? {
+                            ...manager,
+
+                            combined: {
+                              ...manager.combined,
+
+                              pointsFor: 999999,
+                            },
+                          }
+                        : manager
+                  ),
+              },
+              season
+            ),
+            null
+          );
+
+          assert.equal(
+            adaptPublishedSeasonArchive(
+              {
+                ...archive,
+
+                publishedAt:
+                  "2099-01-01T00:00:00Z",
+              },
+              season
+            ),
+            null
+          );
+
+          console.log(
+            "PASS: Published season overview."
+          );
+
+          console.log(
+            "PASS: Verified final standings."
+          );
+
+          console.log(
+            "PASS: Historical manager identities preserved."
+          );
+
+          console.log(
+            "PASS: Unverified playoff seeds omitted."
+          );
+
+          console.log(
+            "PASS: Annual awards and shared trophies."
+          );
+
+          console.log(
+            "PASS: Manager and player superlative integration."
+          );
+
+          console.log(
+            "PASS: Incomplete archives rejected."
+          );
+
+          console.log(
+            "PASS: Wrong seasons and unapproved awards rejected."
+          );
+
+          TS
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            published-season-presentation-ci.ts
+
+          rm published-season-presentation-ci.ts
+
+      - name: Verify production website build
+        run: |
+          npm run build
+
+      - name: Verify unauthorized season placeholders
+        run: |
+          set -euo pipefail
+
+          npm run start -- --port 3100 \
+            > published-season-server.log 2>&1 &
+
+          SERVER_PID=$!
+
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+
+          for attempt in $(seq 1 60); do
+
+            if curl -fsS \
+              http://localhost:3100/seasons/2025 \
+              > published-season-page.html
+            then
+              break
+            fi
+
+            sleep 2
+
+          done
+
+          test -s published-season-page.html
+
+          grep -q \
+            'data-production-retrieval="false"' \
+            published-season-page.html
+
+          grep -q \
+            'data-statistical-status="pending"' \
+            published-season-page.html
+
+          grep -q \
+            'WINNER PENDING' \
+            published-season-page.html
+
+          grep -q \
+            'RECIPIENT PENDING' \
+            published-season-page.html
+
+          grep -q \
+            'SEASON RECAP IN PRODUCTION' \
+            published-season-page.html
+
+          echo "PASS: Unauthorized results remain hidden."
+
+          echo "PASS: Existing season archive formatting preserved."
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# The Boys League HQ"
+            echo "## Published Historical Archive Integration"
+            echo ""
+            echo "- Verified season overview integration."
+            echo "- Official final standings integration."
+            echo "- Annual award recipient integration."
+            echo "- Weekly GOAT and BUM trophy integration."
+            echo "- Manager superlative integration."
+            echo "- Individual player superlative integration."
+            echo "- Historical manager preservation."
+            echo "- Incorrect or incomplete archive rejection."
+            echo "- Unauthorized results remain hidden."
+            echo "- Production website build passed."
+            echo ""
+            echo "Live Yahoo processing remains disabled."
+            echo "No historical newsletter generation."
+            echo "No production spending."
+          } >> "$GITHUB_STEP_SUMMARY"
