@@ -1,0 +1,445 @@
+name: Newsletter Published History Integration
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/newsletter-*.ts"
+      - "lib/historical-*.ts"
+      - "lib/career-record-*.ts"
+      - ".github/workflows/newsletter-published-history-test.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: newsletter-published-history
+  cancel-in-progress: true
+
+jobs:
+  verify-published-history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+      SUPABASE_SERVICE_ROLE_KEY: "ci-placeholder-service-role"
+
+      HISTORICAL_DATABASE_ENABLED: "false"
+      NEWSLETTER_SOURCE_WRITER: "disabled"
+      NEWSLETTER_GENERATION: "disabled"
+      NEWSLETTER_WEEKLY_EXECUTION: "disabled"
+      NEWSLETTER_SCHEDULED_DELIVERY: "disabled"
+      NEWSLETTER_VERIFIED_DELIVERY: "disabled"
+      NEWSLETTER_VERIFIED_PUBLICATION: "disabled"
+
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test published historical context
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cat > .newsletter-published-history-test.ts <<'EOF'
+          import assert from "node:assert/strict";
+
+          import {
+            ACTIVE_MANAGERS,
+          } from "./lib/league-managers";
+
+          import {
+            buildPublishedCareerStorylines,
+            buildPublishedHistoryEvidence,
+            validPublishedNewsletterHistory,
+            PUBLISHED_NEWSLETTER_HISTORY_POLICY,
+            type PublishedNewsletterHistory,
+          } from "./lib/newsletter-published-history";
+
+          import {
+            loadPublishedNewsletterHistory,
+          } from "./lib/newsletter-published-history-service";
+
+          import {
+            createNewsletterEvidenceRegistry,
+          } from "./lib/newsletter-evidence-registry";
+
+          import {
+            buildHistoricalStorylineCandidates,
+          } from "./lib/newsletter-historical-adapters";
+
+          import {
+            NEWSLETTER_EVIDENCE_WRITER_POLICY,
+          } from "./lib/newsletter-week-evidence-writer";
+
+          import {
+            NEWSLETTER_INTELLIGENCE_POLICY,
+          } from "./lib/newsletter-historical-intelligence";
+
+          import type {
+            HistoricalPermissions,
+          } from "./lib/historical-access-policy";
+
+          async function main() {
+
+            const ids = ACTIVE_MANAGERS
+              .slice(0, 3)
+              .map(manager => manager.id)
+              .sort();
+
+            const [managerA, managerB, managerC] =
+              ids;
+
+            const history: PublishedNewsletterHistory = {
+              throughSeason: 2025,
+              revision: 7,
+              fingerprint: "a".repeat(64),
+
+              pairs: [
+                {
+                  managerA,
+                  managerB,
+                  winsA: 6,
+                  winsB: 3,
+                  ties: 1,
+                  games: 10,
+                },
+              ],
+
+              champions: [
+                { season: 2020, managerId: managerA },
+                { season: 2021, managerId: managerA },
+                { season: 2022, managerId: managerC },
+                { season: 2023, managerId: managerB },
+                { season: 2024, managerId: managerC },
+                { season: 2025, managerId: managerB },
+              ],
+            };
+
+            const matchup = {
+              matchupId: "fictional-game-1",
+              season: 2026,
+              week: 15,
+              managerIds: [
+                managerA,
+                managerB,
+              ],
+            };
+
+            assert.equal(
+              validPublishedNewsletterHistory(
+                history,
+                2026
+              ),
+              true
+            );
+
+            const stories =
+              buildPublishedCareerStorylines(
+                history,
+                matchup
+              );
+
+            assert.ok(
+              stories.some(
+                story =>
+                  story.category === "head-to-head"
+              )
+            );
+
+            assert.ok(
+              stories.some(
+                story =>
+                  story.category ===
+                    "championship-history"
+              )
+            );
+
+            assert.ok(
+              stories.some(
+                story =>
+                  story.category ===
+                    "championship-drought"
+              )
+            );
+
+            const headToHead = stories.find(
+              story =>
+                story.category === "head-to-head"
+            );
+
+            assert.ok(headToHead);
+
+            assert.ok(
+              headToHead.fact.includes(
+                "The current season is excluded"
+              )
+            );
+
+            console.log(
+              "PASS: Historical records preserve completed-season scope"
+            );
+
+            const records =
+              buildPublishedHistoryEvidence(
+                history,
+                [matchup]
+              );
+
+            const registry =
+              createNewsletterEvidenceRegistry(
+                records
+              );
+
+            assert.equal(
+              registry.conflictCount,
+              0
+            );
+
+            assert.ok(
+              stories.every(
+                story => registry.supports(story)
+              )
+            );
+
+            assert.equal(
+              registry.supports({
+                ...headToHead,
+
+                fact:
+                  "Invented historical result.",
+              }),
+              false
+            );
+
+            console.log(
+              "PASS: Claims require matching verified evidence"
+            );
+
+            assert.equal(
+              buildPublishedCareerStorylines(
+                {
+                  ...history,
+                  throughSeason: 2026,
+                },
+                matchup
+              ).length,
+              0
+            );
+
+            assert.equal(
+              buildPublishedCareerStorylines(
+                {
+                  ...history,
+                  champions:
+                    history.champions.slice(1),
+                },
+                matchup
+              ).length,
+              0
+            );
+
+            assert.equal(
+              buildPublishedCareerStorylines(
+                {
+                  ...history,
+
+                  pairs: [
+                    {
+                      ...history.pairs[0],
+                      games: 99,
+                    },
+                  ],
+                },
+                matchup
+              ).length,
+              0
+            );
+
+            assert.equal(
+              buildPublishedCareerStorylines(
+                {
+                  ...history,
+
+                  pairs: [
+                    history.pairs[0],
+                    history.pairs[0],
+                  ],
+                },
+                matchup
+              ).length,
+              0
+            );
+
+            console.log(
+              "PASS: Missing, duplicate and inconsistent history rejected"
+            );
+
+            const unrelated =
+              buildPublishedCareerStorylines(
+                history,
+                {
+                  ...matchup,
+
+                  managerIds: [
+                    managerA,
+                    managerC,
+                  ],
+                }
+              );
+
+            assert.equal(
+              unrelated.some(
+                story =>
+                  story.category === "head-to-head"
+              ),
+              false
+            );
+
+            console.log(
+              "PASS: Historical references remain matchup-specific"
+            );
+
+            const permissions: HistoricalPermissions = {
+              personalRetrieval: true,
+              historicalRetention: true,
+              calculatedStatisticsRetention: true,
+              aiProcessing: true,
+              leaguePublication: true,
+              automaticImport: true,
+              newsletterDelivery: true,
+              documentaryProduction: true,
+              commercialUse: false,
+            };
+
+            const input = {
+              permissions,
+
+              matchups: [matchup],
+
+              sources: {
+                games: [],
+                currentGames: [],
+                careerCoverageVerified: false,
+                matchupCoverageVerified: false,
+                publishedCareer: history,
+              },
+
+              evidenceRegistry: registry,
+
+              editorialMemory: {
+                storylineHistory: [],
+                recentOpenings: [],
+                recentPunchlines: [],
+                editionCount: 0,
+              },
+            };
+
+            assert.ok(
+              buildHistoricalStorylineCandidates({
+                ...input,
+                mode: "fictional",
+              }).length > 0
+            );
+
+            assert.equal(
+              buildHistoricalStorylineCandidates({
+                ...input,
+                mode: "production",
+              }).length,
+              0
+            );
+
+            assert.equal(
+              NEWSLETTER_INTELLIGENCE_POLICY
+                .productionEnabled,
+              false
+            );
+
+            const blocked =
+              await loadPublishedNewsletterHistory(
+                2026
+              );
+
+            assert.equal(
+              blocked,
+              null
+            );
+
+            assert.equal(
+              NEWSLETTER_EVIDENCE_WRITER_POLICY
+                .historicalBackfillEnabled,
+              false
+            );
+
+            assert.equal(
+              NEWSLETTER_EVIDENCE_WRITER_POLICY
+                .overwriteExistingEvidence,
+              false
+            );
+
+            assert.equal(
+              NEWSLETTER_EVIDENCE_WRITER_POLICY
+                .productionExecutionVerified,
+              false
+            );
+
+            assert.equal(
+              PUBLISHED_NEWSLETTER_HISTORY_POLICY
+                .additionalYahooRequests,
+              false
+            );
+
+            console.log(
+              "PASS: Production authorization remains locked"
+            );
+
+            console.log(
+              "SUCCESS: Published historical newsletter integration passed."
+            );
+
+            console.log("Yahoo requests: 0");
+            console.log("OpenAI requests: 0");
+            console.log("Emails sent: 0");
+            console.log("Production database writes: 0");
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          EOF
+
+          trap 'rm -f .newsletter-published-history-test.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            .newsletter-published-history-test.ts
+
+      - name: Verify production build
+        run: npm run build

@@ -34,6 +34,14 @@ import {
 } from "./newsletter-verified-source-loader";
 
 import {
+  loadPublishedNewsletterHistory,
+} from "./newsletter-published-history-service";
+
+import {
+  buildPublishedHistoryEvidence,
+} from "./newsletter-published-history";
+
+import {
   yahooAccessToken,
 } from "./yahoo";
 
@@ -68,13 +76,14 @@ import {
 
 export const NEWSLETTER_EVIDENCE_WRITER_POLICY =
   Object.freeze({
-    version: "1.0.0",
+    version: "1.1.0",
     maximumYahooRequests: 30,
     maximumPayloadLength: 500000,
     historicalBackfillEnabled: false,
     missedEditionBackfillEnabled: false,
     overwriteExistingEvidence: false,
     commissionerOnly: true,
+    publishedHistoricalContextConnected: true,
     productionExecutionVerified: false,
   });
 
@@ -86,11 +95,16 @@ type WriterStatus =
   | "failed"
   | "ready";
 
+const EVIDENCE_COLUMNS =
+  "season,week,scheduled_edition_date," +
+  "source_reference,authorization_reference," +
+  "source_verified,scoring_final,season_active," +
+  "retrieved_at,source_payload";
+
 export function completedWeekMatchesEdition(
   weekEnd: string,
   editionDate: string
 ): boolean {
-
   function parse(value: string): number {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
       return NaN;
@@ -110,6 +124,7 @@ export function completedWeekMatchesEdition(
   }
 
   const end = parse(weekEnd);
+
   const edition = parse(editionDate);
 
   if (
@@ -131,7 +146,6 @@ export function extractNewsletterManagerMap(
   payload: unknown,
   leagueKey: string
 ): Map<string, string> | null {
-
   if (
     !/^\d+\.l\.\d+$/.test(leagueKey) ||
     field(payload, "league_key") !== leagueKey
@@ -151,7 +165,6 @@ export function extractNewsletterManagerMap(
     new Map<string, string>();
 
   for (const team of teams) {
-
     const teamKey =
       field(team, "team_key");
 
@@ -211,7 +224,6 @@ export function extractNewsletterManagerMap(
 }
 
 export function getNewsletterEvidenceWriterReadiness() {
-
   const authorization =
     getNewsletterAuthorization();
 
@@ -240,7 +252,8 @@ export function getNewsletterEvidenceWriterReadiness() {
     Boolean(authorizationReference),
     Boolean(commissionerId),
     Boolean(commissionerEmail),
-    process.env.NEWSLETTER_SOURCE_WRITER === "enabled",
+    process.env.NEWSLETTER_SOURCE_WRITER ===
+      "enabled",
   ];
 
   return {
@@ -254,11 +267,88 @@ export function getNewsletterEvidenceWriterReadiness() {
   };
 }
 
+async function includePublishedHistory(
+  payload: NewsletterSourcePayload,
+  evidence: NewsletterWeekEvidence,
+  now: Date
+): Promise<NewsletterSourcePayload> {
+  const history =
+    await loadPublishedNewsletterHistory(
+      evidence.year,
+      now
+    );
+
+  if (!history) {
+    return payload;
+  }
+
+  const managers = new Map(
+    payload.officialTeams.map(
+      team => [
+        team.teamId,
+        team.managerId,
+      ]
+    )
+  );
+
+  const contexts =
+    payload.weekData.matchups.map(game => ({
+      matchupId: game.id,
+      season: evidence.year,
+      week: evidence.week,
+
+      managerIds: [
+        managers.get(game.home.id) ?? "",
+        managers.get(game.away.id) ?? "",
+      ],
+    }));
+
+  const evidenceRecords =
+    buildPublishedHistoryEvidence(
+      history,
+      contexts
+    );
+
+  if (evidenceRecords.length === 0) {
+    return payload;
+  }
+
+  const enriched: NewsletterSourcePayload = {
+    ...payload,
+
+    historicalSources: {
+      games: [],
+      currentGames: [],
+
+      careerCoverageVerified: false,
+      matchupCoverageVerified: false,
+      scoringRecordCoverageVerified: false,
+
+      publishedCareer: history,
+    },
+
+    evidenceRecords,
+  };
+
+  // Historical context is optional. Do not
+  // discard a valid weekly source if the added
+  // historical evidence exceeds the payload limit.
+
+  if (
+    JSON.stringify(enriched).length >
+      NEWSLETTER_EVIDENCE_WRITER_POLICY
+        .maximumPayloadLength
+  ) {
+    return payload;
+  }
+
+  return enriched;
+}
+
 export async function writeCurrentNewsletterWeekEvidence(
   client: SupabaseClient,
   now = new Date()
 ) {
-
   let requestCount = 0;
 
   const outcome = (
@@ -293,7 +383,8 @@ export async function writeCurrentNewsletterWeekEvidence(
     );
   }
 
-  const activation = readNewsletterActivation();
+  const activation =
+    readNewsletterActivation();
 
   if (
     !activation ||
@@ -325,16 +416,15 @@ export async function writeCurrentNewsletterWeekEvidence(
   let session: YahooRequestSession | null = null;
 
   try {
-
-    // Reuse an intact, fresh source for this edition.
-    // Never replace an existing reviewed source.
+    // Preserve existing source evidence.
 
     const existing = await client
       .from("newsletter_week_evidence")
-      .select(
-        "season,week,scheduled_edition_date,source_reference,authorization_reference,source_verified,scoring_final,season_active,retrieved_at,source_payload"
+      .select(EVIDENCE_COLUMNS)
+      .eq(
+        "scheduled_edition_date",
+        editionDate
       )
-      .eq("scheduled_edition_date", editionDate)
       .maybeSingle();
 
     if (existing.error) {
@@ -345,7 +435,6 @@ export async function writeCurrentNewsletterWeekEvidence(
     }
 
     if (existing.data) {
-
       const evidence =
         validateNewsletterWeekEvidence(
           existing.data,
@@ -378,8 +467,7 @@ export async function writeCurrentNewsletterWeekEvidence(
       );
     }
 
-    // Resolve the authorized commissioner account.
-    // A configurable user ID alone is insufficient.
+    // Verify the authorized commissioner identity.
 
     const account =
       await client.auth.admin.getUserById(
@@ -400,10 +488,12 @@ export async function writeCurrentNewsletterWeekEvidence(
       );
     }
 
-    const userId = account.data.user.id;
+    const userId =
+      account.data.user.id;
 
     session = createYahooRequestSession(
       await yahooAccessToken(userId),
+
       NEWSLETTER_EVIDENCE_WRITER_POLICY
         .maximumYahooRequests
     );
@@ -414,13 +504,15 @@ export async function writeCurrentNewsletterWeekEvidence(
         season
       );
 
-    const week = getCandidateWeek(league);
+    const week =
+      getCandidateWeek(league);
 
     if (
       !week ||
       league.season !== season
     ) {
-      requestCount = session.getUsage().requests;
+      requestCount =
+        session.getUsage().requests;
 
       return outcome(
         "no-eligible-week",
@@ -446,7 +538,8 @@ export async function writeCurrentNewsletterWeekEvidence(
       });
 
     if (!eligibility.allowed) {
-      requestCount = session.getUsage().requests;
+      requestCount =
+        session.getUsage().requests;
 
       return outcome(
         "blocked",
@@ -466,7 +559,8 @@ export async function writeCurrentNewsletterWeekEvidence(
       );
 
     if (!managerMap) {
-      requestCount = session.getUsage().requests;
+      requestCount =
+        session.getUsage().requests;
 
       return outcome(
         "conflict",
@@ -480,7 +574,6 @@ export async function writeCurrentNewsletterWeekEvidence(
       ...session,
 
       async request(path: string) {
-
         const result =
           await session!.request(path);
 
@@ -503,15 +596,14 @@ export async function writeCurrentNewsletterWeekEvidence(
         sharedSession
       );
 
-    const rawMatchups = nodes(
-      scoreboardPayload
-    )
-      .filter(
-        entry =>
-          entry.matchup &&
-          typeof entry.matchup === "object"
-      )
-      .map(entry => entry.matchup);
+    const rawMatchups =
+      nodes(scoreboardPayload)
+        .filter(
+          entry =>
+            entry.matchup &&
+            typeof entry.matchup === "object"
+        )
+        .map(entry => entry.matchup);
 
     if (
       !scoreboard.scoringFinal ||
@@ -521,7 +613,6 @@ export async function writeCurrentNewsletterWeekEvidence(
       scoreboard.games.length !== 5 ||
       rawMatchups.length !== 5 ||
       !rawMatchups.every(matchup => {
-
         const weekEnd =
           field(matchup, "week_end");
 
@@ -535,7 +626,8 @@ export async function writeCurrentNewsletterWeekEvidence(
         );
       })
     ) {
-      requestCount = session.getUsage().requests;
+      requestCount =
+        session.getUsage().requests;
 
       return outcome(
         "no-eligible-week",
@@ -548,7 +640,10 @@ export async function writeCurrentNewsletterWeekEvidence(
         .flatMap(game => [game.a, game.b])
         .map(team => ({
           teamId: team.key,
-          managerId: managerMap.get(team.key) ?? "",
+
+          managerId:
+            managerMap.get(team.key) ?? "",
+
           score: team.points,
         }));
 
@@ -558,12 +653,39 @@ export async function writeCurrentNewsletterWeekEvidence(
         session
       );
 
-    requestCount = session.getUsage().requests;
+    requestCount =
+      session.getUsage().requests;
 
-    const payload: NewsletterSourcePayload = {
+    const weeklyPayload: NewsletterSourcePayload = {
       weekData,
       officialTeams,
     };
+
+    if (
+      !validateNewsletterSourcePayload(
+        weeklyPayload,
+        evidence
+      ) ||
+      JSON.stringify(weeklyPayload).length >
+        NEWSLETTER_EVIDENCE_WRITER_POLICY
+          .maximumPayloadLength
+    ) {
+      return outcome(
+        "conflict",
+        "Weekly roster and official score reconciliation failed."
+      );
+    }
+
+    // Historical evidence is captured before
+    // fingerprinting, so the stored source also
+    // binds the historical claims to this edition.
+
+    const payload =
+      await includePublishedHistory(
+        weeklyPayload,
+        evidence,
+        new Date()
+      );
 
     if (
       !validateNewsletterSourcePayload(
@@ -576,15 +698,17 @@ export async function writeCurrentNewsletterWeekEvidence(
     ) {
       return outcome(
         "conflict",
-        "Weekly roster and official score reconciliation failed."
+        "Combined newsletter evidence did not validate."
       );
     }
 
-    const completedAt = new Date();
+    const completedAt =
+      new Date();
 
     if (
       !newsletterDeliveryWindow(completedAt) ||
-      newsletterLocalDate(completedAt) !== editionDate
+      newsletterLocalDate(completedAt) !==
+        editionDate
     ) {
       return outcome(
         "outside-window",
@@ -595,14 +719,22 @@ export async function writeCurrentNewsletterWeekEvidence(
     const finalEligibility =
       evaluateForwardOnlyNewsletter({
         requested: evidence,
-        activation: readNewsletterActivation(),
+
+        activation:
+          readNewsletterActivation(),
+
         evidence,
         now: completedAt,
       });
 
+    const finalReadiness =
+      getNewsletterEvidenceWriterReadiness();
+
     if (
       !finalEligibility.allowed ||
-      !getNewsletterEvidenceWriterReadiness().ready
+      !finalReadiness.ready ||
+      finalReadiness.authorizationReference !==
+        reference
     ) {
       return outcome(
         "blocked",
@@ -648,15 +780,13 @@ export async function writeCurrentNewsletterWeekEvidence(
       );
     }
 
-    // Confirm storage, including a concurrent insert.
-    // A duplicate must match the exact source reference.
-
     const confirmed = await client
       .from("newsletter_week_evidence")
-      .select(
-        "season,week,scheduled_edition_date,source_reference,authorization_reference,source_verified,scoring_final,season_active,retrieved_at,source_payload"
+      .select(EVIDENCE_COLUMNS)
+      .eq(
+        "scheduled_edition_date",
+        editionDate
       )
-      .eq("scheduled_edition_date", editionDate)
       .maybeSingle();
 
     if (
@@ -702,9 +832,7 @@ export async function writeCurrentNewsletterWeekEvidence(
       verified,
       inserted.error?.code === "23505"
     );
-
   } catch {
-
     requestCount =
       session?.getUsage().requests ??
       requestCount;
