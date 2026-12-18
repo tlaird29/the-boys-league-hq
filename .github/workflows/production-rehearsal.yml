@@ -1,0 +1,283 @@
+name: Complete Production Rehearsal
+
+on:
+  push:
+    branches:
+      - main
+
+    paths:
+      - "app/**"
+      - "lib/**"
+      - "scripts/**"
+      - "supabase/**"
+      - "package.json"
+      - "package-lock.json"
+      - "vercel.json"
+      - ".github/workflows/production-rehearsal.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  fictional-season:
+
+    name: Rehearse Complete Fictional Season
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 20
+
+    env:
+
+      NEXT_TELEMETRY_DISABLED: "1"
+
+      HISTORICAL_DATABASE_ENABLED: "false"
+
+      BLTI_REFRESH_ENABLED: "false"
+
+      AUTOMATIC_SEASON_ROLLOVER: "disabled"
+
+      NEWSLETTER_VERIFIED_DELIVERY: "disabled"
+
+      NEWSLETTER_SCHEDULED_DELIVERY: "disabled"
+
+      HISTORICAL_FINALE_EXECUTION: "disabled"
+
+      FINALE_APPROVED_PUBLICATION: "disabled"
+
+      DOCUMENTARY_RENDER_WORKER: "disabled"
+
+      DOCUMENTARY_PRIVATE_UPLOAD: "disabled"
+
+      DOCUMENTARY_PRODUCTION_EXECUTION: "disabled"
+
+      SEASON_VIDEO_REGISTRATION: "disabled"
+
+      SEASON_VIDEO_APPROVAL: "disabled"
+
+      SEASON_VIDEO_PUBLICATION: "disabled"
+
+      COMMISSIONER_REMINDERS: "disabled"
+
+      SEASON_ARCHIVE_READS: "disabled"
+
+      DOCUMENTARY_PUBLISHED_PLAYBACK: "disabled"
+
+      DOCUMENTARY_PUBLISHED_DOWNLOAD: "disabled"
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          npm install --no-audit --no-fund
+
+      - name: Verify TypeScript
+        run: |
+          npx tsc --noEmit
+
+      - name: Execute fictional season rehearsal
+        run: |
+          set -euo pipefail
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+              scripts/test-production-rehearsal.ts \
+              2>&1 | tee production-rehearsal.log
+
+      - name: Save rehearsal report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fictional-production-rehearsal
+          path: production-rehearsal.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Publish fictional rehearsal summary
+        if: success()
+        run: |
+          {
+            echo "# The Boys League HQ"
+            echo "## Fictional Production Rehearsal"
+            echo ""
+            echo "- 10 fictional managers: Passed"
+            echo "- 77 fictional matchups: Passed"
+            echo "- 14 regular-season weeks: Passed"
+            echo "- Championship and career records: Passed"
+            echo "- Wednesday newsletter selection: Passed"
+            echo "- Historical backfill prevention: Passed"
+            echo "- Newsletter revision protection: Passed"
+            echo "- Commissioner notifications: Passed"
+            echo "- Annual award approval: Passed"
+            echo "- Documentary script validation: Passed"
+            echo "- BLTI valuation rollover: Passed"
+            echo "- Annual season rollover: Passed"
+            echo "- Existing regression suites: Passed"
+            echo ""
+            echo "No production credentials were supplied."
+            echo "No live newsletter or documentary was produced."
+            echo "Production authorization remains unchanged."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  isolated-database:
+
+    name: Rehearse Production Database Safeguards
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 20
+
+    env:
+
+      PGHOST: localhost
+
+      PGPORT: "5432"
+
+      PGUSER: postgres
+
+      PGPASSWORD: isolated_activation_ci_password
+
+      PGDATABASE: production_activation_ci
+
+      HISTORICAL_DATABASE_ENABLED: "false"
+
+      BLTI_REFRESH_ENABLED: "false"
+
+      AUTOMATIC_SEASON_ROLLOVER: "disabled"
+
+      NEWSLETTER_VERIFIED_DELIVERY: "disabled"
+
+      HISTORICAL_FINALE_EXECUTION: "disabled"
+
+      FINALE_APPROVED_PUBLICATION: "disabled"
+
+      SEASON_VIDEO_PUBLICATION: "disabled"
+
+      SEASON_ARCHIVE_READS: "disabled"
+
+      DOCUMENTARY_PUBLISHED_PLAYBACK: "disabled"
+
+      DOCUMENTARY_PUBLISHED_DOWNLOAD: "disabled"
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Start isolated PostgreSQL
+        env:
+          CI_POSTGRES_VERSION: "16"
+          CI_POSTGRES_DATABASE: production_activation_ci
+          CI_POSTGRES_PASSWORD: isolated_activation_ci_password
+
+        run: |
+          bash scripts/setup-ci-postgres.sh
+
+      - name: Confirm isolated database
+        run: |
+          set -euo pipefail
+
+          test "$PGHOST" = "localhost"
+
+          test "$PGDATABASE" \
+            = "production_activation_ci"
+
+          test "$(psql -Atc 'select current_database()')" \
+            = "production_activation_ci"
+
+      - name: Execute integrated migration safeguards
+        run: |
+          set -euo pipefail
+
+          bash scripts/test-production-activation-preflight.sh \
+            2>&1 | tee rehearsal-database.log
+
+      - name: Save database verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rehearsal-database-verification
+          path: rehearsal-database.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Publish database summary
+        if: success()
+        run: |
+          {
+            echo "## Isolated Database Rehearsal"
+            echo ""
+            echo "- Integrated migrations: Passed"
+            echo "- Required database security checks: Passed"
+            echo "- Missing migration detection: Passed"
+            echo "- Unauthorized mutation prevention: Passed"
+            echo "- Commissioner approval protections: Passed"
+            echo "- Published archive regression: Passed"
+            echo "- Annual rollover regression: Passed"
+            echo ""
+            echo "All database operations used isolated PostgreSQL."
+            echo "The live Supabase database was not connected."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  rehearsal-complete:
+
+    name: Verify Complete Rehearsal
+
+    needs:
+      - fictional-season
+      - isolated-database
+
+    runs-on: ubuntu-24.04
+
+    if: always()
+
+    timeout-minutes: 5
+
+    steps:
+
+      - name: Require all rehearsal checks
+        env:
+          SEASON_RESULT: ${{ needs.fictional-season.result }}
+          DATABASE_RESULT: ${{ needs.isolated-database.result }}
+
+        run: |
+          set -euo pipefail
+
+          test "$SEASON_RESULT" = "success"
+
+          test "$DATABASE_RESULT" = "success"
+
+          {
+            echo "# Complete Production Rehearsal"
+            echo ""
+            echo "PASS: Fictional season rehearsal."
+            echo "PASS: Isolated database rehearsal."
+            echo ""
+            echo "Production activation was not performed."
+            echo "Yahoo authorization requirements remain in force."
+            echo "Commissioner approval remains required."
+            echo "Historical newsletter backfill remains disabled."
+          } >> "$GITHUB_STEP_SUMMARY"
