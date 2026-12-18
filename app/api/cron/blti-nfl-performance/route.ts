@@ -1,8 +1,12 @@
 import { timingSafeEqual } from "node:crypto";
 
 import {
-  refreshBltiValuationSnapshot,
-} from "../../../../lib/blti-valuation-snapshot-refresh";
+  refreshBltiNflPerformance,
+} from "../../../../lib/blti-nfl-performance-refresh";
+
+import {
+  loadCompletedNflWeek,
+} from "../../../../lib/blti-nfl-completed-week";
 
 import {
   runIndependentBltiCron,
@@ -48,10 +52,64 @@ export async function GET(
   }
 
   return runIndependentBltiCron(
-    "valuations",
+    "nfl-performance",
 
     async () => {
-      return refreshBltiValuationSnapshot();
+      const period =
+        await loadCompletedNflWeek();
+
+      if (period.status !== "ready") {
+        return {
+          status: "unavailable",
+
+          reason: period.reason,
+
+          season: period.season,
+
+          databaseWrites: 0,
+
+          automaticPeriodDiscovery: true,
+
+          scheduleCoverageVerified: false,
+
+          statisticsCoverageVerified: false,
+
+          previousSnapshotPreserved: true,
+
+          officialRulingsEnabled: false,
+        };
+      }
+
+      const result =
+        await refreshBltiNflPerformance(
+          period.season,
+          period.throughWeek
+        );
+
+      return {
+        ...result,
+
+        automaticPeriodDiscovery: true,
+
+        season: period.season,
+
+        throughWeek: period.throughWeek,
+
+        completedGames:
+          period.completedGames,
+
+        scheduledGames:
+          period.scheduledGames,
+
+        regularSeasonComplete:
+          period.regularSeasonComplete,
+
+        scheduleCoverageVerified: true,
+
+        statisticsCoverageVerified: false,
+
+        officialRulingsEnabled: false,
+      };
     }
   );
 }

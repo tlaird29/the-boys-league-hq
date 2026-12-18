@@ -1,82 +1,57 @@
-import {
-  NextRequest,
-  NextResponse,
-} from "next/server";
-
-import {
-  timingSafeEqual,
-} from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 
 import {
   refreshBltiValuationSnapshot,
 } from "../../../../lib/blti-valuation-snapshot-refresh";
 
+import {
+  runIndependentBltiCron,
+  unauthorizedIndependentCron,
+} from "../../../../lib/blti-independent-cron";
+
 export const runtime = "nodejs";
+
 export const dynamic = "force-dynamic";
+
 export const maxDuration = 120;
 
 function authorized(
-  request: NextRequest
-) {
-  const secret =
-    process.env.CRON_SECRET;
+  request: Request
+): boolean {
+  const secret = process.env.CRON_SECRET;
 
-  if (!secret) return false;
+  if (!secret) {
+    return false;
+  }
 
   const expected = Buffer.from(
-    `Bearer ${secret}`
+    `Bearer ${secret}`,
+    "utf8"
   );
 
   const supplied = Buffer.from(
-    request.headers.get(
-      "authorization"
-    ) ?? ""
+    request.headers.get("authorization") ?? "",
+    "utf8"
   );
 
   return (
     expected.length === supplied.length &&
-    timingSafeEqual(
-      expected,
-      supplied
-    )
+    timingSafeEqual(expected, supplied)
   );
 }
 
 export async function GET(
-  request: NextRequest
+  request: Request
 ) {
   if (!authorized(request)) {
-    return NextResponse.json(
-      {
-        status: "unauthorized",
-      },
-      {
-        status: 401,
-      }
-    );
+    return unauthorizedIndependentCron();
   }
 
-  const result =
-    await refreshBltiValuationSnapshot();
+  return runIndependentBltiCron(
+    "valuations",
 
-  console.info(
-    "[BLTI Valuation Refresh]",
-    result
-  );
-
-  const success = [
-    "completed",
-    "not-replaced",
-  ].includes(result.status);
-
-  return NextResponse.json(
-    result,
-    {
-      status: success ? 200 : 503,
-
-      headers: {
-        "Cache-Control": "no-store",
-      },
+    async () => {
+      return refreshBltiValuationSnapshot();
     }
   );
 }
