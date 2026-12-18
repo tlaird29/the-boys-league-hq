@@ -76,7 +76,7 @@ import {
 
 export const NEWSLETTER_EVIDENCE_WRITER_POLICY =
   Object.freeze({
-    version: "1.1.0",
+    version: "1.1.1",
     maximumYahooRequests: 30,
     maximumPayloadLength: 500000,
     historicalBackfillEnabled: false,
@@ -95,17 +95,13 @@ type WriterStatus =
   | "failed"
   | "ready";
 
-const EVIDENCE_COLUMNS =
-  "season,week,scheduled_edition_date," +
-  "source_reference,authorization_reference," +
-  "source_verified,scoring_final,season_active," +
-  "retrieved_at,source_payload";
-
 export function completedWeekMatchesEdition(
   weekEnd: string,
   editionDate: string
 ): boolean {
+
   function parse(value: string): number {
+
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
       return NaN;
     }
@@ -146,6 +142,7 @@ export function extractNewsletterManagerMap(
   payload: unknown,
   leagueKey: string
 ): Map<string, string> | null {
+
   if (
     !/^\d+\.l\.\d+$/.test(leagueKey) ||
     field(payload, "league_key") !== leagueKey
@@ -165,6 +162,7 @@ export function extractNewsletterManagerMap(
     new Map<string, string>();
 
   for (const team of teams) {
+
     const teamKey =
       field(team, "team_key");
 
@@ -224,6 +222,7 @@ export function extractNewsletterManagerMap(
 }
 
 export function getNewsletterEvidenceWriterReadiness() {
+
   const authorization =
     getNewsletterAuthorization();
 
@@ -272,6 +271,7 @@ async function includePublishedHistory(
   evidence: NewsletterWeekEvidence,
   now: Date
 ): Promise<NewsletterSourcePayload> {
+
   const history =
     await loadPublishedNewsletterHistory(
       evidence.year,
@@ -330,9 +330,9 @@ async function includePublishedHistory(
     evidenceRecords,
   };
 
-  // Historical context is optional. Do not
-  // discard a valid weekly source if the added
-  // historical evidence exceeds the payload limit.
+  // Historical context is optional.
+  // Preserve a valid weekly source if the
+  // combined payload exceeds storage limits.
 
   if (
     JSON.stringify(enriched).length >
@@ -349,6 +349,7 @@ export async function writeCurrentNewsletterWeekEvidence(
   client: SupabaseClient,
   now = new Date()
 ) {
+
   let requestCount = 0;
 
   const outcome = (
@@ -416,11 +417,16 @@ export async function writeCurrentNewsletterWeekEvidence(
   let session: YahooRequestSession | null = null;
 
   try {
+
     // Preserve existing source evidence.
+    // Use a literal column selection for
+    // Supabase's compile-time query parser.
 
     const existing = await client
       .from("newsletter_week_evidence")
-      .select(EVIDENCE_COLUMNS)
+      .select(
+        "season,week,scheduled_edition_date,source_reference,authorization_reference,source_verified,scoring_final,season_active,retrieved_at,source_payload"
+      )
       .eq(
         "scheduled_edition_date",
         editionDate
@@ -435,6 +441,7 @@ export async function writeCurrentNewsletterWeekEvidence(
     }
 
     if (existing.data) {
+
       const evidence =
         validateNewsletterWeekEvidence(
           existing.data,
@@ -467,7 +474,7 @@ export async function writeCurrentNewsletterWeekEvidence(
       );
     }
 
-    // Verify the authorized commissioner identity.
+    // Verify the commissioner identity.
 
     const account =
       await client.auth.admin.getUserById(
@@ -571,9 +578,11 @@ export async function writeCurrentNewsletterWeekEvidence(
     let scoreboardPayload: unknown = null;
 
     const sharedSession: YahooRequestSession = {
+
       ...session,
 
       async request(path: string) {
+
         const result =
           await session!.request(path);
 
@@ -613,6 +622,7 @@ export async function writeCurrentNewsletterWeekEvidence(
       scoreboard.games.length !== 5 ||
       rawMatchups.length !== 5 ||
       !rawMatchups.every(matchup => {
+
         const weekEnd =
           field(matchup, "week_end");
 
@@ -676,9 +686,8 @@ export async function writeCurrentNewsletterWeekEvidence(
       );
     }
 
-    // Historical evidence is captured before
-    // fingerprinting, so the stored source also
-    // binds the historical claims to this edition.
+    // Capture verified historical context
+    // before fingerprinting the entire source.
 
     const payload =
       await includePublishedHistory(
@@ -780,9 +789,14 @@ export async function writeCurrentNewsletterWeekEvidence(
       );
     }
 
+    // Independently confirm the stored source.
+    // Keep this column selection literal as well.
+
     const confirmed = await client
       .from("newsletter_week_evidence")
-      .select(EVIDENCE_COLUMNS)
+      .select(
+        "season,week,scheduled_edition_date,source_reference,authorization_reference,source_verified,scoring_final,season_active,retrieved_at,source_payload"
+      )
       .eq(
         "scheduled_edition_date",
         editionDate
@@ -832,7 +846,9 @@ export async function writeCurrentNewsletterWeekEvidence(
       verified,
       inserted.error?.code === "23505"
     );
+
   } catch {
+
     requestCount =
       session?.getUsage().requests ??
       requestCount;
