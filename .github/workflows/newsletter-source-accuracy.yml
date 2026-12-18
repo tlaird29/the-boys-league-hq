@@ -1,0 +1,157 @@
+name: Newsletter Source Accuracy and Recovery
+
+on:
+  push:
+    branches:
+      - main
+
+    paths:
+      - "lib/newsletter-*.ts"
+      - "lib/matchup-analysis.ts"
+      - "lib/league-managers.ts"
+      - "lib/historical-access-policy.ts"
+      - "lib/yahoo-week-data.ts"
+      - "scripts/test-newsletter-source-accuracy.ts"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/newsletter-source-accuracy.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: newsletter-source-accuracy-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  verify-newsletter-accuracy:
+
+    name: Verify Newsletter Source and Recovery
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 15
+
+    env:
+
+      NEXT_TELEMETRY_DISABLED: "1"
+
+      HISTORICAL_DATABASE_ENABLED: "false"
+
+      NEWSLETTER_GENERATION: "disabled"
+
+      NEWSLETTER_SOURCE_WRITER: "disabled"
+
+      NEWSLETTER_WEEKLY_EXECUTION: "disabled"
+
+      NEWSLETTER_SCHEDULED_DELIVERY: "disabled"
+
+      NEWSLETTER_VERIFIED_DELIVERY: "disabled"
+
+      COMMISSIONER_REMINDERS: "disabled"
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+        with:
+          persist-credentials: false
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v5
+
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Verify TypeScript
+        run: |
+          npx tsc --noEmit
+
+      - name: Verify isolated rehearsal configuration
+        run: |
+          set -euo pipefail
+
+          test -z "${OPENAI_API_KEY:-}"
+
+          test -z "${YAHOO_CLIENT_SECRET:-}"
+
+          test -z "${SUPABASE_SERVICE_ROLE_KEY:-}"
+
+          test -z "${RESEND_API_KEY:-}"
+
+          test "$NEWSLETTER_GENERATION" = "disabled"
+
+          test "$NEWSLETTER_SCHEDULED_DELIVERY" = "disabled"
+
+          echo "Live newsletter credentials were not supplied."
+
+      - name: Execute newsletter source regression tests
+        run: |
+          set -euo pipefail
+
+          mkdir -p newsletter-accuracy-artifacts
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+              scripts/test-newsletter-source-accuracy.ts \
+              2>&1 | tee \
+              newsletter-accuracy-artifacts/verification.log
+
+      - name: Save regression report
+        if: always()
+
+        uses: actions/upload-artifact@v4
+
+        with:
+          name: newsletter-source-accuracy-report
+          path: newsletter-accuracy-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Publish verification summary
+        if: success()
+
+        run: |
+          {
+            echo "# The Boys League HQ"
+            echo "## Newsletter Source Accuracy and Recovery"
+            echo ""
+            echo "| Verification | Result |"
+            echo "|---|---|"
+            echo "| Ten-team coverage | Passed |"
+            echo "| Weekly matchup reconciliation | Passed |"
+            echo "| Manager identity normalization | Passed |"
+            echo "| Player duplication prevention | Passed |"
+            echo "| Lineup position enforcement | Passed |"
+            echo "| Source fingerprint verification | Passed |"
+            echo "| Shared GOAT and BUM awards | Passed |"
+            echo "| Independent factual review responses | Passed |"
+            echo "| Reviewed draft recovery | Passed |"
+            echo "| Stale approval rejection | Passed |"
+            echo "| Historical backfill prevention | Passed |"
+            echo "| Live authorization enforcement | Passed |"
+            echo "| Unauthorized database protection | Passed |"
+            echo ""
+            echo "All rehearsal data was fictional."
+            echo "Production provider credentials were not supplied."
+            echo "No newsletter was published."
+            echo "Production authorization remains unchanged."
+          } >> "$GITHUB_STEP_SUMMARY"
