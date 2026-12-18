@@ -1,217 +1,3 @@
-import {
-  validSeasonVideoIdentity,
-  type SeasonVideoIdentity,
-} from "./season-video-final-review";
-
-import type {
-  DocumentaryRenderManifest,
-} from "./documentary-render-manifest";
-
-import {
-  validateDocumentaryRenderManifest,
-} from "./documentary-render-manifest";
-
-export const DOCUMENTARY_FACTUAL_REVIEW_POLICY =
-  Object.freeze({
-    version: "1.0.0",
-    maximumClaimsPerScene: 30,
-    maximumSourceReferencesPerClaim: 20,
-    maximumSourceBytes: 5 * 1024 * 1024,
-    requireAllScenesReviewed: true,
-    requireNarrationReview: true,
-    requireVisualReview: true,
-    requireIndependentReviewer: true,
-    automaticApprovalEnabled: false,
-    automaticPublicationEnabled: false,
-  });
-
-export type DocumentaryFactualClaim = {
-  claim: string;
-  location: "narration" | "visual" | "both";
-  verdict: "supported" | "unsupported" | "uncertain";
-  sourcePaths: string[];
-};
-
-export type DocumentarySceneFinding = {
-  sceneIndex: number;
-  startSeconds: number;
-  endSeconds: number;
-  narrationReviewed: boolean;
-  visualsReviewed: boolean;
-  allClaimsAccountedFor: boolean;
-  claims: DocumentaryFactualClaim[];
-};
-
-export type DocumentaryReviewFindings = {
-  scenes: DocumentarySceneFinding[];
-  issues: string[];
-};
-
-export type DocumentaryFactualReview = {
-  passed: boolean;
-  sourceFingerprint: string;
-  videoFingerprint: string;
-  packageFingerprint: string;
-  reviewedAt: string;
-  scenesReviewed: number;
-  claimsReviewed: number;
-};
-
-export function objectRecord(
-  value: unknown
-): value is Record<string, unknown> {
-  return (
-    value !== null &&
-    typeof value === "object" &&
-    !Array.isArray(value)
-  );
-}
-
-function nonempty(
-  value: unknown,
-  maximumLength: number
-): value is string {
-  return (
-    typeof value === "string" &&
-    value.trim().length > 0 &&
-    value.length <= maximumLength
-  );
-}
-
-export function documentarySourcePathExists(
-  source: unknown,
-  path: string
-): boolean {
-
-  if (
-    typeof path !== "string" ||
-    !path.startsWith("/") ||
-    path.length > 500
-  ) {
-    return false;
-  }
-
-  const parts = path
-    .slice(1)
-    .split("/");
-
-  let current: unknown = source;
-
-  for (const raw of parts) {
-
-    if (/~(?![01])/.test(raw)) {
-      return false;
-    }
-
-    const part = raw
-      .replace(/~1/g, "/")
-      .replace(/~0/g, "~");
-
-    if (
-      part === "__proto__" ||
-      part === "constructor" ||
-      part === "prototype"
-    ) {
-      return false;
-    }
-
-    if (Array.isArray(current)) {
-
-      if (!/^(0|[1-9]\d*)$/.test(part)) {
-        return false;
-      }
-
-      const index = Number(part);
-
-      if (
-        !Number.isSafeInteger(index) ||
-        index < 0 ||
-        index >= current.length
-      ) {
-        return false;
-      }
-
-      current = current[index];
-
-    } else if (
-      objectRecord(current) &&
-      Object.prototype.hasOwnProperty.call(
-        current,
-        part
-      )
-    ) {
-
-      current = current[part];
-
-    } else {
-      return false;
-    }
-  }
-
-  return (
-    current !== null &&
-    current !== undefined &&
-    (
-      typeof current !== "string" ||
-      current.trim().length > 0
-    )
-  );
-}
-
-export function validateDocumentaryFactualFindings(
-  input: {
-    manifest: DocumentaryRenderManifest;
-    source: unknown;
-    findings: unknown;
-  }
-) {
-
-  const issues: string[] = [];
-
-  function rejected(reason: string) {
-    return {
-      passed: false,
-      issues: [reason],
-      scenesReviewed: 0,
-      claimsReviewed: 0,
-    };
-  }
-
-  try {
-
-    if (
-      validateDocumentaryRenderManifest(
-        input.manifest
-      ).length > 0
-    ) {
-      return rejected(
-        "Documentary manifest is invalid."
-      );
-    }
-
-    if (
-      !objectRecord(input.source) ||
-      !objectRecord(input.findings) ||
-      !Array.isArray(input.findings.scenes) ||
-      !Array.isArray(input.findings.issues) ||
-      input.find# Batch 5F.3 — Documentary Factual Review Integration
-
-<row>
-  <badge color="success">Vercel: Green</badge>
-  <badge color="warning">GitHub: Checks running</badge>
-</row>
-
-Hotfix 5F.2A has successfully deployed to Vercel.
-
-This batch strengthens documentary factual verification before the completed video reaches your commissioner approval queue. It does not change the website layout, introduce another commissioner approval step, or activate paid production.
-
-## File 1 of 4 — Documentary factual review validation
-
-**Create:** `lib/documentary-factual-review.ts`
-
-[Open GitHub file creator](https://github.com/tlaird29/the-boys-league-hq/new/main/lib)
-
-```typescript
 import { createHash } from "node:crypto";
 
 import {
@@ -219,13 +5,14 @@ import {
   type SeasonVideoIdentity,
 } from "./season-video-final-review";
 
-import type {
-  DocumentaryRenderManifest,
+import {
+  validateDocumentaryRenderManifest,
+  type DocumentaryRenderManifest,
 } from "./documentary-render-manifest";
 
 export const DOCUMENTARY_FACTUAL_REVIEW_POLICY =
   Object.freeze({
-    version: "1.0.0",
+    version: "1.0.1",
     requireEveryScene: true,
     requireNarrationReview: true,
     requireVisualReview: true,
@@ -343,6 +130,7 @@ export function documentaryEvidencePathExists(
       }
 
       current = current[index];
+
     } else if (
       object(current) &&
       Object.prototype.hasOwnProperty.call(
@@ -351,6 +139,7 @@ export function documentaryEvidencePathExists(
       )
     ) {
       current = current[part];
+
     } else {
       return false;
     }
@@ -378,13 +167,29 @@ export function validateDocumentarySceneFindings(
 
   const result = () => ({
     passed: issues.length === 0,
-
     issues,
-
     reviewedSceneCount,
-
     verifiedClaimCount,
   });
+
+  try {
+    const manifestIssues =
+      validateDocumentaryRenderManifest(
+        manifest
+      );
+
+    if (manifestIssues.length > 0) {
+      issues.push(...manifestIssues);
+
+      return result();
+    }
+  } catch {
+    issues.push(
+      "Invalid documentary render manifest."
+    );
+
+    return result();
+  }
 
   if (
     !Array.isArray(value) ||
