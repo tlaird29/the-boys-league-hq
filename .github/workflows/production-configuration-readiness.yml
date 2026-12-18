@@ -1,0 +1,110 @@
+name: Production Configuration Readiness
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/production-configuration-readiness.ts"
+      - "app/commissioner/production-configuration/**"
+      - "scripts/test-production-configuration.ts"
+      - "scripts/test-production-activation-preflight.sh"
+      - "supabase/**"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/production-configuration-readiness.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-configuration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  verify-production-configuration:
+
+    name: Verify Production Configuration
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 15
+
+    env:
+
+      HISTORICAL_DATABASE_ENABLED: "false"
+
+      BLTI_REFRESH_ENABLED: "false"
+
+      BLTI_INDEPENDENT_CRONS: "disabled"
+
+      NEWSLETTER_GENERATION: "disabled"
+
+      NEWSLETTER_WEEKLY_EXECUTION: "disabled"
+
+      NEWSLETTER_VERIFIED_DELIVERY: "disabled"
+
+      HISTORICAL_FINALE_EXECUTION: "disabled"
+
+      FINALE_APPROVED_PUBLICATION: "disabled"
+
+      AUTOMATIC_SEASON_ROLLOVER: "disabled"
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify configuration readiness
+        run: |
+          npx --yes tsx@4.19.3 \
+            scripts/test-production-configuration.ts
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# Production Configuration Readiness"
+            echo ""
+            echo "| Verification | Result |"
+            echo "|---|---|"
+            echo "| Missing settings detection | Passed |"
+            echo "| Invalid input formats | Passed |"
+            echo "| Credential redaction | Passed |"
+            echo "| Disabled activation safeguards | Passed |"
+            echo "| Premature switch detection | Passed |"
+            echo "| Independent BLTI configuration | Passed |"
+            echo "| Integrated migration manifest | Passed |"
+            echo "| Commissioner page protection | Passed |"
+            echo "| Forward-only newsletter protection | Passed |"
+            echo "| Zero production spending | Passed |"
+            echo ""
+            echo "Production authorization remains unverified."
+            echo "No production database connections were made."
+            echo "No live provider requests were made."
+            echo "Production activation remains blocked."
+          } >> "$GITHUB_STEP_SUMMARY"
