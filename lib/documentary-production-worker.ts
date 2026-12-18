@@ -43,14 +43,29 @@ import {
   getSeasonVideoServiceReadiness,
 } from "./season-video-review-service";
 
+import {
+  getDocumentaryFactualReviewReadiness,
+  reviewRenderedDocumentaryFacts,
+  type DocumentaryReviewDependencies,
+} from "./documentary-factual-review-service";
+
+import {
+  validDocumentaryFactualReview,
+} from "./documentary-factual-review";
+
 import type {
   SeasonVideoIdentity,
 } from "./season-video-final-review";
+
+export type {
+  DocumentaryFactualReview,
+} from "./documentary-factual-review";
 
 export const DOCUMENTARY_PRODUCTION_WORKER_POLICY =
   Object.freeze({
     rendererConnected: true,
     independentInspectionConnected: true,
+    independentFactualReviewConnected: true,
     privateStorageConnected: true,
     atomicApprovalRegistrationConnected: true,
 
@@ -69,18 +84,6 @@ export const DOCUMENTARY_PRODUCTION_WORKER_POLICY =
     historicalNewsletterBackfillEnabled: false,
   });
 
-export type DocumentaryFactualReview = {
-  passed: boolean;
-
-  sourceFingerprint: string;
-
-  videoFingerprint: string;
-
-  packageFingerprint: string;
-
-  reviewedAt: string;
-};
-
 export type DocumentaryProductionWorkerInput = {
   package: DocumentaryRenderPackage;
 
@@ -88,19 +91,15 @@ export type DocumentaryProductionWorkerInput = {
 
   outputPath: string;
 
-  // Must be supplied by a trusted internal
-  // factual-review adapter, never an HTTP client.
+  // Internal server-side dependencies only.
+  // Never accept these from HTTP request bodies.
 
-  verifyRenderedFacts: (
-    input: {
-      identity: SeasonVideoIdentity;
-      packageFingerprint: string;
-      outputPath: string;
-    }
-  ) => Promise<DocumentaryFactualReview>;
+  factualReviewDependencies:
+    DocumentaryReviewDependencies;
 };
 
 export function getDocumentaryProductionWorkerReadiness() {
+
   const historical =
     getHistoricalAccessPolicy();
 
@@ -112,6 +111,9 @@ export function getDocumentaryProductionWorkerReadiness() {
 
   const review =
     getSeasonVideoServiceReadiness();
+
+  const factualReview =
+    getDocumentaryFactualReviewReadiness();
 
   const blockers: string[] = [];
 
@@ -137,6 +139,12 @@ export function getDocumentaryProductionWorkerReadiness() {
   ) {
     blockers.push(
       "Production rendering is disabled."
+    );
+  }
+
+  if (!factualReview.ready) {
+    blockers.push(
+      "Independent documentary factual review requires authorization and provider verification."
     );
   }
 
@@ -230,10 +238,12 @@ export async function runDocumentaryProductionWorker(
   client: SupabaseClient,
   input: DocumentaryProductionWorkerInput
 ) {
+
   const readiness =
     getDocumentaryProductionWorkerReadiness();
 
   let renderingPerformed = false;
+
   let uploadAttempts = 0;
 
   let claim:
@@ -284,12 +294,14 @@ export async function runDocumentaryProductionWorker(
     !prepared.readyForRendering ||
     !prepared.packageFingerprint ||
     !prepared.executionKey ||
-    typeof input.verifyRenderedFacts !==
-      "function"
+    typeof input.factualReviewDependencies
+      ?.loadVerifiedSource !== "function" ||
+    typeof input.factualReviewDependencies
+      ?.reviewRenderedContent !== "function"
   ) {
     return result(
       "blocked",
-      "Verified documentary production package and factual-review adapter required."
+      "Verified documentary package and independent factual review are required."
     );
   }
 
@@ -315,6 +327,7 @@ export async function runDocumentaryProductionWorker(
     reason: string,
     uncertain: boolean
   ) {
+
     if (!claim) {
       return result(
         uncertain
@@ -351,6 +364,7 @@ export async function runDocumentaryProductionWorker(
   }
 
   try {
+
     const claimed =
       await claimHistoricalFinaleExecution(
         client,
@@ -381,8 +395,11 @@ export async function runDocumentaryProductionWorker(
     const rendered =
       await runDocumentaryRenderWorker({
         package: input.package,
+
         claim,
+
         manifestPath: input.manifestPath,
+
         outputPath: input.outputPath,
       });
 
@@ -430,36 +447,60 @@ export async function runDocumentaryProductionWorker(
       );
     }
 
+    // Verify the execution lease again before
+    // contacting the independent factual reviewer.
+
+    if (
+      !await currentClaim(client, claim) ||
+      !getHistoricalExecutionAccess(
+        claim.identity
+      ).executionAllowed ||
+      !getDocumentaryFactualReviewReadiness().ready
+    ) {
+      return stop(
+        "Execution authorization expired before factual review.",
+        true
+      );
+    }
+
+    // Review the same bytes that passed independent
+    // media inspection and will be uploaded privately.
+
     const factual =
-      await input.verifyRenderedFacts({
+      await reviewRenderedDocumentaryFacts({
+        package: input.package,
+
         identity,
 
         packageFingerprint:
           prepared.packageFingerprint,
 
-        outputPath:
-          input.outputPath,
+        videoBytes:
+          inspection.bytes,
+
+        inspectedAt:
+          inspection.technical.inspectedAt,
+
+        dependencies:
+          input.factualReviewDependencies,
       });
 
-    const reviewedAt =
-      Date.parse(
-        factual.reviewedAt
-      );
-
     if (
-      factual.passed !== true ||
-      factual.sourceFingerprint !==
-        identity.sourceFingerprint ||
-      factual.videoFingerprint !==
-        identity.videoFingerprint ||
-      factual.packageFingerprint !==
-        prepared.packageFingerprint ||
-      !Number.isFinite(reviewedAt) ||
-      reviewedAt <
-        Date.parse(
-          inspection.technical.inspectedAt
-        ) ||
-      reviewedAt > Date.now()
+      !validDocumentaryFactualReview(
+        factual,
+        {
+          identity,
+
+          packageFingerprint:
+            prepared.packageFingerprint,
+
+          sceneCount:
+            input.package.manifest.scenes.length,
+
+          inspectedAt:
+            inspection.technical.inspectedAt,
+        }
+      )
     ) {
       return stop(
         "Independent factual review is incomplete or does not match the rendered revision.",
@@ -467,14 +508,22 @@ export async function runDocumentaryProductionWorker(
       );
     }
 
+    const finalAuthorization =
+      process.env
+        .HISTORICAL_FINALE_AUTHORIZATION_REFERENCE
+        ?.trim();
+
     if (
+      finalAuthorization !==
+        authorizationReference ||
       !await currentClaim(client, claim) ||
       !getHistoricalExecutionAccess(
         claim.identity
-      ).executionAllowed
+      ).executionAllowed ||
+      !getDocumentaryFactualReviewReadiness().ready
     ) {
       return stop(
-        "Execution lease expired before private storage.",
+        "Execution lease or authorization expired before private storage.",
         true
       );
     }
@@ -492,7 +541,7 @@ export async function runDocumentaryProductionWorker(
             true,
 
           independentFactualReviewPassed:
-            true,
+            factual.passed,
         }
       );
 
@@ -518,7 +567,7 @@ export async function runDocumentaryProductionWorker(
           inspection.technical,
 
         independentFactualReviewPassed:
-          true,
+          factual.passed,
 
         independentTechnicalReviewPassed:
           true,
@@ -544,7 +593,11 @@ export async function runDocumentaryProductionWorker(
       review.reviewReady !== true ||
       review.publicationReady !== false ||
       !getSeasonVideoServiceReadiness()
-        .registrationEnabled
+        .registrationEnabled ||
+      !await currentClaim(client, claim) ||
+      process.env
+        .HISTORICAL_FINALE_AUTHORIZATION_REFERENCE
+        ?.trim() !== authorizationReference
     ) {
       return stop(
         "Final documentary review is not ready.",
@@ -607,13 +660,13 @@ export async function runDocumentaryProductionWorker(
       );
     }
 
-    // Storage registration, approval registration,
-    // and execution completion are committed together.
+    // Final commissioner approval remains mandatory.
+    // Factual verification cannot publish a video.
 
     return result(
       "awaiting-commissioner-approval",
 
-      "The verified private documentary is ready for final commissioner review.",
+      "The independently reviewed private documentary is ready for final commissioner review.",
 
       getSeasonVideoApprovalRevision(
         identity
@@ -621,6 +674,7 @@ export async function runDocumentaryProductionWorker(
     );
 
   } catch {
+
     return stop(
       "Documentary production could not be confirmed.",
       true

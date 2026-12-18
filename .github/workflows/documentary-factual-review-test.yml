@@ -1,0 +1,588 @@
+name: Documentary Factual Review Integration
+
+"on":
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/documentary-*.ts"
+      - "lib/season-video-*.ts"
+      - "lib/historical-access-policy.ts"
+      - ".github/workflows/documentary-factual-review-test.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: documentary-factual-review
+  cancel-in-progress: true
+
+jobs:
+  verify-documentary-factual-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: "https://example.supabase.co"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "ci-placeholder-anon-key"
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "ci-placeholder-publishable-key"
+      SUPABASE_SERVICE_ROLE_KEY: "ci-placeholder-service-role"
+
+      DOCUMENTARY_FACTUAL_REVIEW: "disabled"
+      DOCUMENTARY_PRODUCTION_EXECUTION: "disabled"
+      DOCUMENTARY_RENDER_WORKER: "disabled"
+      SEASON_VIDEO_REGISTRATION: "disabled"
+      SEASON_VIDEO_APPROVAL: "disabled"
+      SEASON_VIDEO_PUBLICATION: "disabled"
+
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Test documentary factual safeguards
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cat > documentary-factual-review-ci.ts <<'EOF'
+          import assert from "node:assert/strict";
+
+          import type {
+            SupabaseClient,
+          } from "@supabase/supabase-js";
+
+          import {
+            documentaryContentFingerprint,
+            documentaryEvidencePathExists,
+            validateDocumentarySceneFindings,
+            validDocumentaryFactualReview,
+            DOCUMENTARY_FACTUAL_REVIEW_POLICY,
+            type DocumentaryFactualReview,
+            type DocumentarySceneFinding,
+          } from "./lib/documentary-factual-review";
+
+          import {
+            getDocumentaryFactualReviewReadiness,
+            reviewRenderedDocumentaryFacts,
+            DOCUMENTARY_FACTUAL_SERVICE_POLICY,
+          } from "./lib/documentary-factual-review-service";
+
+          import {
+            getDocumentaryProductionWorkerReadiness,
+            runDocumentaryProductionWorker,
+            DOCUMENTARY_PRODUCTION_WORKER_POLICY,
+            type DocumentaryProductionWorkerInput,
+          } from "./lib/documentary-production-worker";
+
+          import type {
+            DocumentaryRenderManifest,
+          } from "./lib/documentary-render-manifest";
+
+          import type {
+            DocumentaryRenderPackage,
+          } from "./lib/documentary-render-package";
+
+          async function main() {
+
+            const source = {
+              season: 2020,
+
+              championship: {
+                winner: "Fictional Manager",
+                score: 145.25,
+              },
+
+              weeks: [
+                { week: 1, score: 120 },
+                { week: 2, score: 130 },
+              ],
+            };
+
+            const sourceBytes =
+              Buffer.from(
+                JSON.stringify(source)
+              );
+
+            const videoBytes =
+              Buffer.from(
+                "fictional-video-test-bytes"
+              );
+
+            const identity = {
+              season: 2020,
+              revision: 1,
+
+              sourceFingerprint:
+                documentaryContentFingerprint(
+                  sourceBytes
+                ),
+
+              videoFingerprint:
+                documentaryContentFingerprint(
+                  videoBytes
+                ),
+            };
+
+            const manifest: DocumentaryRenderManifest = {
+              season: 2020,
+              revision: 1,
+
+              sourceFingerprint:
+                identity.sourceFingerprint,
+
+              narration:
+                "fictional-narration.wav",
+
+              scenes: Array.from(
+                { length: 5 },
+
+                (_, index) => ({
+                  image:
+                    `scene-${index}.png`,
+
+                  durationSeconds: 24,
+                })
+              ),
+            };
+
+            const findings:
+              DocumentarySceneFinding[] =
+                manifest.scenes.map(
+                  (_, index) => ({
+                    sceneIndex: index,
+
+                    startSeconds:
+                      index * 24,
+
+                    endSeconds:
+                      (index + 1) * 24,
+
+                    narrationReviewed: true,
+
+                    visualsReviewed: true,
+
+                    allClaimsAccountedFor: true,
+
+                    claims: [
+                      {
+                        statement:
+                          "The fictional championship score was 145.25.",
+
+                        medium: "narration",
+
+                        verdict: "supported",
+
+                        evidencePaths: [
+                          "/championship/score",
+                        ],
+                      },
+                    ],
+                  })
+                );
+
+            const passed =
+              validateDocumentarySceneFindings(
+                findings,
+                manifest,
+                source
+              );
+
+            assert.equal(passed.passed, true);
+            assert.equal(passed.reviewedSceneCount, 5);
+            assert.equal(passed.verifiedClaimCount, 5);
+
+            console.log(
+              "PASS: Complete scene-by-scene review"
+            );
+
+            const incomplete =
+              validateDocumentarySceneFindings(
+                findings.slice(0, 4),
+                manifest,
+                source
+              );
+
+            assert.equal(
+              incomplete.passed,
+              false
+            );
+
+            const visualMissing =
+              structuredClone(findings);
+
+            visualMissing[0].visualsReviewed =
+              false;
+
+            assert.equal(
+              validateDocumentarySceneFindings(
+                visualMissing,
+                manifest,
+                source
+              ).passed,
+              false
+            );
+
+            const unsupported =
+              structuredClone(findings);
+
+            unsupported[0].claims[0].verdict =
+              "unsupported";
+
+            assert.equal(
+              validateDocumentarySceneFindings(
+                unsupported,
+                manifest,
+                source
+              ).passed,
+              false
+            );
+
+            const uncertain =
+              structuredClone(findings);
+
+            uncertain[0].claims[0].verdict =
+              "uncertain";
+
+            assert.equal(
+              validateDocumentarySceneFindings(
+                uncertain,
+                manifest,
+                source
+              ).passed,
+              false
+            );
+
+            const incorrectEvidence =
+              structuredClone(findings);
+
+            incorrectEvidence[0].claims[0].evidencePaths =
+              ["/championship/invented-statistic"];
+
+            assert.equal(
+              validateDocumentarySceneFindings(
+                incorrectEvidence,
+                manifest,
+                source
+              ).passed,
+              false
+            );
+
+            console.log(
+              "PASS: Unsupported, uncertain and unreviewed claims rejected"
+            );
+
+            assert.equal(
+              documentaryEvidencePathExists(
+                source,
+                "/weeks/0/score"
+              ),
+              true
+            );
+
+            assert.equal(
+              documentaryEvidencePathExists(
+                source,
+                "/weeks/99/score"
+              ),
+              false
+            );
+
+            assert.equal(
+              documentaryEvidencePathExists(
+                source,
+                "/__proto__/constructor"
+              ),
+              false
+            );
+
+            assert.equal(
+              documentaryEvidencePathExists(
+                source,
+                "/championship/score"
+              ),
+              true
+            );
+
+            console.log(
+              "PASS: Verified source references"
+            );
+
+            const packageFingerprint =
+              "a".repeat(64);
+
+            const now = Date.now();
+
+            const inspectedAt =
+              new Date(
+                now - 2000
+              ).toISOString();
+
+            const receipt: DocumentaryFactualReview = {
+              passed: true,
+
+              season:
+                identity.season,
+
+              revision:
+                identity.revision,
+
+              sourceFingerprint:
+                identity.sourceFingerprint,
+
+              videoFingerprint:
+                identity.videoFingerprint,
+
+              packageFingerprint,
+
+              reviewedAt:
+                new Date(
+                  now - 1000
+                ).toISOString(),
+
+              reviewedSceneCount: 5,
+
+              verifiedClaimCount: 5,
+            };
+
+            const expected = {
+              identity,
+              packageFingerprint,
+              sceneCount: 5,
+              inspectedAt,
+              now,
+            };
+
+            assert.equal(
+              validDocumentaryFactualReview(
+                receipt,
+                expected
+              ),
+              true
+            );
+
+            assert.equal(
+              validDocumentaryFactualReview(
+                { passed: true },
+                expected
+              ),
+              false
+            );
+
+            assert.equal(
+              validDocumentaryFactualReview(
+                {
+                  ...receipt,
+
+                  videoFingerprint:
+                    "b".repeat(64),
+                },
+                expected
+              ),
+              false
+            );
+
+            assert.equal(
+              validDocumentaryFactualReview(
+                {
+                  ...receipt,
+
+                  sourceFingerprint:
+                    "c".repeat(64),
+                },
+                expected
+              ),
+              false
+            );
+
+            assert.equal(
+              validDocumentaryFactualReview(
+                {
+                  ...receipt,
+
+                  reviewedSceneCount: 4,
+                },
+                expected
+              ),
+              false
+            );
+
+            assert.equal(
+              validDocumentaryFactualReview(
+                {
+                  ...receipt,
+
+                  reviewedAt:
+                    new Date(
+                      now - 3000
+                    ).toISOString(),
+                },
+                expected
+              ),
+              false
+            );
+
+            console.log(
+              "PASS: Exact source, video and package revision binding"
+            );
+
+            let sourceReads = 0;
+
+            let providerCalls = 0;
+
+            const blocked =
+              await reviewRenderedDocumentaryFacts({
+                package:
+                  {} as DocumentaryRenderPackage,
+
+                identity,
+
+                packageFingerprint,
+
+                videoBytes,
+
+                inspectedAt,
+
+                dependencies: {
+                  async loadVerifiedSource() {
+                    sourceReads++;
+
+                    throw new Error(
+                      "Unauthorized source request."
+                    );
+                  },
+
+                  async reviewRenderedContent() {
+                    providerCalls++;
+
+                    throw new Error(
+                      "Unauthorized provider request."
+                    );
+                  },
+                },
+              });
+
+            assert.equal(blocked, null);
+            assert.equal(sourceReads, 0);
+            assert.equal(providerCalls, 0);
+
+            assert.equal(
+              getDocumentaryFactualReviewReadiness()
+                .ready,
+              false
+            );
+
+            assert.equal(
+              getDocumentaryProductionWorkerReadiness()
+                .ready,
+              false
+            );
+
+            let databaseOperations = 0;
+
+            const fakeClient = new Proxy(
+              {},
+              {
+                get() {
+                  databaseOperations++;
+
+                  throw new Error(
+                    "Unauthorized database access."
+                  );
+                },
+              }
+            ) as SupabaseClient;
+
+            const worker =
+              await runDocumentaryProductionWorker(
+                fakeClient,
+                {} as DocumentaryProductionWorkerInput
+              );
+
+            assert.equal(worker.status, "blocked");
+
+            assert.equal(
+              worker.renderingPerformed,
+              false
+            );
+
+            assert.equal(worker.uploadAttempts, 0);
+            assert.equal(worker.published, false);
+            assert.equal(worker.historicalNewsletterJobs, 0);
+            assert.equal(databaseOperations, 0);
+
+            assert.equal(
+              DOCUMENTARY_FACTUAL_SERVICE_POLICY
+                .productionEnabled,
+              false
+            );
+
+            assert.equal(
+              DOCUMENTARY_FACTUAL_REVIEW_POLICY
+                .automaticApprovalEnabled,
+              false
+            );
+
+            assert.equal(
+              DOCUMENTARY_PRODUCTION_WORKER_POLICY
+                .commissionerFinalApprovalRequired,
+              true
+            );
+
+            assert.equal(
+              DOCUMENTARY_PRODUCTION_WORKER_POLICY
+                .separateCommissionerScriptApprovalRequired,
+              false
+            );
+
+            console.log(
+              "PASS: Authorization and commissioner safeguards preserved"
+            );
+
+            console.log(
+              "SUCCESS: Documentary factual review integration passed."
+            );
+
+            console.log("Yahoo requests: 0");
+            console.log("AI requests: 0");
+            console.log("Rendering requests: 0");
+            console.log("Production writes: 0");
+            console.log("Emails sent: 0");
+            console.log("Amount spent: $0");
+
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+          EOF
+
+          trap 'rm -f documentary-factual-review-ci.ts' EXIT
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            documentary-factual-review-ci.ts
+
+      - name: Verify production build
+        run: npm run build
