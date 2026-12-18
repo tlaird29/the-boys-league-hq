@@ -1,57 +1,57 @@
 import { timingSafeEqual } from "node:crypto";
-import { NextResponse } from "next/server";
 
 import {
   refreshBltiPlayerCatalog,
 } from "../../../../lib/blti-player-catalog-refresh";
 
+import {
+  runIndependentBltiCron,
+  unauthorizedIndependentCron,
+} from "../../../../lib/blti-independent-cron";
+
 export const runtime = "nodejs";
+
 export const dynamic = "force-dynamic";
+
 export const maxDuration = 120;
 
-export async function GET(request: Request) {
-  const secret = process.env.CRON_SECRET;
+function authorized(
+  request: Request
+): boolean {
+  const secret =
+    process.env.CRON_SECRET;
 
-  const supplied = Buffer.from(
-    request.headers.get("authorization") ?? ""
-  );
-
-  const expected = Buffer.from(`Bearer ${secret ?? ""}`);
-
-  if (
-    !secret ||
-    supplied.length !== expected.length ||
-    !timingSafeEqual(supplied, expected)
-  ) {
-    return NextResponse.json(
-      { error: "Unauthorized" },
-      { status: 401 }
-    );
+  if (!secret) {
+    return false;
   }
 
-  const result = await refreshBltiPlayerCatalog();
-
-  const success = [
-    "completed",
-    "not-due",
-    "superseded",
-  ].includes(result.status);
-
-  console.info(
-    "[BLTI_PLAYER_CATALOG]",
-    JSON.stringify(result)
+  const supplied = Buffer.from(
+    request.headers.get("authorization") ?? "",
+    "utf8"
   );
 
-  return NextResponse.json(
-    {
-      success,
-      ...result,
-    },
-    {
-      status: success ? 200 : 503,
-      headers: {
-        "Cache-Control": "no-store",
-      },
+  const expected = Buffer.from(
+    `Bearer ${secret}`,
+    "utf8"
+  );
+
+  return (
+    supplied.length === expected.length &&
+    timingSafeEqual(supplied, expected)
+  );
+}
+
+export async function GET(
+  request: Request
+) {
+  if (!authorized(request)) {
+    return unauthorizedIndependentCron();
+  }
+
+  return runIndependentBltiCron(
+    "player-catalog",
+    async () => {
+      return refreshBltiPlayerCatalog();
     }
   );
 }

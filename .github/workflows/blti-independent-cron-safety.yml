@@ -1,0 +1,681 @@
+name: BLTI Independent Cron Safety
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "lib/blti-*.ts"
+      - "app/api/cron/**"
+      - "vercel.json"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/blti-independent-cron-safety.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blti-independent-cron-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-cron-safety:
+
+    name: Verify Scheduled Automation Safety
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 15
+
+    env:
+      CRON_SECRET: isolated-cron-test-secret
+
+      BLTI_INDEPENDENT_CRONS: disabled
+
+      BLTI_REFRESH_ENABLED: "false"
+
+      NEXT_PUBLIC_SUPABASE_URL: https://ci-placeholder.supabase.co
+
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-placeholder-anon-key
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Verify TypeScript
+        run: npx tsc --noEmit
+
+      - name: Verify independent cron behavior
+        run: |
+          node <<'JS'
+
+          const assert = require("node:assert/strict");
+          const fs = require("node:fs");
+          const ts = require("typescript");
+
+          function loadModule(path, dependencies = {}) {
+
+            const source = fs.readFileSync(
+              path,
+              "utf8"
+            );
+
+            const compiled = ts.transpileModule(
+              source,
+              {
+                compilerOptions: {
+                  module: ts.ModuleKind.CommonJS,
+                  target: ts.ScriptTarget.ES2022,
+                  esModuleInterop: true
+                }
+              }
+            ).outputText;
+
+            const module = {
+              exports: {}
+            };
+
+            const localRequire = name => {
+              if (
+                Object.prototype.hasOwnProperty.call(
+                  dependencies,
+                  name
+                )
+              ) {
+                return dependencies[name];
+              }
+
+              if (
+                name === "next/server" ||
+                name === "node:crypto"
+              ) {
+                return require(name);
+              }
+
+              throw new Error(
+                "Unexpected test dependency: " + name
+              );
+            };
+
+            const execute = new Function(
+              "require",
+              "module",
+              "exports",
+              compiled
+            );
+
+            execute(
+              localRequire,
+              module,
+              module.exports
+            );
+
+            return module.exports;
+          }
+
+          async function main() {
+
+            const helper = loadModule(
+              "lib/blti-independent-cron.ts"
+            );
+
+            const base = "../../../../lib/";
+
+            let providerCalls = 0;
+            let storageCalls = 0;
+
+            let catalogResult = {
+              status: "completed"
+            };
+
+            let performanceResult = {
+              status: "completed"
+            };
+
+            let valuationResult = {
+              status: "completed"
+            };
+
+            let scheduleResult = {
+              status: "ready",
+              season: 2026,
+              throughWeek: 14,
+              completedGames: 208,
+              scheduledGames: 272,
+              regularSeasonComplete: false
+            };
+
+            const dependencies = {
+
+              [base + "blti-independent-cron"]:
+                helper,
+
+              [base + "blti-player-catalog-refresh"]: {
+                refreshBltiPlayerCatalog: async () => {
+                  providerCalls++;
+                  return catalogResult;
+                }
+              },
+
+              [base + "blti-nfl-completed-week"]: {
+                loadCompletedNflWeek: async () => {
+                  providerCalls++;
+                  return scheduleResult;
+                }
+              },
+
+              [base + "blti-nfl-performance-refresh"]: {
+                refreshBltiNflPerformance:
+                  async () => {
+                    storageCalls++;
+                    return performanceResult;
+                  }
+              },
+
+              [base + "blti-valuation-snapshot-refresh"]: {
+                refreshBltiValuationSnapshot:
+                  async () => {
+                    providerCalls++;
+                    return valuationResult;
+                  }
+              }
+            };
+
+            const catalog = loadModule(
+              "app/api/cron/blti-player-catalog/route.ts",
+              dependencies
+            );
+
+            const performance = loadModule(
+              "app/api/cron/blti-nfl-performance/route.ts",
+              dependencies
+            );
+
+            const valuations = loadModule(
+              "app/api/cron/blti-valuations/route.ts",
+              dependencies
+            );
+
+            const routes = [
+              catalog,
+              performance,
+              valuations
+            ];
+
+            const request = (
+              authorized = true
+            ) => new Request(
+              "https://example.invalid/api/cron/test",
+              {
+                headers: authorized
+                  ? {
+                    authorization:
+                      "Bearer isolated-cron-test-secret"
+                  }
+                  : {}
+              }
+            );
+
+            for (const route of routes) {
+
+              const response = await route.GET(
+                request(false)
+              );
+
+              assert.equal(response.status, 401);
+
+              const body = await response.json();
+
+              assert.equal(
+                body.status,
+                "unauthorized"
+              );
+            }
+
+            assert.equal(providerCalls, 0);
+            assert.equal(storageCalls, 0);
+
+            console.log(
+              "PASS: Unauthorized cron requests blocked"
+            );
+
+            delete process.env.CRON_SECRET;
+
+            for (const route of routes) {
+
+              const response = await route.GET(
+                request()
+              );
+
+              assert.equal(response.status, 401);
+            }
+
+            process.env.CRON_SECRET =
+              "isolated-cron-test-secret";
+
+            console.log(
+              "PASS: Missing authorization secret fails closed"
+            );
+
+            process.env.BLTI_INDEPENDENT_CRONS =
+              "disabled";
+
+            for (const route of routes) {
+
+              const response = await route.GET(
+                request()
+              );
+
+              assert.equal(response.status, 200);
+
+              const body = await response.json();
+
+              assert.equal(
+                body.status,
+                "disabled"
+              );
+
+              assert.equal(body.skipped, true);
+              assert.equal(body.success, true);
+
+              assert.equal(
+                body.executionAttempted,
+                false
+              );
+
+              assert.equal(
+                body.requiresAttention,
+                false
+              );
+
+              assert.equal(body.databaseWrites, 0);
+              assert.equal(body.providerRequests, 0);
+
+              assert.equal(
+                body.officialRulingsEnabled,
+                false
+              );
+            }
+
+            assert.equal(providerCalls, 0);
+            assert.equal(storageCalls, 0);
+
+            console.log(
+              "PASS: Paused jobs perform no external work"
+            );
+
+            process.env.BLTI_INDEPENDENT_CRONS =
+              "invalid";
+
+            for (const route of routes) {
+
+              const response = await route.GET(
+                request()
+              );
+
+              assert.equal(response.status, 503);
+
+              const body = await response.json();
+
+              assert.equal(
+                body.executionAttempted,
+                false
+              );
+
+              assert.equal(
+                body.requiresAttention,
+                true
+              );
+            }
+
+            assert.equal(providerCalls, 0);
+            assert.equal(storageCalls, 0);
+
+            console.log(
+              "PASS: Invalid configuration prevents execution"
+            );
+
+            process.env.BLTI_INDEPENDENT_CRONS =
+              "enabled";
+
+            for (const route of routes) {
+
+              const response = await route.GET(
+                request()
+              );
+
+              assert.equal(response.status, 200);
+
+              const body = await response.json();
+
+              assert.equal(body.success, true);
+
+              assert.equal(
+                body.officialRulingsEnabled,
+                false
+              );
+
+              assert.ok(
+                response.headers
+                  .get("cache-control")
+                  .includes("no-store")
+              );
+            }
+
+            assert.equal(providerCalls, 3);
+            assert.equal(storageCalls, 1);
+
+            console.log(
+              "PASS: Authorized refresh execution preserved"
+            );
+
+            catalogResult = {
+              status: "not-due"
+            };
+
+            let response = await catalog.GET(
+              request()
+            );
+
+            let body = await response.json();
+
+            assert.equal(response.status, 200);
+            assert.equal(body.skipped, true);
+
+            console.log(
+              "PASS: Refresh not due is not an error"
+            );
+
+            scheduleResult = {
+              status: "unavailable",
+              season: 2026,
+              reason:
+                "No completed regular-season week."
+            };
+
+            response = await performance.GET(
+              request()
+            );
+
+            body = await response.json();
+
+            assert.equal(response.status, 200);
+
+            assert.equal(
+              body.status,
+              "awaiting-completed-week"
+            );
+
+            assert.equal(body.skipped, true);
+            assert.equal(storageCalls, 1);
+
+            valuationResult = {
+              status: "unavailable",
+              reason:
+                "No completed regular-season week."
+            };
+
+            response = await valuations.GET(
+              request()
+            );
+
+            body = await response.json();
+
+            assert.equal(response.status, 200);
+
+            assert.equal(
+              body.status,
+              "awaiting-completed-week"
+            );
+
+            console.log(
+              "PASS: Expected preseason inactivity handled"
+            );
+
+            scheduleResult = {
+              status: "unavailable",
+              season: 2026,
+              reason:
+                "Independent NFL schedule retrieval failed."
+            };
+
+            response = await performance.GET(
+              request()
+            );
+
+            body = await response.json();
+
+            assert.equal(response.status, 503);
+
+            assert.equal(
+              body.requiresAttention,
+              true
+            );
+
+            assert.equal(storageCalls, 1);
+
+            console.log(
+              "PASS: Genuine provider failures remain visible"
+            );
+
+            for (const status of [
+              "failed",
+              "rejected",
+              "blocked",
+              "unavailable",
+              "unknown-status"
+            ]) {
+
+              valuationResult = {
+                status,
+                reason: "Fictional validation failure"
+              };
+
+              response = await valuations.GET(
+                request()
+              );
+
+              assert.equal(response.status, 503);
+
+              body = await response.json();
+
+              assert.equal(
+                body.requiresAttention,
+                true
+              );
+            }
+
+            console.log(
+              "PASS: Invalid and failed snapshots are not accepted"
+            );
+
+            valuationResult = {
+              status: "not-replaced"
+            };
+
+            response = await valuations.GET(
+              request()
+            );
+
+            body = await response.json();
+
+            assert.equal(response.status, 200);
+            assert.equal(body.skipped, true);
+
+            console.log(
+              "PASS: Existing snapshot retention is successful"
+            );
+
+            response = await helper.runIndependentBltiCron(
+              "valuations",
+              async () => {
+                throw new Error(
+                  "fictional-sensitive-error"
+                );
+              }
+            );
+
+            body = await response.json();
+
+            assert.equal(response.status, 503);
+            assert.equal(body.databaseWrites, null);
+
+            assert.equal(
+              JSON.stringify(body).includes(
+                "fictional-sensitive-error"
+              ),
+              false
+            );
+
+            console.log(
+              "PASS: Unexpected failures are reported safely"
+            );
+
+            delete process.env.BLTI_INDEPENDENT_CRONS;
+
+            assert.equal(
+              helper.getIndependentCronPolicy().enabled,
+              true
+            );
+
+            console.log(
+              "PASS: Existing independent refresh defaults preserved"
+            );
+
+            const configuration = JSON.parse(
+              fs.readFileSync(
+                "vercel.json",
+                "utf8"
+              )
+            );
+
+            assert.equal(
+              configuration.crons.length,
+              new Set(
+                configuration.crons.map(
+                  cron => cron.path
+                )
+              ).size
+            );
+
+            const weekly = configuration.crons.find(
+              cron =>
+                cron.path === "/api/cron/weekly-update"
+            );
+
+            assert.equal(
+              weekly.schedule,
+              "0 16 * * 3"
+            );
+
+            const boise = new Intl.DateTimeFormat(
+              "en-US",
+              {
+                timeZone: "America/Boise",
+                weekday: "long",
+                hour: "numeric",
+                hourCycle: "h23"
+              }
+            );
+
+            const winter = boise.formatToParts(
+              new Date("2026-12-16T16:00:00Z")
+            );
+
+            const summer = boise.formatToParts(
+              new Date("2026-07-15T16:00:00Z")
+            );
+
+            function part(parts, name) {
+              return parts.find(
+                item => item.type === name
+              ).value;
+            }
+
+            assert.equal(
+              part(winter, "weekday"),
+              "Wednesday"
+            );
+
+            assert.equal(
+              part(summer, "weekday"),
+              "Wednesday"
+            );
+
+            assert.equal(
+              part(winter, "hour"),
+              "09"
+            );
+
+            assert.equal(
+              part(summer, "hour"),
+              "10"
+            );
+
+            console.log(
+              "PASS: Wednesday Boise morning schedule preserved"
+            );
+
+            console.log(
+              "PASS: No duplicate registered cron paths"
+            );
+
+            console.log(
+              "SUCCESS: Independent cron safety verification passed"
+            );
+          }
+
+          main().catch(error => {
+            console.error(error);
+            process.exitCode = 1;
+          });
+
+          JS
+
+      - name: Publish verification summary
+        if: success()
+        run: |
+          {
+            echo "# Scheduled Automation Safety"
+            echo ""
+            echo "| Verification | Result |"
+            echo "|---|---|"
+            echo "| Cron authorization | Passed |"
+            echo "| Missing secret protection | Passed |"
+            echo "| Safe maintenance pause | Passed |"
+            echo "| Invalid configuration protection | Passed |"
+            echo "| Normal refresh execution | Passed |"
+            echo "| Expected inactivity handling | Passed |"
+            echo "| Genuine failure reporting | Passed |"
+            echo "| Previous snapshot retention | Passed |"
+            echo "| Unexpected failure handling | Passed |"
+            echo "| Wednesday Boise schedule | Passed |"
+            echo "| Unique registered cron paths | Passed |"
+            echo ""
+            echo "External provider requests: 0."
+            echo "Production database connections: 0."
+            echo "Historical newsletters generated: 0."
+            echo "Official trade rulings activated: 0."
+          } >> "$GITHUB_STEP_SUMMARY"
