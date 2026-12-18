@@ -1,0 +1,275 @@
+name: Final Launch Verification
+
+on:
+  push:
+    branches:
+      - main
+
+    paths:
+      - "app/**"
+      - "lib/**"
+      - "scripts/**"
+      - "supabase/**"
+      - "docs/PRODUCTION-LAUNCH.md"
+      - "vercel.json"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - ".github/workflows/final-launch-verification.yml"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: final-launch-verification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  verify-launch-readiness:
+
+    name: Verify Final Launch Safeguards
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 20
+
+    env:
+
+      RELEASE_VERIFICATION_MODE: isolated
+
+      NEXT_TELEMETRY_DISABLED: "1"
+
+      CRON_SECRET: isolated-final-launch-verification-secret
+
+      HISTORICAL_DATABASE_ENABLED: "false"
+
+      BLTI_REFRESH_ENABLED: "false"
+
+      BLTI_INDEPENDENT_CRONS: "disabled"
+
+      BLTI_UNIFIED_REFRESH: "disabled"
+
+      BLTI_SNAPSHOT_READS: "disabled"
+
+      BLTI_SNAPSHOT_WRITES: "disabled"
+
+      NEWSLETTER_GENERATION: "disabled"
+
+      NEWSLETTER_SOURCE_WRITER: "disabled"
+
+      NEWSLETTER_SCHEDULED_DELIVERY: "disabled"
+
+      NEWSLETTER_VERIFIED_DELIVERY: "disabled"
+
+      NEWSLETTER_WEEKLY_EXECUTION: "disabled"
+
+      COMMISSIONER_REMINDERS: "disabled"
+
+      ANNUAL_AWARD_READS: "disabled"
+
+      ANNUAL_AWARD_WRITES: "disabled"
+
+      ANNUAL_AWARD_PUBLICATION: "disabled"
+
+      HISTORICAL_FINALE_EXECUTION: "disabled"
+
+      FINALE_APPROVED_PUBLICATION: "disabled"
+
+      DOCUMENTARY_RENDER_WORKER: "disabled"
+
+      DOCUMENTARY_PRIVATE_UPLOAD: "disabled"
+
+      DOCUMENTARY_PRODUCTION_EXECUTION: "disabled"
+
+      SEASON_VIDEO_REGISTRATION: "disabled"
+
+      SEASON_VIDEO_APPROVAL: "disabled"
+
+      SEASON_VIDEO_PUBLICATION: "disabled"
+
+      SEASON_ARCHIVE_READS: "disabled"
+
+      DOCUMENTARY_PUBLISHED_PLAYBACK: "disabled"
+
+      DOCUMENTARY_PUBLISHED_DOWNLOAD: "disabled"
+
+      AUTOMATIC_SEASON_ROLLOVER: "disabled"
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+        with:
+          persist-credentials: false
+
+      - name: Configure Node.js
+        uses: actions/setup-node@v5
+
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+
+          if [ -f package-lock.json ]; then
+            npm ci --no-audit --no-fund
+          else
+            npm install --no-audit --no-fund
+          fi
+
+      - name: Verify TypeScript
+        run: |
+          npx tsc --noEmit
+
+      - name: Verify isolated environment
+        run: |
+          set -euo pipefail
+
+          test "$RELEASE_VERIFICATION_MODE" = "isolated"
+
+          test "$BLTI_INDEPENDENT_CRONS" = "disabled"
+
+          test "$HISTORICAL_DATABASE_ENABLED" = "false"
+
+          test -z "${YAHOO_CLIENT_SECRET:-}"
+
+          test -z "${SUPABASE_SERVICE_ROLE_KEY:-}"
+
+          test -z "${OPENAI_API_KEY:-}"
+
+          test -z "${RESEND_API_KEY:-}"
+
+          echo "No live provider credentials supplied."
+
+      - name: Verify final launch safeguards
+        run: |
+          set -euo pipefail
+
+          mkdir -p final-launch-verification-artifacts
+
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+              scripts/test-final-launch-readiness.ts \
+              2>&1 | tee \
+              final-launch-verification-artifacts/verification.log
+
+      - name: Verify release evidence
+        run: |
+          set -euo pipefail
+
+          node <<'JS'
+
+          const assert = require("node:assert/strict");
+
+          const fs = require("node:fs");
+
+          const report = JSON.parse(
+            fs.readFileSync(
+              "final-launch-verification-artifacts/release-readiness.json",
+              "utf8"
+            )
+          );
+
+          assert.equal(
+            report.commit,
+            process.env.GITHUB_SHA
+          );
+
+          assert.equal(
+            report.preproductionChecksPassed,
+            true
+          );
+
+          assert.equal(
+            report.checks.failed,
+            0
+          );
+
+          assert.equal(
+            report.checks.passed,
+            report.checks.total
+          );
+
+          assert.equal(
+            report.externalFetchAttempts,
+            0
+          );
+
+          assert.equal(
+            report.productionActivationAllowed,
+            false
+          );
+
+          assert.equal(
+            report.productionEnvironmentVerified,
+            false
+          );
+
+          assert.equal(
+            report.yahooAmendmentVerified,
+            false
+          );
+
+          assert.equal(
+            report.commissionerApprovalRequired,
+            true
+          );
+
+          assert.equal(
+            report.historicalNewsletterBackfillEnabled,
+            false
+          );
+
+          assert.equal(
+            report.requiredProductionVerifications.pending,
+            49
+          );
+
+          console.log(
+            "PASS: Release evidence verified."
+          );
+
+          JS
+
+      - name: Save release evidence
+        if: always()
+
+        uses: actions/upload-artifact@v4
+
+        with:
+          name: final-launch-verification-report
+          path: final-launch-verification-artifacts/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Publish release readiness summary
+        if: success()
+
+        run: |
+          cat \
+            final-launch-verification-artifacts/release-readiness.md \
+            >> "$GITHUB_STEP_SUMMARY"
+
+          {
+            echo ""
+            echo "### Verified security protections"
+            echo ""
+            echo "- Eight scheduled endpoint authorization checks: Passed"
+            echo "- Missing-secret fail-closed protection: Passed"
+            echo "- Paused independent BLTI execution: Passed"
+            echo "- Newsletter commissioner approval: Passed"
+            echo "- Historical newsletter backfill prevention: Passed"
+            echo "- Documentary spending safeguards: Passed"
+            echo "- Commit-specific release evidence: Passed"
+            echo ""
+            echo "No production activation was performed."
+          } >> "$GITHUB_STEP_SUMMARY"
