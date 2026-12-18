@@ -1,4 +1,3 @@
-
 import Link from "next/link";
 
 import {
@@ -13,31 +12,62 @@ import {
   ACTIVATION_GUIDES,
 } from "../../../lib/commissioner-support";
 
+import {
+  inspectProductionConfiguration,
+} from "../../../lib/production-configuration-readiness";
+
+import {
+  buildCommissionerActivationOverview,
+} from "../../../lib/commissioner-activation-overview";
+
+import ActivationOverview from "./activation-overview";
+
 import styles from "../support.module.css";
 
 export const runtime = "nodejs";
+
 export const dynamic = "force-dynamic";
 
 export default async function ProductionAuditPage() {
+
   const user = await commissioner();
 
   if (!user) {
     return (
       <main className="shell">
+
         <div className="kicker">
           THE BOYS • COMMISSIONER
         </div>
 
-        <h1>COMMISSIONER SIGN IN REQUIRED</h1>
+        <h1>
+          COMMISSIONER SIGN IN REQUIRED
+        </h1>
 
-        <Link href="/login" className="button">
+        <Link
+          href="/login"
+          className="button"
+        >
           Commissioner Sign In
         </Link>
+
       </main>
     );
   }
 
-  const audit = getFinalProductionAudit();
+  const audit =
+    getFinalProductionAudit();
+
+  const configuration =
+    inspectProductionConfiguration(
+      process.env
+    );
+
+  const overview =
+    buildCommissionerActivationOverview(
+      audit,
+      configuration
+    );
 
   const percentage =
     audit.totalRequirements > 0
@@ -47,11 +77,12 @@ export default async function ProductionAuditPage() {
         )
       : 0;
 
-  const firstPending = audit.groups.find(
-    group =>
-      group.verifiedRequirements <
-      group.totalRequirements
-  );
+  const firstPending =
+    audit.groups.find(
+      group =>
+        group.verifiedRequirements <
+        group.totalRequirements
+    );
 
   return (
     <main className={`shell ${styles.page}`}>
@@ -81,9 +112,10 @@ export default async function ProductionAuditPage() {
         </div>
 
         <h2 className={styles.warning}>
-          {audit.allRestrictionsIntact
-            ? "LIVE ACTIVATION BLOCKED"
-            : "POLICY REVIEW REQUIRED"}
+          {overview.status ===
+            "policy-review-required"
+              ? "POLICY REVIEW REQUIRED"
+              : "LIVE ACTIVATION BLOCKED"}
         </h2>
 
         <p>
@@ -95,30 +127,39 @@ export default async function ProductionAuditPage() {
         <div className={styles.metrics}>
 
           <div className={styles.metric}>
+
             <span className={styles.eyebrow}>
               Requirements
             </span>
+
             <strong>
               {audit.totalRequirements}
             </strong>
+
           </div>
 
           <div className={styles.metric}>
+
             <span className={styles.eyebrow}>
               Verified live
             </span>
+
             <strong>
               {audit.verifiedRequirements}
             </strong>
+
           </div>
 
           <div className={styles.metric}>
+
             <span className={styles.eyebrow}>
               Remaining
             </span>
+
             <strong>
               {audit.pendingRequirements}
             </strong>
+
           </div>
 
         </div>
@@ -131,10 +172,14 @@ export default async function ProductionAuditPage() {
           aria-valuemax={100}
           aria-valuenow={percentage}
         >
+
           <div
             className={styles.progressFill}
-            style={{ width: `${percentage}%` }}
+            style={{
+              width: `${percentage}%`,
+            }}
           />
+
         </div>
 
         <p className={styles.muted}>
@@ -143,16 +188,26 @@ export default async function ProductionAuditPage() {
         </p>
 
         {firstPending && (
+
           <div className={styles.note}>
+
             Recommended starting point:{" "}
-            {ACTIVATION_GUIDES[firstPending.id]
-              ?.title ?? firstPending.title}.
+
+            {
+              ACTIVATION_GUIDES[firstPending.id]
+                ?.title ?? firstPending.title
+            }.
+
             Review the requirements before
             enabling production features.
+
           </div>
+
         )}
 
       </section>
+
+      <ActivationOverview report={overview} />
 
       <section className={styles.section}>
 
@@ -165,6 +220,7 @@ export default async function ProductionAuditPage() {
         </p>
 
         {audit.groups.map(group => {
+
           const guide =
             ACTIVATION_GUIDES[group.id];
 
@@ -181,7 +237,9 @@ export default async function ProductionAuditPage() {
 
               <summary>
 
-                <span className={styles.summaryTitle}>
+                <span
+                  className={styles.summaryTitle}
+                >
                   {guide?.title ?? group.title}
                 </span>
 
@@ -202,31 +260,50 @@ export default async function ProductionAuditPage() {
               <div className={styles.body}>
 
                 {guide && (
+
                   <>
 
-                    <h3>Responsible party</h3>
+                    <h3>
+                      Responsible party
+                    </h3>
 
-                    <p>{guide.owner}</p>
+                    <p>
+                      {guide.owner}
+                    </p>
 
-                    <h3>What needs to happen</h3>
+                    <h3>
+                      What needs to happen
+                    </h3>
 
-                    <p>{guide.action}</p>
+                    <p>
+                      {guide.action}
+                    </p>
 
-                    <h3>How to verify completion</h3>
+                    <h3>
+                      How to verify completion
+                    </h3>
 
-                    <p>{guide.verification}</p>
+                    <p>
+                      {guide.verification}
+                    </p>
 
-                    <div className={styles.actions}>
+                    <div
+                      className={styles.actions}
+                    >
 
                       {guide.links.map(link =>
-                        link.href.startsWith("https://")
+                        link.href.startsWith(
+                          "https://"
+                        )
                           ? (
                             <a
                               key={link.href}
                               href={link.href}
                               target="_blank"
                               rel="noreferrer"
-                              className={styles.button}
+                              className={
+                                styles.button
+                              }
                             >
                               {link.label}
                             </a>
@@ -236,7 +313,9 @@ export default async function ProductionAuditPage() {
                               key={link.href}
                               href={link.href}
                               prefetch={false}
-                              className={styles.button}
+                              className={
+                                styles.button
+                              }
                             >
                               {link.label}
                             </Link>
@@ -246,20 +325,26 @@ export default async function ProductionAuditPage() {
                     </div>
 
                   </>
+
                 )}
 
                 <h3>Detailed requirements</h3>
 
                 {group.requirements.map(
                   requirement => (
+
                     <div
                       key={requirement.id}
-                      className={styles.requirement}
+                      className={
+                        styles.requirement
+                      }
                     >
 
-                      <div className={
-                        styles.requirementHeader
-                      }>
+                      <div
+                        className={
+                          styles.requirementHeader
+                        }
+                      >
 
                         <strong>
                           {requirement.title}
@@ -284,6 +369,7 @@ export default async function ProductionAuditPage() {
                       </p>
 
                     </div>
+
                   )
                 )}
 
@@ -298,9 +384,11 @@ export default async function ProductionAuditPage() {
       <details className={styles.group}>
 
         <summary>
+
           <span className={styles.summaryTitle}>
             Authorization & Safety Controls
           </span>
+
         </summary>
 
         <div className={styles.body}>
@@ -310,13 +398,18 @@ export default async function ProductionAuditPage() {
           {Object.entries(
             audit.authorizationFlags
           ).map(([name, allowed]) => (
+
             <div
               key={name}
               className={styles.requirement}
             >
-              <div className={
-                styles.requirementHeader
-              }>
+
+              <div
+                className={
+                  styles.requirementHeader
+                }
+              >
+
                 <strong>
                   {name.replace(
                     /([A-Z])/g,
@@ -324,17 +417,22 @@ export default async function ProductionAuditPage() {
                   )}
                 </strong>
 
-                <span className={
-                  allowed
-                    ? styles.good
-                    : styles.count
-                }>
+                <span
+                  className={
+                    allowed
+                      ? styles.good
+                      : styles.count
+                  }
+                >
                   {allowed
                     ? "ALLOWED"
                     : "NOT ENABLED"}
                 </span>
+
               </div>
+
             </div>
+
           ))}
 
           <h3>Production safeguards</h3>
@@ -342,13 +440,18 @@ export default async function ProductionAuditPage() {
           {Object.entries(
             audit.restrictions
           ).map(([name, intact]) => (
+
             <div
               key={name}
               className={styles.requirement}
             >
-              <div className={
-                styles.requirementHeader
-              }>
+
+              <div
+                className={
+                  styles.requirementHeader
+                }
+              >
+
                 <strong>
                   {name.replace(
                     /([A-Z])/g,
@@ -356,17 +459,22 @@ export default async function ProductionAuditPage() {
                   )}
                 </strong>
 
-                <span className={
-                  intact
-                    ? styles.good
-                    : styles.count
-                }>
+                <span
+                  className={
+                    intact
+                      ? styles.good
+                      : styles.count
+                  }
+                >
                   {intact
                     ? "ENFORCED"
                     : "REVIEW REQUIRED"}
                 </span>
+
               </div>
+
             </div>
+
           ))}
 
         </div>
@@ -376,9 +484,11 @@ export default async function ProductionAuditPage() {
       <details className={styles.group}>
 
         <summary>
+
           <span className={styles.summaryTitle}>
             Technical Audit & Limitations
           </span>
+
         </summary>
 
         <div className={styles.body}>
@@ -398,10 +508,18 @@ export default async function ProductionAuditPage() {
           </p>
 
           <p>
-            Production environment inspected:{" "}
-            {audit.productionEnvironmentInspected
-              ? "Yes"
-              : "No"}
+            Production environment
+            configuration inspected:{" "}
+            Yes — presence and selected
+            input formats only.
+          </p>
+
+          <p>
+            Production database verified:{" "}
+            {configuration.database
+              .databaseSchemaVerified
+                ? "Yes"
+                : "No"}
           </p>
 
           <p>
@@ -414,11 +532,12 @@ export default async function ProductionAuditPage() {
 
           <p>
             The current report evaluates
-            application policies and readiness
-            requirements. It does not independently
-            verify provider accounts, billing,
-            production database permissions or
-            actual scheduled executions.
+            application policies, configuration
+            and readiness requirements. It does
+            not independently verify provider
+            accounts, billing, production
+            database permissions or actual
+            scheduled executions.
           </p>
 
           <p>
@@ -431,6 +550,14 @@ export default async function ProductionAuditPage() {
           <div className={styles.actions}>
 
             <Link
+              href="/commissioner/production-configuration"
+              prefetch={false}
+              className={styles.button}
+            >
+              Configuration Details
+            </Link>
+
+            <Link
               href="/api/commissioner/production-audit"
               prefetch={false}
               className={styles.button}
@@ -440,6 +567,7 @@ export default async function ProductionAuditPage() {
 
             <Link
               href="/commissioner/system"
+              prefetch={false}
               className={styles.button}
             >
               Troubleshooting
