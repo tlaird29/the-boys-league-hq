@@ -17,7 +17,7 @@ import {
 export function buildBltiMultiMarketEvidence(
   performance: readonly BltiPerformanceEvidence[],
   fantasyCalc: FantasyCalcMarketDataset,
-  statsGuy: StatsGuyMarketDataset,
+  statsGuy: StatsGuyMarketDataset | null,
   now = Date.now()
 ) {
   const first =
@@ -28,13 +28,16 @@ export function buildBltiMultiMarketEvidence(
     );
 
   const ageHours =
-    (now - Date.parse(statsGuy.asOf)) /
+    (now - Date.parse(statsGuy?.asOf ?? "")) /
     3600000;
 
   if (
-    !Number.isFinite(ageHours) ||
-    ageHours < 0 ||
-    ageHours > 48
+    statsGuy &&
+    (
+      !Number.isFinite(ageHours) ||
+      ageHours < 0 ||
+      ageHours > 48
+    )
   ) {
     throw new Error(
       "Stats Guy evidence is stale."
@@ -46,7 +49,7 @@ export function buildBltiMultiMarketEvidence(
     StatsGuyMarketDataset["players"]
   >();
 
-  for (const player of statsGuy.players) {
+  for (const player of (statsGuy?.players ?? [])) {
     const existing =
       index.get(player.id) ?? [];
 
@@ -57,14 +60,17 @@ export function buildBltiMultiMarketEvidence(
 
   const maximumValue = Math.max(
     0,
-    ...statsGuy.players.map(
+    ...(statsGuy?.players ?? []).map(
       player => player.marketValue
     )
   );
 
   if (
-    !Number.isFinite(maximumValue) ||
-    maximumValue <= 0
+    statsGuy &&
+    (
+      !Number.isFinite(maximumValue) ||
+      maximumValue <= 0
+    )
   ) {
     throw new Error(
       "Invalid second market distribution."
@@ -189,7 +195,7 @@ export function buildBltiMultiMarketEvidence(
           player.marketSourceCount > 0
       ).length,
 
-    independentMarketSources: 2,
+    independentMarketSources: statsGuy ? 2 : 1,
 
     requiredIndependentMarketSources: 3,
 

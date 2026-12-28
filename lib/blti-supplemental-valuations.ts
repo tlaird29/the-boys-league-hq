@@ -35,7 +35,7 @@ export function buildSupplementalBltiValuations(
   input: {
     catalog: readonly StandalonePlayer[];
     fantasyCalc: FantasyCalcMarketDataset;
-    statsGuy: StatsGuyMarketDataset;
+    statsGuy: StatsGuyMarketDataset | null;
     autoDrafters: AutoDraftersDataset;
     injuryContext: BltiInjuryContext;
   }
@@ -55,7 +55,7 @@ export function buildSupplementalBltiValuations(
 
   const secondMaximum = Math.max(
     0,
-    ...input.statsGuy.players.map(
+    ...(input.statsGuy?.players ?? []).map(
       row => row.marketValue
     )
   );
@@ -98,7 +98,7 @@ export function buildSupplementalBltiValuations(
         );
 
       const second =
-        input.statsGuy.players.filter(
+        (input.statsGuy?.players ?? []).filter(
           row =>
             row.id === player.id &&
             row.position === player.position

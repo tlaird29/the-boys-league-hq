@@ -110,7 +110,12 @@ export async function loadExperimentalBltiCatalog() {
 
       fetchFantasyCalcMarketValues(),
 
-      fetchStatsGuyMarketValues(),
+      fetchStatsGuyMarketValues().catch(() => {
+        console.warn(
+          "BLTI: Stats Guy unavailable; excluding source."
+        );
+        return null;
+      }),
 
       fetchAutoDraftersValues(),
 
@@ -268,7 +273,7 @@ export async function loadExperimentalBltiCatalog() {
 
       marketConsensusVerified: false,
 
-      marketProviderCount: 2,
+      marketProviderCount: statsGuy ? 2 : 1,
 
       independentModelProviderCount: 1,
 
@@ -369,7 +374,7 @@ export async function loadExperimentalBltiCatalog() {
 
       sourceAttribution: [
         "FantasyCalc",
-        "Stats Guy Fantasy",
+        ...(statsGuy ? ["Stats Guy Fantasy"] : []),
         "AutoDrafters",
         "nflverse",
         "Sleeper",

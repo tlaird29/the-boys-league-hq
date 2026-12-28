@@ -40,7 +40,7 @@ export function buildExpandedValuationEvidence(
       FantasyCalcMarketDataset;
 
     statsGuy:
-      StatsGuyMarketDataset;
+      StatsGuyMarketDataset | null;
 
     autoDrafters:
       AutoDraftersDataset;
@@ -184,9 +184,9 @@ export function buildExpandedValuationEvidence(
           player.estimatedPointsPerGame !== null
       ).length,
 
-    externalValuationProviders: 3,
+    externalValuationProviders: input.statsGuy ? 3 : 2,
 
-    marketProviders: 2,
+    marketProviders: input.statsGuy ? 2 : 1,
 
     independentModelProviders: 1,
 
