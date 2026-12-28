@@ -8,6 +8,7 @@ name: BLTI Proprietary Valuation
     paths:
       - "lib/blti-proprietary-*.ts"
       - "lib/blti-positional-dominance.ts"
+      - "scripts/test-blti-replacement-scarcity.ts"
       - "lib/blti-standalone-package.ts"
       - ".github/workflows/blti-proprietary-valuation.yml"
 
@@ -15,6 +16,7 @@ name: BLTI Proprietary Valuation
     paths:
       - "lib/blti-proprietary-*.ts"
       - "lib/blti-positional-dominance.ts"
+      - "scripts/test-blti-replacement-scarcity.ts"
       - "lib/blti-standalone-package.ts"
       - ".github/workflows/blti-proprietary-valuation.yml"
 
@@ -473,6 +475,12 @@ jobs:
           NODE_OPTIONS="--conditions=react-server" \
             npx --yes tsx@4.19.3 \
             blti-proprietary-fixture.ts
+
+      - name: Test replacement-level scarcity
+        run: |
+          NODE_OPTIONS="--conditions=react-server" \
+            npx --yes tsx@4.19.3 \
+            scripts/test-blti-replacement-scarcity.ts
 
       - name: Verify production build
         run: npm run build

@@ -16,7 +16,12 @@ export type ProprietaryWeights = {
 };
 
 export const BLTI_PROPRIETARY_POLICY = {
-  version: "4.1.0-experimental",
+  version: "4.3.0-experimental",
+  replacementScarcityCalibration: true,
+  replacementScarcityPositions: ["QB", "TE"],
+  replacementScarcityCurve: "smoothstep",
+  replacementScarcityEliteAnchorRank: 5,
+  lineupSettingsVerified: false,
   leagueSize: 10,
   receptionPoints: 1,
   passingTouchdownPoints: 6,

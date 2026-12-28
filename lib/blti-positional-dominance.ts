@@ -64,6 +64,49 @@ function clamp(
   return Math.min(max, Math.max(min, value));
 }
 
+/**
+ * Experimental replacement-level scarcity adjustment.
+ *
+ * Applies only to QB and TE rank-based premiums.
+ * Elite production premiums remain unchanged.
+ * League lineup settings are not verified.
+ */
+export function getReplacementScarcityMultiplier(
+  position: BltiPosition,
+  pointsAboveReplacement: number,
+  elitePointsAboveReplacement: number
+): number {
+  if (
+    !Number.isFinite(pointsAboveReplacement) ||
+    !Number.isFinite(elitePointsAboveReplacement)
+  ) {
+    throw new Error(
+      "Invalid replacement scarcity evidence."
+    );
+  }
+
+  if (position !== "QB" && position !== "TE") {
+    return 1;
+  }
+
+  if (
+    pointsAboveReplacement <= 0 ||
+    elitePointsAboveReplacement <= 0
+  ) {
+    return 0;
+  }
+
+  const ratio = clamp(
+    pointsAboveReplacement /
+      elitePointsAboveReplacement,
+    0,
+    1
+  );
+
+  // Smoothstep: continuous transition from 0 to 1.
+  return ratio * ratio * (3 - 2 * ratio);
+}
+
 function blendedProduction(
   player: PositionalPerformance
 ) {
@@ -180,6 +223,28 @@ export function calculatePositionalDominance(
       const baseWeight =
         BLTI_POSITIONAL_BASE_WEIGHTS[position];
 
+      // Use the fifth-ranked player's production as
+      // the full-premium reference. This is an
+      // experimental production anchor, not a
+      // verified waiver-wire availability measure.
+      const elitePointsAboveReplacement =
+        baseline === null || !fifth
+          ? null
+          : Math.max(
+              0,
+              fifth.production - baseline
+            );
+
+      const replacementScarcityMultiplier =
+        aboveReplacement === null ||
+        elitePointsAboveReplacement === null
+          ? null
+          : getReplacementScarcityMultiplier(
+              position,
+              aboveReplacement,
+              elitePointsAboveReplacement
+            );
+
       const eliteMultiplier =
         position === "TE" &&
         positionalRank <= 3
@@ -200,13 +265,15 @@ export function calculatePositionalDominance(
             );
 
       let positionalScore =
-        dominancePremium === null
+        dominancePremium === null ||
+        replacementScarcityMultiplier === null
           ? null
           : round(
               clamp(
                 rankComponent *
                   baseWeight *
-                  0.60 +
+                  0.60 *
+                  replacementScarcityMultiplier +
                 dominancePremium,
                 0,
                 BLTI_POSITIONAL_GRADE_CAPS[position]
