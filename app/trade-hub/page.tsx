@@ -475,7 +475,7 @@ export default function TradeHubPage() {
             The Trade Hub will use verified
             current-season player values
             and verified league rosters.
-            No fictional player values or waiver additions are used.
+            No fictional values will be substituted. No waiver additions are used.
           </p>
 
           <button
