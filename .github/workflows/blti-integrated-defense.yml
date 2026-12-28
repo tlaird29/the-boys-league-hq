@@ -137,4 +137,4 @@ jobs:
           EOF
 
       - name: Run integration verification
-        run: npx --yes tsx@4.19.3 scripts/blti-integrated-defense-ci.ts
+        run: NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/blti-integrated-defense-ci.ts
