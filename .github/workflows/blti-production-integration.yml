@@ -72,9 +72,14 @@ jobs:
             finalizeBltiSnapshot,
           } from "./lib/blti-atomic-refresh-store";
 
-          import type {
-            BltiProvider,
+          import {
+            getBltiProviderReadiness,
+            type BltiProvider,
           } from "./lib/blti-provider-registry";
+
+          import {
+            GET as getReadiness,
+          } from "./app/api/trade-hub/blti/readiness/route";
 
           import type {
             BltiUnifiedSnapshot,
@@ -111,7 +116,7 @@ jobs:
             );
 
             const registry: BltiProvider[] =
-              ["a", "b", "c"].map(id => ({
+              ["a", "b", "c", "d"].map(id => ({
                 id,
                 name: `Synthetic ${id}`,
                 independenceGroup:
@@ -146,11 +151,42 @@ jobs:
               rank: 8,
             };
 
+            const third = {
+              ...observation,
+              source: "d",
+              independenceGroup: "d",
+              rank: 6,
+            };
+
+            const twoSources = buildBltiMarketConsensus(
+              observation.playerId,
+              2026,
+              [observation, second],
+              registry,
+              now
+            );
+            assert.equal(twoSources.independentSources, 2);
+            assert.equal(twoSources.rank, null);
+            assert.equal(twoSources.confidence, "unavailable");
+
+            const marketOnly = getBltiProviderReadiness(
+              registry.filter(provider => provider.id !== "d")
+            );
+            assert.equal(marketOnly.marketSources, 2);
+            assert.equal(marketOnly.requiredMarketSources, 3);
+            assert.ok(marketOnly.issues.includes(
+              "Three independent authorized market sources required."
+            ));
+            assert.equal(getBltiProviderReadiness(registry).marketSources, 3);
+            assert.ok(!getBltiProviderReadiness(registry).issues.includes(
+              "Three independent authorized market sources required."
+            ));
+
             const consensus =
               buildBltiMarketConsensus(
                 observation.playerId,
                 2026,
-                [observation, second],
+                [observation, second, third],
                 registry,
                 now
               );
@@ -159,7 +195,7 @@ jobs:
 
             assert.equal(
               consensus.independentSources,
-              2
+              3
             );
 
             assert.equal(
@@ -230,7 +266,7 @@ jobs:
                 buildBltiMarketConsensus(
                   observation.playerId,
                   2026,
-                  [observation, invalid],
+                  [observation, third, invalid],
                   registry,
                   now
                 ).rank,
@@ -246,7 +282,7 @@ jobs:
               buildBltiMarketConsensus(
                 observation.playerId,
                 2026,
-                [observation, second],
+                [observation, second, third],
                 [],
                 now
               ).rank,
@@ -385,6 +421,26 @@ jobs:
               "PASS: Unauthorized atomic storage blocked"
             );
 
+            assert.equal(buildBltiMarketConsensus(
+              observation.playerId, 2026,
+              [observation, second, third], registry, NaN
+            ).rank, null);
+
+            const response = await getReadiness();
+            const report = await response.json();
+            assert.equal(response.status, 200);
+            assert.equal(report.readiness.totalRequirements, 16);
+            assert.equal(report.readiness.productionActivationAllowed, false);
+            assert.equal(report.activationAudit.mode, "policy-only");
+            assert.equal(report.activationAudit.providerRegistry.requiredMarketSources, 3);
+            assert.equal(report.activationAudit.market.qualifiedLiveConsensusVerified, false);
+            assert.equal(report.activationAudit.yahoo.expandedAuthorizationVerified, false);
+            assert.equal(report.activationAudit.yahoo.lineupSettingsVerified, false);
+            assert.equal(report.activationAudit.liveEvidenceChecked, false);
+            assert.equal(report.activationAudit.officialRulingsEnabled, false);
+            assert.ok(response.headers.get("cache-control")?.includes("no-store"));
+
+            console.log("PASS: Three-provider readiness and policy-only audit");
             console.log(
               "All BLTI integration fixtures passed."
             );

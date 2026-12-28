@@ -5,6 +5,10 @@ import {
   BLTI_PRODUCTION_POLICY,
 } from "../../../../../lib/blti-production-readiness";
 
+import {
+  getBltiProviderReadiness,
+} from "../../../../../lib/blti-provider-registry";
+
 export const runtime = "nodejs";
 
 export const dynamic = "force-dynamic";
@@ -42,13 +46,36 @@ export async function GET() {
       policy: BLTI_PRODUCTION_POLICY,
 
       readiness,
-
+      activationAudit: {
+        mode: "policy-only",
+        providerRegistry: getBltiProviderReadiness(),
+        market: {
+          qualifiedLiveConsensusVerified: false,
+          supplementalEvidenceCountsAsMarket: false,
+        },
+        injury: {
+          liveReturnTimelineVerified: false,
+        },
+        defense: {
+          completeLeagueScoringVerified: false,
+        },
+        yahoo: {
+          expandedAuthorizationVerified: false,
+          liveRosterOwnershipVerified: false,
+          lineupSettingsVerified: false,
+        },
+        liveEvidenceChecked: false,
+        productionActivationAllowed: false,
+        officialRulingsEnabled: false,
+      },
       activationRequirements: [
         "Verify external provider access, use, display and retention permissions.",
 
         "Complete Yahoo league data import and reconciliation.",
 
         "Verify historical trade calibration and league scoring.",
+        "Verify three independent, authorized, scoring-compatible redraft market sources.",
+        "Verify live injury return timelines and complete defensive scoring.",
 
         "Verify real player identities, availability and projections.",
 

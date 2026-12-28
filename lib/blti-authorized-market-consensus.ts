@@ -2,6 +2,7 @@
 import {
   authorizedBltiProvider,
   BLTI_PROVIDER_REGISTRY,
+  BLTI_REQUIRED_AUTHORIZED_MARKET_SOURCES,
   type BltiProvider,
 } from "./blti-provider-registry";
 
@@ -70,6 +71,7 @@ export function buildBltiMarketConsensus(
   for (const row of observations) {
 
     if (
+      !Number.isFinite(now) ||
       row.playerId !== playerId ||
       row.season !== season ||
       row.format !== "redraft" ||
@@ -145,7 +147,7 @@ export function buildBltiMarketConsensus(
     accepted.length;
 
   const rank =
-    independentSources >= 2
+    independentSources >= BLTI_REQUIRED_AUTHORIZED_MARKET_SOURCES
       ? medianBltiRank(
           accepted.map(row => row.rank)
         )

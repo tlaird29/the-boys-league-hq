@@ -1,4 +1,6 @@
 
+export const BLTI_REQUIRED_AUTHORIZED_MARKET_SOURCES = 3;
+
 export type BltiProviderCategory =
   | "market"
   | "projection"
@@ -158,9 +160,9 @@ export function getBltiProviderReadiness(
 
   const issues: string[] = [];
 
-  if (marketSources < 2) {
+  if (marketSources < BLTI_REQUIRED_AUTHORIZED_MARKET_SOURCES) {
     issues.push(
-      "Two independent authorized market sources required."
+      "Three independent authorized market sources required."
     );
   }
 
@@ -191,6 +193,7 @@ export function getBltiProviderReadiness(
   return {
     ready: issues.length === 0,
     marketSources,
+    requiredMarketSources: BLTI_REQUIRED_AUTHORIZED_MARKET_SOURCES,
     projectionSources,
     performanceSources,
     availabilitySources,

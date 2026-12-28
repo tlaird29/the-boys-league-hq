@@ -106,6 +106,17 @@ jobs:
       - name: Verify final BLTI production readiness
         run: npx --yes tsx@4.19.3 scripts/test-blti-production-readiness.ts
 
+      - name: Verify BLTI 4.2 through 4.6 regression suites
+        env:
+          NODE_OPTIONS: "--conditions=react-server"
+        run: |
+          npx --yes tsx@4.19.3 scripts/test-blti-thetradecalc.ts
+          npx --yes tsx@4.19.3 scripts/test-blti-replacement-scarcity.ts
+          npx --yes tsx@4.19.3 scripts/test-blti-market-consensus.ts
+          npx --yes tsx@4.19.3 scripts/test-blti-player-intelligence.ts
+          npx --yes tsx@4.19.3 scripts/blti-final-trade-accuracy-test.ts
+          npx --yes tsx@4.19.3 scripts/blti-final-roster-integration-test.ts
+
       - name: Publish infrastructure verification summary
         if: success()
         run: |
@@ -123,6 +134,7 @@ jobs:
             echo "| Scheduled refresh safeguards | Passed |"
             echo "| Fallback protection | Passed |"
             echo "| Final readiness regression | Passed |"
+            echo "| BLTI 4.2–4.6 integrated regression | Passed |"
             echo ""
             echo "### Production activation"
             echo ""
