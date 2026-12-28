@@ -73,7 +73,18 @@ jobs:
               catalog,
             ] = await Promise.all([
               fetchFantasyCalcMarketValues(),
-              fetchStatsGuyMarketValues(),
+              fetchStatsGuyMarketValues().catch(error => {
+                if (
+                  error instanceof Error &&
+                  error.message === "Stats Guy redraft market is stale."
+                ) {
+                  console.warn(
+                    "Stats Guy market is stale; testing fallback."
+                  );
+                  return null;
+                }
+                throw error;
+              }),
               loadSleeperPlayerCatalog(),
             ]);
 
@@ -82,6 +93,7 @@ jobs:
               fantasyCalc.players.length
             );
 
+            if (statsGuy) {
             console.log(
               "Stats Guy players:",
               statsGuy.playerCount
@@ -106,6 +118,8 @@ jobs:
               statsGuy.settings.tep,
               "std"
             );
+
+            }
 
             const fixture:
               BltiPerformanceEvidence[] = [];
@@ -142,6 +156,44 @@ jobs:
                 participationVerified: false,
                 officialRulingsEnabled: false,
               });
+            }
+
+            const fallback =
+              buildBltiMultiMarketEvidence(
+                fixture,
+                fantasyCalc,
+                null
+              );
+
+            assert.ok(fallback.fantasyCalcMatches >= 100);
+            assert.equal(fallback.statsGuyMatches, 0);
+            assert.equal(fallback.twoSourceMatches, 0);
+            assert.equal(fallback.independentMarketSources, 1);
+            assert.equal(fallback.requiredIndependentMarketSources, 3);
+            assert.equal(fallback.marketConsensusVerified, false);
+            assert.equal(fallback.valuationsReady, false);
+            assert.equal(fallback.officialRulingsEnabled, false);
+
+            for (const player of fallback.players) {
+              assert.equal(player.grade, null);
+              assert.equal(player.statsGuyIdentityVerified, false);
+              assert.equal(player.statsGuyMarketEvidence, null);
+              assert.equal(player.officialRulingsEnabled, false);
+              assert.ok(player.marketSourceCount <= 1);
+            }
+
+            console.log(
+              "PASS: Missing market source fallback"
+            );
+
+            if (!statsGuy) {
+              console.warn(
+                "DEGRADED: Live two-source verification unavailable."
+              );
+              console.log(
+                "PASS: Official rulings remain disabled."
+              );
+              return;
             }
 
             const combined =
