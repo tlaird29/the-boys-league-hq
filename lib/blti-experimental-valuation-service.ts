@@ -1,3 +1,4 @@
+import { BLTI_PROPRIETARY_POLICY } from "./blti-proprietary-policy";
 
 import "server-only";
 
@@ -288,7 +289,7 @@ export async function loadExperimentalBltiCatalog() {
       proprietaryFormulaEnabled: true,
 
       proprietaryFormulaVersion:
-        "4.1.0-experimental",
+        BLTI_PROPRIETARY_POLICY.version,
 
       supplementalIntegrationVersion:
         "4.2.0-experimental",
