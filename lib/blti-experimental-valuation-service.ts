@@ -3,6 +3,11 @@ import { BLTI_PROPRIETARY_POLICY } from "./blti-proprietary-policy";
 import "server-only";
 
 import {
+  buildAutomaticInjuryIntelligence,
+  BLTI_PLAYER_INTELLIGENCE_POLICY,
+} from "./blti-player-intelligence";
+
+import {
   buildMarketQualificationStatus,
 } from "./blti-market-consensus";
 
@@ -215,6 +220,12 @@ export async function loadExperimentalBltiCatalog() {
         forecasts,
       });
 
+    const automaticInjuryEvidence =
+      buildAutomaticInjuryIntelligence(
+        catalog.players,
+        catalog.retrievedAt
+      );
+
     const injuryContext =
       buildBltiInjuryContext(
         period.season,
@@ -380,6 +391,9 @@ export async function loadExperimentalBltiCatalog() {
           defenseEvidence
             ?.missingCategories ?? [],
 
+        intelligence:
+          defenseEvidence?.intelligence ?? null,
+
         pointsAllowedVerified: false,
 
         extraPointReturnsVerified: false,
@@ -389,6 +403,11 @@ export async function loadExperimentalBltiCatalog() {
 
         valuationEnabled: false,
       },
+
+      playerIntelligenceVersion:
+        BLTI_PLAYER_INTELLIGENCE_POLICY.version,
+
+      automaticInjuryEvidence,
 
       injuryTimelineCount:
         injuryContext.timelines.length,

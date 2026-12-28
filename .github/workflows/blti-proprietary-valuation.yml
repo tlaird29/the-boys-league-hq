@@ -9,6 +9,17 @@ name: BLTI Proprietary Valuation
       - "lib/blti-proprietary-*.ts"
       - "lib/blti-positional-dominance.ts"
       - "scripts/test-blti-replacement-scarcity.ts"
+      - "scripts/test-blti-market-consensus.ts"
+      - "scripts/test-blti-thetradecalc.ts"
+      - "scripts/test-blti-player-intelligence.ts"
+      - "lib/blti-market-consensus.ts"
+      - "lib/blti-player-intelligence.ts"
+      - "lib/blti-player-injury-evidence.ts"
+      - "lib/blti-injury-valuation.ts"
+      - "lib/blti-live-defense-evidence.ts"
+      - "lib/blti-experimental-valuation-service.ts"
+      - "lib/blti-expanded-valuation-evidence.ts"
+      - "lib/thetradecalc-market-source.ts"
       - "lib/blti-standalone-package.ts"
       - ".github/workflows/blti-proprietary-valuation.yml"
 
@@ -17,6 +28,17 @@ name: BLTI Proprietary Valuation
       - "lib/blti-proprietary-*.ts"
       - "lib/blti-positional-dominance.ts"
       - "scripts/test-blti-replacement-scarcity.ts"
+      - "scripts/test-blti-market-consensus.ts"
+      - "scripts/test-blti-thetradecalc.ts"
+      - "scripts/test-blti-player-intelligence.ts"
+      - "lib/blti-market-consensus.ts"
+      - "lib/blti-player-intelligence.ts"
+      - "lib/blti-player-injury-evidence.ts"
+      - "lib/blti-injury-valuation.ts"
+      - "lib/blti-live-defense-evidence.ts"
+      - "lib/blti-experimental-valuation-service.ts"
+      - "lib/blti-expanded-valuation-evidence.ts"
+      - "lib/thetradecalc-market-source.ts"
       - "lib/blti-standalone-package.ts"
       - ".github/workflows/blti-proprietary-valuation.yml"
 
@@ -481,6 +503,18 @@ jobs:
           NODE_OPTIONS="--conditions=react-server" \
             npx --yes tsx@4.19.3 \
             scripts/test-blti-replacement-scarcity.ts
+
+      - name: Test supplemental market evidence
+        run: |
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-blti-thetradecalc.ts
+
+      - name: Test qualified market consensus
+        run: |
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-blti-market-consensus.ts
+
+      - name: Test player intelligence
+        run: |
+          NODE_OPTIONS="--conditions=react-server" npx --yes tsx@4.19.3 scripts/test-blti-player-intelligence.ts
 
       - name: Verify production build
         run: npm run build

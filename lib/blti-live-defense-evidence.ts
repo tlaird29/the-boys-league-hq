@@ -1,3 +1,7 @@
+import {
+  summarizeDefenseIntelligence,
+} from "./blti-player-intelligence";
+
 
 import {
   loadExtendedSpecialStatistics,
@@ -56,6 +60,12 @@ export async function loadBltiLiveDefenseEvidence(
       row.statistics.special_teams_tds ?? null,
     safeties:
       row.statistics.def_safeties ?? null,
+    blockedPunts:
+      row.statistics.def_punt_blocks ?? null,
+    blockedExtraPoints:
+      row.statistics.def_pat_blocks ?? null,
+    blockedFieldGoals:
+      row.statistics.def_fg_blocks ?? null,
   }));
 
   return {
@@ -67,6 +77,9 @@ export async function loadBltiLiveDefenseEvidence(
     recordCount: records.length,
     missingCategories,
     records,
+
+    intelligence:
+      summarizeDefenseIntelligence(source.records),
 
     allTeamsRepresented:
       teams.size === 32,
