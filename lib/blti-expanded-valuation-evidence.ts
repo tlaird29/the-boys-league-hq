@@ -175,8 +175,16 @@ export function buildExpandedValuationEvidence(
     threeSourceMatches:
       players.filter(
         player =>
-          player.externalValuationSourceCount === 3
+          player.marketSourceCount >= 3
       ).length,
+
+    threeExternalEvidenceMatches:
+      players.filter(
+        player =>
+          player.externalValuationSourceCount >= 3
+      ).length,
+
+    qualifiedThreeSourceMatches: 0,
 
     forecastCount:
       players.filter(

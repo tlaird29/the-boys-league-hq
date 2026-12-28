@@ -3,6 +3,10 @@ import { BLTI_PROPRIETARY_POLICY } from "./blti-proprietary-policy";
 import "server-only";
 
 import {
+  buildMarketQualificationStatus,
+} from "./blti-market-consensus";
+
+import {
   fetchTheTradeCalc,
   buildTheTradeCalcEvidence,
 } from "./thetradecalc-market-source";
@@ -298,6 +302,15 @@ export async function loadExperimentalBltiCatalog() {
 
       marketConsensusVerified: false,
 
+      marketQualification:
+        buildMarketQualificationStatus(
+          statsGuy !== null,
+          theTradeCalcEvidence.matchedPlayerCount > 0
+        ),
+
+      marketConsensusIntegrationVersion:
+        "4.4.0-experimental",
+
       marketProviderCount: statsGuy ? 2 : 1,
 
       independentModelProviderCount: 1,
@@ -306,7 +319,10 @@ export async function loadExperimentalBltiCatalog() {
         expanded.forecastCount,
 
       threeSourceMatches:
-        expanded.threeSourceMatches,
+        expanded.qualifiedThreeSourceMatches,
+
+      threeExternalEvidenceMatches:
+        expanded.threeExternalEvidenceMatches,
 
       coveragePercent,
 

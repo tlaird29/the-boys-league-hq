@@ -368,3 +368,166 @@ export function buildBltiMarketConsensus(
     rejectedRecords,
   };
 }
+
+
+/**
+ * Strict experimental market qualification.
+ * Existing ranking consensus remains available.
+ */
+export type BltiQualifiedMarketEvidence =
+  BltiMarketRanking & {
+    normalizedValue: number;
+    underlyingAsOf: string;
+    marketDerived: boolean;
+    independenceVerified: boolean;
+    normalizationVerified: boolean;
+    attributionVerified: boolean;
+    quarterbacks: number;
+    tightEndPremium: number;
+  };
+
+export function buildQualifiedBltiMarketConsensus(
+  playerId: string,
+  season: number,
+  evidence: readonly BltiQualifiedMarketEvidence[],
+  now = Date.now()
+) {
+  const candidates = evidence.filter(
+    row => row.playerId === playerId
+  );
+
+  const providers = new Map<string, number>();
+  const groups = new Map<string, number>();
+
+  for (const row of candidates) {
+    const provider = row.source.trim().toLowerCase();
+    const group = row.independenceGroup.trim().toLowerCase();
+
+    providers.set(
+      provider,
+      (providers.get(provider) ?? 0) + 1
+    );
+
+    groups.set(
+      group,
+      (groups.get(group) ?? 0) + 1
+    );
+  }
+
+  const accepted = candidates.filter(row => {
+    const age =
+      (now - Date.parse(row.underlyingAsOf)) / 3600000;
+
+    const captureAge =
+      (now - Date.parse(row.capturedAt)) / 3600000;
+
+    return (
+      Number.isFinite(now) &&
+      Number.isFinite(age) &&
+      age >= 0 &&
+      age <= 48 &&
+      Number.isFinite(captureAge) &&
+      captureAge >= 0 &&
+      captureAge <= 48 &&
+      row.source.trim().length > 0 &&
+      row.independenceGroup.trim().length > 0 &&
+      providers.get(row.source.trim().toLowerCase()) === 1 &&
+      groups.get(row.independenceGroup.trim().toLowerCase()) === 1 &&
+      row.season === season &&
+      row.format === "redraft" &&
+      row.leagueSize === 10 &&
+      row.quarterbacks === 1 &&
+      row.receptionPoints === 1 &&
+      row.passingTouchdownPoints === 6 &&
+      row.tightEndPremium === 0 &&
+      row.identityVerified === true &&
+      row.sourceAuthorized === true &&
+      row.scoringCompatible === true &&
+      row.marketDerived === true &&
+      row.independenceVerified === true &&
+      row.normalizationVerified === true &&
+      row.attributionVerified === true &&
+      Number.isInteger(row.rank) &&
+      Number.isInteger(row.playerPoolSize) &&
+      row.playerPoolSize >= 2 &&
+      row.rank >= 1 &&
+      row.rank <= row.playerPoolSize &&
+      Number.isFinite(row.normalizedValue) &&
+      row.normalizedValue >= 0 &&
+      row.normalizedValue <= 100
+    );
+  });
+
+  const ready = accepted.length >= 3;
+
+  return {
+    playerId,
+    season,
+    qualifiedSourceCount: accepted.length,
+    requiredSourceCount: 3,
+    qualifiedProviders: accepted.map(row => row.source),
+    rejectedRecords: candidates.length - accepted.length,
+    medianMarketGrade: ready
+      ? roundBltiGrade(
+          medianBltiNumber(
+            accepted.map(row => row.normalizedValue)
+          )
+        )
+      : null,
+    status: ready
+      ? "qualified-experimental" as const
+      : "insufficient-qualified-sources" as const,
+    aggregation: "median" as const,
+    usedInGrade: false,
+    officialRulingsEnabled: false,
+  };
+}
+
+export function buildMarketQualificationStatus(
+  statsGuyAvailable: boolean,
+  supplementalAvailable: boolean
+) {
+  return {
+    version: "4.4.0-experimental",
+    requiredQualifiedSources: 3,
+    qualifiedProviderCount: 0,
+    qualifiedThreeSourceMatches: 0,
+    aggregation: "median" as const,
+    medianEngineImplemented: true,
+    qualifiedProviderAdaptersConnected: false,
+    medianAggregationActive: false,
+    experimentalFallbackEnabled: true,
+    marketConsensusVerified: false,
+    officialRulingsEnabled: false,
+    providers: [
+      {
+        provider: "FantasyCalc",
+        status: "provisional",
+        countedAsQualified: false,
+        reason: "Underlying freshness and full format unverified.",
+      },
+      {
+        provider: "Stats Guy Fantasy",
+        status: statsGuyAvailable
+          ? "provisional"
+          : "unavailable",
+        countedAsQualified: false,
+        reason: "Freshness, format and independence require verification.",
+      },
+      {
+        provider: "TheTradeCalc",
+        status: supplementalAvailable
+          ? "supplemental"
+          : "unavailable",
+        countedAsQualified: false,
+        reason: "Different league baseline and methodology.",
+      },
+      {
+        provider: "AutoDrafters",
+        status: "independent-model",
+        countedAsQualified: false,
+        reason: "Not a trade-derived market provider.",
+      },
+    ],
+  };
+}
