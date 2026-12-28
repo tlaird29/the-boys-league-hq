@@ -225,6 +225,102 @@ jobs:
             "PASS: Availability, rookies and evidence controls"
           );
 
+          // Confidence-adjusted market regression tests.
+          const marketFixture = {
+            ...base,
+            marketGrade: 40,
+            production: {
+              ...base.production,
+              workloadGrade: null,
+            },
+          };
+
+          const marketCases = [0, 1, 2, 3].map(
+            independentMarketSources =>
+              calculateProprietaryValuation({
+                ...marketFixture,
+                independentMarketSources,
+              })
+          );
+
+          const expectedMultipliers = [
+            0, 0.50, 0.75, 1,
+          ];
+
+          for (let i = 0; i < marketCases.length; i++) {
+            const result = marketCases[i];
+
+            assert.ok(result.grade !== null);
+
+            assert.equal(
+              result.components?.marketConfidenceMultiplier,
+              expectedMultipliers[i]
+            );
+
+            assert.equal(
+              result.components?.marketEvidenceUsed,
+              i > 0
+            );
+
+            assert.equal(
+              result.components?.marketVerified,
+              i === 3
+            );
+
+            assert.equal(
+              result.officialRulingsEnabled,
+              false
+            );
+
+            if (i > 0) {
+              assert.ok(
+                result.grade! < marketCases[i - 1].grade!
+              );
+            }
+          }
+
+          const missingMarket =
+            calculateProprietaryValuation({
+              ...marketFixture,
+              marketGrade: null,
+              independentMarketSources: 3,
+            });
+
+          assert.equal(
+            missingMarket.components?.marketVerified,
+            false
+          );
+
+          assert.equal(
+            missingMarket.components?.marketEvidenceUsed,
+            false
+          );
+
+          assert.equal(
+            missingMarket.grade,
+            marketCases[0].grade
+          );
+
+          const provisionalInjury =
+            calculateProprietaryValuation({
+              ...marketFixture,
+              independentMarketSources: 1,
+              production: {
+                ...marketFixture.production,
+                expectedAvailableGames: 0,
+              },
+            });
+
+          assert.equal(provisionalInjury.grade, 0);
+
+          console.log(
+            "PASS: Confidence-adjusted provisional market weighting"
+          );
+
+          console.log(
+            "PASS: Missing evidence and official ruling safeguards"
+          );
+
           const catalogPlayers:
             ProprietaryCatalogPlayer[] = [];
 

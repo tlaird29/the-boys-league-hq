@@ -1,6 +1,7 @@
 
 import {
   getProprietaryWeights,
+  getMarketConfidenceMultiplier,
   validProprietaryGrade,
   roundProprietaryGrade,
   classifyProprietaryGrade,
@@ -116,9 +117,19 @@ export function calculateProprietaryValuation(
         .minimumIndependentMarketSources &&
       validProprietaryGrade(input.marketGrade);
 
+    const marketConfidenceMultiplier =
+      validProprietaryGrade(input.marketGrade)
+        ? getMarketConfidenceMultiplier(
+            input.independentMarketSources
+          )
+        : 0;
+
+    const marketEvidenceUsed =
+      marketConfidenceMultiplier > 0;
+
     const values:
       Record<keyof ProprietaryWeights, number | null> = {
-        market: marketVerified
+        market: marketEvidenceUsed
           ? input.marketGrade
           : null,
         projection: production.projectionGrade,
@@ -138,7 +149,10 @@ export function calculateProprietaryValuation(
         key === "performance"
           ? weights[key] *
             production.sampleReliability
-          : weights[key];
+          : key === "market"
+            ? weights[key] *
+              marketConfidenceMultiplier
+            : weights[key];
 
       return {
         key,
@@ -216,6 +230,8 @@ export function calculateProprietaryValuation(
           roundProprietaryGrade(weightedGrade),
         availabilityAdjustment,
         marketVerified,
+        marketEvidenceUsed,
+        marketConfidenceMultiplier,
         completeEvidence,
         evidenceWeight:
           roundProprietaryGrade(

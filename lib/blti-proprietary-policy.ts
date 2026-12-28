@@ -16,7 +16,7 @@ export type ProprietaryWeights = {
 };
 
 export const BLTI_PROPRIETARY_POLICY = {
-  version: "4.0.0-experimental",
+  version: "4.1.0-experimental",
   leagueSize: 10,
   receptionPoints: 1,
   passingTouchdownPoints: 6,
@@ -26,6 +26,8 @@ export const BLTI_PROPRIETARY_POLICY = {
   maximumTradeGap: 25,
   maximumPlayersPerSide: 3,
   minimumIndependentMarketSources: 3,
+  singleMarketConfidenceMultiplier: 0.50,
+  dualMarketConfidenceMultiplier: 0.75,
   maximumEvidenceAgeHours: 48,
   maximumOffseasonEvidenceAgeHours: 168,
   includeWaiverAdditionValues: false,
@@ -77,6 +79,25 @@ export function getProprietaryWeights(
         workload: 0.10,
       };
   }
+}
+
+export function getMarketConfidenceMultiplier(
+  sourceCount: number
+): number {
+  if (!Number.isInteger(sourceCount) || sourceCount < 1) {
+    return 0;
+  }
+
+  if (
+    sourceCount >=
+    BLTI_PROPRIETARY_POLICY.minimumIndependentMarketSources
+  ) {
+    return 1;
+  }
+
+  return sourceCount === 1
+    ? BLTI_PROPRIETARY_POLICY.singleMarketConfidenceMultiplier
+    : BLTI_PROPRIETARY_POLICY.dualMarketConfidenceMultiplier;
 }
 
 export function roundProprietaryGrade(

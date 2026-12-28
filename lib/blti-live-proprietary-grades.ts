@@ -209,14 +209,20 @@ export function applyLiveProprietaryGrades(
           "proprietary-current-season",
 
         valuationReason:
-          "Current-season proprietary performance and positional valuation. Market consensus remains provisional.",
+          result.components?.marketVerified
+            ? "Current-season performance and verified market coverage. Official rulings remain disabled."
+            : result.components?.marketEvidenceUsed
+              ? "Current-season performance with confidence-adjusted provisional market evidence."
+              : "Current-season performance and positional valuation without usable market evidence.",
 
         confidence: "experimental",
 
         evidenceConfidence:
           result.components?.marketVerified
             ? "multiple-sources"
-            : "performance-only",
+            : result.components?.marketEvidenceUsed
+              ? "limited"
+              : "performance-only",
 
         officialRulingsEnabled: false,
       };

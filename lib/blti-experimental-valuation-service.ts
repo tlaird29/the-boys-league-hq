@@ -269,7 +269,7 @@ export async function loadExperimentalBltiCatalog() {
       proprietaryFormulaEnabled: true,
 
       proprietaryFormulaVersion:
-        "4.0.0-experimental",
+        "4.1.0-experimental",
 
       marketConsensusVerified: false,
 
