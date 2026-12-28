@@ -123,6 +123,17 @@ export function suggestBltiUnifiedTrades(
       return;
     }
 
+    // A smaller numerical gap should not hide a deterioration in a
+    // team's known projected production. Rank it below safer options.
+    const deterioration = (next: number | null, before: number | null) =>
+      next !== null && before !== null
+        ? Math.max(0, Math.min(0, before) - next)
+        : 0;
+
+    const deteriorationPenalty =
+      deterioration(assessment.lineupA, original.assessment!.lineupA) +
+      deterioration(assessment.lineupB, original.assessment!.lineupB);
+
     const lineupPenalty =
       Math.max(0, -(assessment.lineupA ?? 0)) +
       Math.max(0, -(assessment.lineupB ?? 0));
@@ -137,11 +148,13 @@ export function suggestBltiUnifiedTrades(
 
     const score =
       improvement -
-      lineupPenalty * 1.5 +
+      lineupPenalty * 1.5 -
+      deteriorationPenalty * 2 +
       Math.min(5, lineupBenefit * 0.25) -
       rosterWarnings.length * 5 -
       unknownLineups * 2 -
-      (assessment.provisional ? 3 : 0);
+      (assessment.provisional ? 3 : 0) -
+      (Math.abs(assessment.signedGap) > 15 ? 5 : 0);
 
     suggestions.push({
       trade,

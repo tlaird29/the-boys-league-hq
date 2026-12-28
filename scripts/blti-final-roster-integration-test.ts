@@ -339,3 +339,111 @@ console.table([
 console.log(
   "BLTI roster integration tests passed."
 );
+
+// Batch C: exact authorized Yahoo roster evidence and advisory trade safeguards.
+import { reconcileBltiHubIdentities } from "../lib/blti-hub-identity-reconciliation";
+import { evaluateBltiUnifiedTrade } from "../lib/blti-unified-trade-engine";
+import { suggestBltiUnifiedTrades } from "../lib/blti-unified-trade-suggestions";
+import type { StandalonePlayer } from "../lib/blti-sleeper-player-source";
+
+const leagueKey = "470.l.90718";
+const yahooId = (id: string) =>
+  "470.p." + (10001 + players.findIndex(player => player.id === id));
+const yahooSnapshot = {
+  ...snapshot,
+  leagueKey,
+  teams: teams.map((team, i) => ({
+    ...team,
+    id: leagueKey + ".t." + (i + 1),
+    playerIds: team.playerIds.map(yahooId),
+  })),
+  players: players.map(player => ({ ...player, id: yahooId(player.id) })),
+};
+const identityCatalog: StandalonePlayer[] = players.map((player, i) => ({
+  id: "independent-" + i,
+  name: player.name,
+  team: player.team,
+  position: player.position,
+  active: true,
+  injuryStatus: null,
+  status: "Active",
+  depthChartOrder: 1,
+  gsisId: null,
+  yahooId: String(10001 + i),
+  source: "sleeper",
+}));
+const identityInput = {
+  snapshot: yahooSnapshot,
+  catalog: identityCatalog,
+  catalogRetrievedAt: new Date(now).toISOString(),
+  expectedSeason: season,
+  expectedLeagueKey: leagueKey,
+  authorized: true,
+  now,
+};
+assert.equal(reconcileBltiHubIdentities(identityInput).status, "ready");
+assert.equal(reconcileBltiHubIdentities({
+  ...identityInput, authorized: false,
+}).status, "unavailable");
+for (const invalid of [
+  { ...yahooSnapshot, leagueKey: "470.l.99999" },
+  { ...yahooSnapshot, teams: yahooSnapshot.teams.slice(1) },
+  { ...yahooSnapshot, teams: yahooSnapshot.teams.map((team, i) => i === 0
+    ? { ...team, id: "470.l.99999.t.1" } : team) },
+  { ...yahooSnapshot, teams: yahooSnapshot.teams.map((team, i) => i === 1
+    ? { ...team, playerIds: [...team.playerIds, yahooSnapshot.teams[0].playerIds[0]] } : team) },
+  { ...yahooSnapshot, players: yahooSnapshot.players.map((player, i) => i === 0
+    ? { ...player, id: player.id.replace("470.", "461.") } : player) },
+  { ...yahooSnapshot, players: [...yahooSnapshot.players, {
+    ...yahooSnapshot.players[0], id: yahooSnapshot.players[0].id.split(".").pop()!,
+  }] },
+]) {
+  assert.equal(reconcileBltiHubIdentities({
+    ...identityInput, snapshot: invalid,
+  }).status, "unavailable");
+}
+
+const direct = {
+  season, snapshotId: snapshot.snapshotId, calculatedAt: snapshot.calculatedAt,
+  players, rosterA: teams[0].playerIds, rosterB: teams[1].playerIds,
+  allRosteredPlayerIds: teams.flatMap(team => team.playerIds),
+  lineupSettings: BLTI_DEFAULT_LINEUP,
+  rosterOwnershipVerified: true, lineupSettingsVerified: false,
+  waiverPoolVerified: false, waiverPlayerIds: [],
+  trade: { a: request.a, b: request.b }, now,
+};
+const advisory = evaluateBltiUnifiedTrade(direct);
+assert.equal(advisory.status, "calculated");
+assert.equal(advisory.assessment?.gap, 18);
+assert.equal(advisory.assessment?.lineupA, null);
+assert.equal(advisory.assessment?.lineupB, null);
+assert.equal(advisory.assessment?.lineupSettingsVerified, false);
+assert.equal(advisory.assessment?.provisional, true);
+assert.match(advisory.assessment?.goodFaith ?? "", /commissioner review/);
+assert.equal(advisory.officialRulingsEnabled, false);
+assert.ok(advisory.assessment?.warnings.some(w => w.includes("coverage")));
+assert.ok(advisory.assessment?.warnings.some(w => w.includes("unverified")));
+assert.equal(evaluateBltiUnifiedTrade({
+  ...direct, rosterOwnershipVerified: false,
+}).status, "unavailable");
+assert.equal(validateBltiUnifiedSnapshot({
+  ...snapshot, lineupSettingsVerified: false,
+}, season, now).valid, false); // Publication/storage gates remain stricter.
+assert.equal(evaluateBltiUnifiedTrade({
+  ...direct, allRosteredPlayerIds: [...direct.allRosteredPlayerIds, "unknown"],
+}).status, "unavailable");
+assert.equal(evaluateBltiUnifiedTrade({
+  ...direct, trade: { a: ["team-3-rb"], b: request.b },
+}).status, "unavailable");
+const counterofferInput = { ...direct, trade: { a: request.a, b: ["team-2-wr"] } };
+const alternatives = suggestBltiUnifiedTrades(counterofferInput);
+assert.ok(alternatives.length > 0);
+for (const alternative of alternatives) {
+  const checked = evaluateBltiUnifiedTrade({ ...counterofferInput, trade: alternative.trade });
+  assert.equal(checked.assessment?.gap, alternative.gap);
+  assert.ok(alternative.gap < 30 && alternative.withinThreshold);
+  assert.equal(checked.officialRulingsEnabled, false);
+  assert.equal(checked.assessment?.lineupA, null);
+  assert.equal(checked.assessment?.lineupB, null);
+}
+console.log("PASS: BLTI 4.6 roster identity, ownership and advisory trade safeguards.");

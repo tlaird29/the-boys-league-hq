@@ -186,6 +186,12 @@ export default function TradeHubPage() {
     side: "a" | "b",
     id: string
   ) {
+    if (!catalog || busy || (id && (
+      !catalog.teams.some(team => team.id === id) ||
+      id === (side === "a" ? teamB : teamA)
+    ))) return;
+
+    generation.current++;
     if (side === "a") {
       setTeamA(id);
     } else {
@@ -205,6 +211,8 @@ export default function TradeHubPage() {
     side: "a" | "b",
     ids: string[]
   ) {
+    if (busy || (ids.length > 0 && !validSelection(side, ids))) return;
+    generation.current++;
     setTrade(previous => ({
       ...previous,
       [side]: ids,
@@ -229,6 +237,18 @@ export default function TradeHubPage() {
     ).join(", ");
   }
 
+  function validSelection(side: "a" | "b", ids: string[]) {
+    const team = catalog?.teams.find(
+      row => row.id === (side === "a" ? teamA : teamB)
+    );
+    return !!team && ids.length >= 1 && ids.length <= 3 &&
+      new Set(ids).size === ids.length &&
+      ids.every(id => team.playerIds.includes(id) &&
+        catalog?.players.some(player => player.id === id &&
+          player.grade !== null && Number.isFinite(player.grade) &&
+          player.confidence !== "unavailable"));
+  }
+
   async function evaluate(
     selection = trade
   ) {
@@ -237,8 +257,8 @@ export default function TradeHubPage() {
       !teamA ||
       !teamB ||
       teamA === teamB ||
-      selection.a.length === 0 ||
-      selection.b.length === 0 ||
+      !validSelection("a", selection.a) ||
+      !validSelection("b", selection.b) ||
       busy
     ) {
       return;
@@ -326,6 +346,8 @@ export default function TradeHubPage() {
   function applyAlternative(
     alternative: Trade
   ) {
+    if (busy || !validSelection("a", alternative.a) ||
+      !validSelection("b", alternative.b)) return;
     setTrade(alternative);
     setResult(null);
     void evaluate(alternative);
@@ -451,9 +473,9 @@ export default function TradeHubPage() {
 
           <p style={muted}>
             The Trade Hub will use verified
-            current-season player values,
-            league rosters and waiver availability.
-            No fictional values will be substituted.
+            current-season player values
+            and verified league rosters.
+            No fictional player values or waiver additions are used.
           </p>
 
           <button

@@ -41,6 +41,7 @@ export function reconcileBltiHubIdentities(
     catalog: readonly StandalonePlayer[];
     catalogRetrievedAt: string;
     expectedSeason: number;
+    expectedLeagueKey?: string;
     authorized: boolean;
     now?: number;
   }
@@ -79,6 +80,57 @@ export function reconcileBltiHubIdentities(
     return unavailable(
       "Authorized current-season identity evidence is required."
     );
+  }
+
+  // A production caller supplies its independently configured league key.
+  // Validate the complete ownership graph before reconciling player IDs.
+  const leagueKey = input.expectedLeagueKey;
+  const game = leagueKey?.match(/^([1-9]\d*)\.l\.[1-9]\d*$/)?.[1];
+  const rosterIds = new Set<string>();
+  const teamIds = new Set<string>();
+  const canonicalYahooIds = new Set<string>();
+
+  if (
+    (leagueKey !== undefined &&
+      (!game || input.snapshot.leagueKey !== leagueKey)) ||
+    input.snapshot.teams.length !== 10
+  ) {
+    return unavailable("League identity or ten-team coverage is invalid.");
+  }
+
+  const leaguePlayers = new Set<string>();
+  for (const player of input.snapshot.players) {
+    const yahooId = normalizeYahooPlayerIdentity(player.id);
+    if (
+      player.season !== input.expectedSeason ||
+      leaguePlayers.has(player.id) ||
+      (game && (!yahooId || player.id !== `${game}.p.${yahooId}`)) ||
+      (yahooId && canonicalYahooIds.has(yahooId))
+    ) {
+      return unavailable("Duplicate or cross-season Yahoo player identity.");
+    }
+    leaguePlayers.add(player.id);
+    if (yahooId) canonicalYahooIds.add(yahooId);
+  }
+
+  for (const team of input.snapshot.teams) {
+    const teamNumber = leagueKey && team.id.startsWith(leagueKey + ".t.")
+      ? team.id.slice(leagueKey.length + 3)
+      : "";
+    if (
+      !team.id.trim() || !team.name.trim() ||
+      teamIds.has(team.id) || team.playerIds.length === 0 ||
+      (game && !/^[1-9]\d*$/.test(teamNumber))
+    ) {
+      return unavailable("Invalid or cross-league team identity.");
+    }
+    teamIds.add(team.id);
+    for (const id of team.playerIds) {
+      if (!leaguePlayers.has(id) || rosterIds.has(id)) {
+        return unavailable("Missing or conflicting roster ownership.");
+      }
+      rosterIds.add(id);
+    }
   }
 
   const byYahooId =

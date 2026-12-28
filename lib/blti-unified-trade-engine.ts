@@ -123,8 +123,7 @@ export function evaluateBltiUnifiedTrade(
     !Number.isFinite(age) ||
     age < 0 ||
     age > 48 ||
-    !input.rosterOwnershipVerified ||
-    !input.lineupSettingsVerified
+    input.rosterOwnershipVerified !== true
   ) {
     return unavailable(
       "Current valuation or league roster evidence is unverified."
@@ -138,6 +137,7 @@ export function evaluateBltiUnifiedTrade(
     if (
       !player.id.trim() ||
       index.has(player.id) ||
+      (player.grade !== null && !validBltiGrade(player.grade)) ||
       player.season !== input.season ||
       ![
         "QB", "RB", "WR",
@@ -179,6 +179,9 @@ export function evaluateBltiUnifiedTrade(
       input.allRosteredPlayerIds.length ||
     new Set(rosterIds).size !==
       rosterIds.length ||
+    input.rosterA.length === 0 ||
+    input.rosterB.length === 0 ||
+    input.allRosteredPlayerIds.some(id => !index.has(id)) ||
     rosterIds.some(
       id => !allRostered.has(id)
     ) ||
@@ -229,6 +232,9 @@ export function evaluateBltiUnifiedTrade(
   ];
 
   function lineup(ids: readonly string[]) {
+    // Never use default lineup settings as verified evidence.
+    if (input.lineupSettingsVerified !== true) return null;
+
     const players = ids.map(
       id => index.get(id)
     );
@@ -238,6 +244,7 @@ export function evaluateBltiUnifiedTrade(
         player =>
           !player ||
           player.projectedPointsPerGame === null ||
+          player.projectedPointsPerGame < 0 ||
           !Number.isFinite(
             player.projectedPointsPerGame
           )
@@ -279,6 +286,19 @@ export function evaluateBltiUnifiedTrade(
         warnings.push(
           `${label} would have no remaining ${position} coverage.`
         );
+      } else {
+        // Grades are not medical clearances. This measures valued depth only.
+        const valued = (ids: string[]) => ids.filter(id => {
+          const player = index.get(id);
+          return player?.position === position &&
+            validBltiGrade(player.grade) && player.grade > 0 &&
+            player.confidence !== "unavailable";
+        }).length;
+        if (valued(before) > 0 && valued(after) === 0) {
+          warnings.push(
+            `${label} would lose all positively graded ${position} coverage.`
+          );
+        }
       }
     }
   }
@@ -375,12 +395,19 @@ export function evaluateBltiUnifiedTrade(
       );
     }
 
-    if (
-      lineupA === null ||
-      lineupB === null
-    ) {
+    if (input.lineupSettingsVerified !== true) {
+      warnings.push("League lineup settings are unverified; no starting-lineup projections are calculated.");
+    } else if (lineupA === null || lineupB === null) {
+      warnings.push("Complete lineup projections are unavailable.");
+    }
+
+    const rosterRisk = warnings.some(warning =>
+      warning.includes("coverage")
+    );
+
+    if (Math.abs(signedGap) > 15) {
       warnings.push(
-        "Complete lineup projections are unavailable."
+        `${signedGap > 0 ? "Team A" : "Team B"} sends materially more adjusted trade value.`
       );
     }
 
@@ -413,16 +440,17 @@ export function evaluateBltiUnifiedTrade(
     }
 
     const provisional =
+      input.lineupSettingsVerified !== true ||
       [...a, ...b].some(
         id =>
           index.get(id)!.confidence !==
           "corroborated"
       );
 
-    if (provisional) {
-      warnings.push(
-        "One or more player grades are provisional."
-      );
+    if ([...a, ...b].some(id =>
+      index.get(id)!.confidence !== "corroborated"
+    )) {
+      warnings.push("One or more player grades are provisional.");
     }
 
     let goodFaith: string;
@@ -434,18 +462,12 @@ export function evaluateBltiUnifiedTrade(
       disadvantageA ||
       disadvantageB ||
       coverageLossA ||
-      coverageLossB
+      coverageLossB ||
+      rosterRisk ||
+      Math.abs(signedGap) > 15
     ) {
       goodFaith =
-        "Within numerical limit, but roster disadvantages warrant commissioner review.";
-    } else if (
-      lineupA !== null &&
-      lineupB !== null &&
-      lineupA >= 0 &&
-      lineupB >= 0
-    ) {
-      goodFaith =
-        "Both teams maintain or improve projected starting-lineup production.";
+        "Within numerical limit, but value or roster disadvantages warrant commissioner review.";
     } else if (
       provisional ||
       lineupA === null ||
@@ -453,6 +475,12 @@ export function evaluateBltiUnifiedTrade(
     ) {
       goodFaith =
         "Within numerical limit; additional evidence or roster context recommended.";
+    } else if (
+      lineupA >= 0 &&
+      lineupB >= 0
+    ) {
+      goodFaith =
+        "Both teams maintain or improve projected starting-lineup production.";
     } else {
       goodFaith =
         "Reasonable negotiation within league rules.";
@@ -489,6 +517,7 @@ export function evaluateBltiUnifiedTrade(
         lineupA,
         lineupB,
         provisional,
+        lineupSettingsVerified: input.lineupSettingsVerified === true,
         warnings,
         goodFaith,
 

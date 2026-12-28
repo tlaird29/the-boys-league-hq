@@ -79,6 +79,7 @@ export async function prepareBltiHubIdentities(
     catalog: catalog.players,
     catalogRetrievedAt: catalog.retrievedAt,
     expectedSeason,
+    expectedLeagueKey: access.leagueKey,
     authorized: true,
   });
 
