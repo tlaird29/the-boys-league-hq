@@ -2,6 +2,11 @@
 import "server-only";
 
 import {
+  fetchTheTradeCalc,
+  buildTheTradeCalcEvidence,
+} from "./thetradecalc-market-source";
+
+import {
   loadCompletedNflWeek,
 } from "./blti-nfl-completed-week";
 
@@ -100,6 +105,7 @@ export async function loadExperimentalBltiCatalog() {
       statsGuy,
       autoDrafters,
       defenseEvidence,
+      theTradeCalc,
     ] = await Promise.all([
       readBltiNflPerformance(
         period.season,
@@ -123,6 +129,13 @@ export async function loadExperimentalBltiCatalog() {
         period.season,
         period.throughWeek
       ).catch(() => null),
+
+      fetchTheTradeCalc().catch(() => {
+        console.warn(
+          "BLTI: TheTradeCalc unavailable; excluding supplemental evidence."
+        );
+        return null;
+      }),
     ]);
 
     if (
@@ -247,6 +260,12 @@ export async function loadExperimentalBltiCatalog() {
       );
     }
 
+    const theTradeCalcEvidence =
+      buildTheTradeCalcEvidence(
+        valuations.players,
+        theTradeCalc
+      );
+
     const coveragePercent =
       valuations.playerCount > 0
         ? Math.round(
@@ -270,6 +289,11 @@ export async function loadExperimentalBltiCatalog() {
 
       proprietaryFormulaVersion:
         "4.1.0-experimental",
+
+      supplementalIntegrationVersion:
+        "4.2.0-experimental",
+
+      theTradeCalcEvidence,
 
       marketConsensusVerified: false,
 
@@ -376,6 +400,9 @@ export async function loadExperimentalBltiCatalog() {
         "FantasyCalc",
         ...(statsGuy ? ["Stats Guy Fantasy"] : []),
         "AutoDrafters",
+        ...(theTradeCalcEvidence.matchedPlayerCount > 0
+          ? ["TheTradeCalc"]
+          : []),
         "nflverse",
         "Sleeper",
         "DynastyProcess",

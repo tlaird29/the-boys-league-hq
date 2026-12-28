@@ -736,6 +736,18 @@ export default function TradeHubPage() {
         </>
       )}
 
+      <p style={muted}>
+        Supplemental comparison source:{" "}
+        <a
+          href="https://thetradecalc.com"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          Values by TheTradeCalc
+        </a>
+        {" · Not included in official BLTI rulings."}
+      </p>
+
       <section style={paper}>
         <h2 style={heading}>
           SAVED TRADE ASSESSMENTS
