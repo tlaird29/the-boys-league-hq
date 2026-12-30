@@ -1,10 +1,27 @@
 import type { StandalonePlayer } from "./blti-sleeper-player-source";
 import type { NflScheduleGame } from "./blti-nfl-completed-week";
-import type { loadBltiLiveDefenseEvidence } from "./blti-live-defense-evidence";
 import { normalizeDefenseTeam } from "./blti-defense-reconciliation";
 import { BLTI_BOYS_SPECIAL_SCORING } from "./blti-boys-special-teams-settings";
 
-type Evidence = Awaited<ReturnType<typeof loadBltiLiveDefenseEvidence>>;
+type Evidence = {
+  season: number;
+  throughWeek: number;
+  retrievedAt: string;
+  records: readonly {
+    team: string;
+    week: number;
+    sacks: number | null;
+    interceptions: number | null;
+    fumbleRecoveries: number | null;
+    tacklesForLoss: number | null;
+    safeties: number | null;
+    blockedPunts: number | null;
+    blockedExtraPoints: number | null;
+    blockedFieldGoals: number | null;
+    defensiveTouchdowns?: number | null;
+    specialTeamsTouchdowns?: number | null;
+  }[];
+};
 
 export const BLTI_PROVISIONAL_DEFENSE_POLICY = {
   version: "4.9.0-experimental",

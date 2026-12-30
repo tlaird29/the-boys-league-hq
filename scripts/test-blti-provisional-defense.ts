@@ -61,12 +61,12 @@ const records = [1, 2, 3].flatMap(week =>
   }))
 );
 
-const evidence = {
+const evidence: Evidence = {
   season: 2026,
   throughWeek: 3,
   retrievedAt: stamp,
   records,
-} as Evidence;
+};
 
 const build = (
   e: Evidence | null = evidence,
