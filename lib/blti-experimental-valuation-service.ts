@@ -84,6 +84,13 @@ import {
   loadBltiLiveDefenseEvidence,
 } from "./blti-live-defense-evidence";
 
+import { loadDefenseSchedule } from "./blti-defense-game-coverage";
+
+import {
+  buildBltiProvisionalDefenseGrades,
+  BLTI_PROVISIONAL_DEFENSE_POLICY,
+} from "./blti-provisional-defense-grades";
+
 const BLTI_FANTASY_SEASON_POLICY = {
   championshipWeek: 17,
   championshipWeekVerified: false,
@@ -115,6 +122,7 @@ export async function loadExperimentalBltiCatalog() {
       statsGuy,
       autoDrafters,
       defenseEvidence,
+      defenseSchedule,
       theTradeCalc,
     ] = await Promise.all([
       readBltiNflPerformance(
@@ -139,6 +147,11 @@ export async function loadExperimentalBltiCatalog() {
         period.season,
         period.throughWeek
       ).catch(() => null),
+
+      loadDefenseSchedule(
+        period.season,
+        period.throughWeek
+      ).catch(() => []),
 
       fetchTheTradeCalc().catch(() => {
         console.warn(
@@ -261,11 +274,22 @@ export async function loadExperimentalBltiCatalog() {
         injuryContext,
       });
 
+    const defenseGrades =
+      buildBltiProvisionalDefenseGrades(
+        defenseEvidence,
+        defenseSchedule,
+        catalog.players,
+        catalog.retrievedAt,
+        period.season,
+        period.throughWeek
+      );
+
     const valuations =
       combineBltiValuations(
         primary,
         supplemental,
-        kickerGrades
+        kickerGrades,
+        defenseGrades
       );
 
     if (
@@ -377,6 +401,19 @@ export async function loadExperimentalBltiCatalog() {
       },
 
       defenseEvidence: {
+        provisionalVersion:
+          BLTI_PROVISIONAL_DEFENSE_POLICY.version,
+
+        provisionalStatus: defenseGrades.status,
+
+        provisionalReason: defenseGrades.reason,
+
+        provisionalValuationEnabled:
+          valuations.defenseProvisionalResolvedCount > 0,
+
+        provisionalGradedPlayers:
+          valuations.defenseProvisionalResolvedCount,
+
         status:
           defenseEvidence?.status ??
           "unavailable",

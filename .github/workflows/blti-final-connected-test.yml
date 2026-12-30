@@ -7,6 +7,7 @@ name: BLTI Final Connected Integration
       - main
     paths:
       - "lib/blti-*.ts"
+      - "scripts/test-blti-provisional-defense.ts"
       - "app/trade-hub/**"
       - "app/api/trade-hub/**"
       - ".github/workflows/blti-final-connected-test.yml"
@@ -302,6 +303,9 @@ jobs:
           EOF
 
           npx --yes tsx@4.19.3 .blti-final-connected-test.ts
+
+      - name: Verify provisional defense safeguards
+        run: NODE_OPTIONS=--conditions=react-server npx --yes tsx@4.19.3 scripts/test-blti-provisional-defense.ts
 
       - name: Verify production build
         run: npm run build

@@ -11,6 +11,11 @@ import type {
   buildBltiLiveKickerGrades,
 } from "./blti-live-kicker-grades";
 
+import type { buildBltiProvisionalDefenseGrades } from "./blti-provisional-defense-grades";
+
+type DefenseCatalog =
+  ReturnType<typeof buildBltiProvisionalDefenseGrades>;
+
 type SupplementalCatalog =
   ReturnType<typeof buildSupplementalBltiValuations>;
 
@@ -31,7 +36,8 @@ export const BLTI_COMBINED_VALUATION_POLICY = {
 export function combineBltiValuations(
   primary: ExperimentalBltiCatalog,
   supplemental: SupplementalCatalog,
-  kickers?: KickerCatalog
+  kickers?: KickerCatalog,
+  defenses?: DefenseCatalog
 ) {
   type PrimaryPlayer =
     ExperimentalBltiCatalog["players"][number];
@@ -108,9 +114,49 @@ export function combineBltiValuations(
   );
 
   let kickerResolvedCount = 0;
+  let defenseProvisionalResolvedCount = 0;
+
+  const defenseIndex = new Map(
+    (defenses?.status === "experimental" ? defenses.players : [])
+      .map(row => [row.id, row])
+  );
 
   const merged = [...index.values()].map(
     player => {
+      const defense = defenseIndex.get(player.id);
+
+      if (
+        defense &&
+        player.position === "DEF" &&
+        player.team === defense.team &&
+        player.grade === null &&
+        player.injuryMultiplier !== null &&
+        Number.isFinite(player.injuryMultiplier) &&
+        player.injuryMultiplier > 0 &&
+        player.injuryMultiplier <= 1
+      ) {
+        defenseProvisionalResolvedCount++;
+
+        return {
+          ...player,
+          grade: Math.round(
+            defense.grade * player.injuryMultiplier * 10
+          ) / 10,
+          performanceGrade: defense.grade,
+          positionalRank: defense.positionalRank,
+          positionalPoolSize: defense.positionalPoolSize,
+          recordedGames: defense.recordedGames,
+          partialEventPointsPerGame:
+            defense.partialEventPointsPerGame,
+          valuationMethod: "provisional-defense-events",
+          valuationReason:
+            "Partial D/ST event performance; full scoring and projections unverified.",
+          confidence: "experimental",
+          evidenceConfidence: "performance-only",
+          officialRulingsEnabled: false,
+        };
+      }
+
       const kicker = kickerIndex.get(player.id);
 
       if (
@@ -348,6 +394,7 @@ export function combineBltiValuations(
     supplementalResolvedCount,
 
     kickerResolvedCount,
+    defenseProvisionalResolvedCount,
 
     marketOnlyValuedPlayerCount:
       players.filter(
