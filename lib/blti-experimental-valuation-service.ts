@@ -91,6 +91,11 @@ import {
   BLTI_PROVISIONAL_DEFENSE_POLICY,
 } from "./blti-provisional-defense-grades";
 
+import {
+  buildBltiShortSampleGrades,
+  BLTI_SHORT_SAMPLE_POLICY,
+} from "./blti-short-sample-grades";
+
 const BLTI_FANTASY_SEASON_POLICY = {
   championshipWeek: 17,
   championshipWeekVerified: false,
@@ -284,12 +289,24 @@ export async function loadExperimentalBltiCatalog() {
         period.throughWeek
       );
 
+    const shortSamples = buildBltiShortSampleGrades({
+      profiles: performance.players,
+      catalog: catalog.players,
+      performanceRetrievedAt: performance.retrievedAt,
+      catalogRetrievedAt: catalog.retrievedAt,
+      season: period.season,
+      throughWeek: period.throughWeek,
+      championshipWeek:
+        BLTI_FANTASY_SEASON_POLICY.championshipWeek,
+    });
+
     const valuations =
       combineBltiValuations(
         primary,
         supplemental,
         kickerGrades,
-        defenseGrades
+        defenseGrades,
+        shortSamples
       );
 
     if (
@@ -398,6 +415,17 @@ export async function loadExperimentalBltiCatalog() {
               ? null
               : "Kicker evidence unavailable."
           ),
+      },
+
+      shortSampleEvidence: {
+        version: BLTI_SHORT_SAMPLE_POLICY.version,
+        status: shortSamples.status,
+        reason: shortSamples.reason,
+        candidateCount: shortSamples.players.length,
+        resolvedCount: valuations.shortSampleResolvedCount,
+        maximumGrade: BLTI_SHORT_SAMPLE_POLICY.maximumGrade,
+        projectionsVerified: false,
+        officialRulingsEnabled: false,
       },
 
       defenseEvidence: {

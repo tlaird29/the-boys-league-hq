@@ -8,6 +8,7 @@ name: BLTI Final Connected Integration
     paths:
       - "lib/blti-*.ts"
       - "scripts/test-blti-provisional-defense.ts"
+      - "scripts/test-blti-short-sample.ts"
       - "app/trade-hub/**"
       - "app/api/trade-hub/**"
       - ".github/workflows/blti-final-connected-test.yml"
@@ -306,6 +307,9 @@ jobs:
 
       - name: Verify provisional defense safeguards
         run: NODE_OPTIONS=--conditions=react-server npx --yes tsx@4.19.3 scripts/test-blti-provisional-defense.ts
+
+      - name: Verify offensive short sample safeguards
+        run: NODE_OPTIONS=--conditions=react-server npx --yes tsx@4.19.3 scripts/test-blti-short-sample.ts
 
       - name: Verify production build
         run: npm run build

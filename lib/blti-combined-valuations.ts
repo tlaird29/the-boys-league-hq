@@ -13,6 +13,11 @@ import type {
 
 import type { buildBltiProvisionalDefenseGrades } from "./blti-provisional-defense-grades";
 
+import type { buildBltiShortSampleGrades } from "./blti-short-sample-grades";
+
+type ShortSampleCatalog =
+  ReturnType<typeof buildBltiShortSampleGrades>;
+
 type DefenseCatalog =
   ReturnType<typeof buildBltiProvisionalDefenseGrades>;
 
@@ -37,7 +42,8 @@ export function combineBltiValuations(
   primary: ExperimentalBltiCatalog,
   supplemental: SupplementalCatalog,
   kickers?: KickerCatalog,
-  defenses?: DefenseCatalog
+  defenses?: DefenseCatalog,
+  shortSamples?: ShortSampleCatalog
 ) {
   type PrimaryPlayer =
     ExperimentalBltiCatalog["players"][number];
@@ -115,6 +121,14 @@ export function combineBltiValuations(
 
   let kickerResolvedCount = 0;
   let defenseProvisionalResolvedCount = 0;
+  let shortSampleResolvedCount = 0;
+
+  const shortIndex = new Map(
+    (shortSamples?.status === "experimental"
+      ? shortSamples.players
+      : []
+    ).map(row => [row.id, row])
+  );
 
   const defenseIndex = new Map(
     (defenses?.status === "experimental" ? defenses.players : [])
@@ -123,6 +137,34 @@ export function combineBltiValuations(
 
   const merged = [...index.values()].map(
     player => {
+      const short = shortIndex.get(player.id);
+
+      if (
+        short &&
+        player.position === short.position &&
+        player.team === short.team &&
+        player.grade === null &&
+        player.estimatedPointsPerGame === null &&
+        player.actualPointsPerGame === short.actualPointsPerGame &&
+        player.injuryMultiplier === 1 &&
+        player.availability === "active"
+      ) {
+        shortSampleResolvedCount++;
+
+        return {
+          ...player,
+          grade: short.grade,
+          performanceGrade: short.grade,
+          recordedGames: short.recordedGames,
+          valuationMethod: "short-sample-performance",
+          valuationReason:
+            "Provisional two-week recorded performance; no forecast or verified market consensus.",
+          confidence: "experimental",
+          evidenceConfidence: "performance-only",
+          officialRulingsEnabled: false,
+        };
+      }
+
       const defense = defenseIndex.get(player.id);
 
       if (
@@ -395,6 +437,7 @@ export function combineBltiValuations(
 
     kickerResolvedCount,
     defenseProvisionalResolvedCount,
+    shortSampleResolvedCount,
 
     marketOnlyValuedPlayerCount:
       players.filter(
