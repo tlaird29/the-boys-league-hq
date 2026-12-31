@@ -125,6 +125,12 @@ jobs:
             scripts/test-historical-system-integration.ts \
             2>&1 | tee historical-test-artifacts/final-integration.log
 
+      - name: Verify historical collection coverage
+        run: |
+          set -o pipefail
+          npx --yes tsx@4.19.3 scripts/test-historical-collections-review.ts \
+            2>&1 | tee historical-test-artifacts/collection-verification.log
+
       - name: Verify production website build
         run: |
           set -o pipefail

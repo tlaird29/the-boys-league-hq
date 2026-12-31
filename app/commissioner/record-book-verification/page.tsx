@@ -20,7 +20,17 @@ import {
 
 import {
   LEAGUE_START_YEAR,
+  ACTIVE_MANAGERS,
 } from "../../../lib/league-managers";
+
+import { getSeasonRecaps } from "../../season-recaps";
+import { historicalDirectoryTarget, reviewHistoricalCollections } from "../../../lib/historical-collections-review";
+import { getPublishedDocumentaryReadiness, loadAuthorizedSeasonArchive } from "../../../lib/published-documentary-service";
+import { adaptPublishedSeasonArchive } from "../../../lib/published-season-presentation";
+import { getAnnualAwardDatabaseAccess, readPublishedAnnualAwards } from "../../../lib/annual-award-database-service";
+import { getHistoricalDatabaseRuntime } from "../../../lib/historical-database-runtime";
+import { getManagerTrophyProfile, type ManagerTrophyArchiveLoader } from "../../../lib/manager-trophy-profile-provider";
+import { reconcileLifetimeManagerTrophies } from "../../../lib/manager-lifetime-trophy-reconciliation";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -60,11 +70,38 @@ export default async function RecordBookVerificationPage() {
   const publicationReview =
     getRecordBookPublicationReview(snapshot);
 
-  // Current development target.
-  // Future season rollover must use verified
-  // league-season discovery, not calendar year.
+  // Display/audit target only: the directory date does not verify a season,
+  // authorize a rollover or make any historical records publishable.
+  const now = new Date();
+  const targetSeason = historicalDirectoryTarget(now);
 
-  const targetSeason = 2026;
+  const records = publicationReview.allowed ? snapshot.records : null;
+  const database = records ? getHistoricalDatabaseRuntime() : null;
+  const loader = database?.trophyArchive;
+  let archivePromise: ReturnType<ManagerTrophyArchiveLoader> | undefined;
+  const loadTrophyArchive: ManagerTrophyArchiveLoader | undefined = loader
+    ? () => (archivePromise ??= loader())
+    : undefined;
+  const collections = await reviewHistoricalCollections({
+    seasons: getSeasonRecaps(now).map(recap => recap.year),
+    managerIds: ACTIVE_MANAGERS.map(manager => manager.id),
+    recordBookAllowed: publicationReview.allowed && records !== null,
+    archiveReadEnabled: getPublishedDocumentaryReadiness().archiveReadEnabled,
+    annualReadAllowed: getAnnualAwardDatabaseAccess().readAllowed,
+    readArchive: async season => adaptPublishedSeasonArchive(
+      await loadAuthorizedSeasonArchive(season), season
+    ),
+    readAnnual: readPublishedAnnualAwards,
+    readTrophy: async managerId => reconcileLifetimeManagerTrophies(
+      await getManagerTrophyProfile({
+        records,
+        managerId,
+        lastCompletedSeason: snapshot.throughSeason ?? LEAGUE_START_YEAR - 1,
+        publicationAuthorized: publicationReview.allowed,
+        loadArchive: loadTrophyArchive,
+      })
+    ),
+  });
 
   const audit =
     auditHistoricalIntegration({
@@ -204,7 +241,7 @@ export default async function RecordBookVerificationPage() {
         <h2>PRODUCTION READINESS</h2>
 
         <p>
-          Historical target: {LEAGUE_START_YEAR}
+          Directory-based audit target: {LEAGUE_START_YEAR}
           {" – "}
           {targetSeason}
         </p>
@@ -347,6 +384,61 @@ export default async function RecordBookVerificationPage() {
               </span>
             </div>
           ))}
+        </div>
+      </section>
+
+      <section className="card" style={{ marginTop: 20 }}>
+        <h2>Historical Collection Verification</h2>
+        <p>
+          Read-only availability from the existing authorized readers. Blocked means
+          a read or publication-verification prerequisite is not met; unavailable means a verified projection could not
+          be obtained (not necessarily an empty database). A directory entry alone
+          does not establish a completed season.
+        </p>
+        <p><strong>Record Book:</strong> {collections.recordBook}</p>
+        <h3>Season archives and annual awards</h3>
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", textAlign: "left", lineHeight: 1.8 }}>
+            <thead><tr><th scope="col">Season</th><th scope="col">Archive</th><th scope="col">Annual awards</th></tr></thead>
+            <tbody>
+              {collections.seasons.map(row => (
+                <tr key={row.season}>
+                  <th scope="row"><Link href={`/seasons/${row.season}`} prefetch={false}>{row.season}</Link></th>
+                  <td>{row.archive}</td><td>{row.annualAwards}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <h3>Manager lifetime trophy cases</h3>
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", textAlign: "left", lineHeight: 1.8 }}>
+            <thead><tr>
+              <th scope="col">Manager</th><th scope="col">Championship</th>
+              <th scope="col">Annual</th><th scope="col">Weekly</th>
+              <th scope="col">Superlative</th><th scope="col">Lifetime</th>
+            </tr></thead>
+            <tbody>{collections.managers.map(row => (
+              <tr key={row.managerId}>
+                <th scope="row"><Link href={`/managers/${row.managerId}`} prefetch={false}>
+                  {ACTIVE_MANAGERS.find(manager => manager.id === row.managerId)?.name ?? row.managerId}
+                </Link></th>
+                <td>{row.coverage.championship}</td><td>{row.coverage.annual}</td>
+                <td>{row.coverage.weekly}</td><td>{row.coverage.superlative}</td>
+                <td>{row.lifetime}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+        <p className="muted">
+          Only reconciled and complete lifetime collections are marked available.
+          Availability does not change approvals or authorize publication.
+        </p>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+          <Link href="/seasons" className="button" prefetch={false}>Season Archives</Link>
+          <Link href="/awards" className="button" prefetch={false}>Awards</Link>
+          <Link href="/rafters" className="button" prefetch={false}>Rafters</Link>
+          <Link href="/managers" className="button" prefetch={false}>Managers</Link>
         </div>
       </section>
 

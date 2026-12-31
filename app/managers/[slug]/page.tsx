@@ -31,6 +31,8 @@ import ChampionshipBanner
 import ManagerLifetimeTrophyCase
   from "../../components/manager-lifetime-trophy-case";
 
+import { historicalDirectoryTarget } from "../../../lib/historical-collections-review";
+
 import "../manager-profiles.css";
 import "../manager-career-integration.css";
 
@@ -41,8 +43,6 @@ export const runtime = "nodejs";
 type Props = {
   params: Promise<{ slug: string }>;
 };
-
-const ARCHIVE_TARGET_YEAR = 2026;
 
 export function generateStaticParams() {
 
@@ -153,13 +153,14 @@ export default async function ManagerProfile({
     .map(part => part[0])
     .join("");
 
+  const archiveTargetYear = historicalDirectoryTarget();
   const targetYear =
     records && snapshot.throughSeason
       ? Math.max(
-          ARCHIVE_TARGET_YEAR,
+          archiveTargetYear,
           snapshot.throughSeason
         )
-      : ARCHIVE_TARGET_YEAR;
+      : archiveTargetYear;
 
   const years = Array.from(
     {
