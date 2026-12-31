@@ -34,9 +34,9 @@ export const BLTI_SUPPLEMENTAL_POLICY = {
 export function buildSupplementalBltiValuations(
   input: {
     catalog: readonly StandalonePlayer[];
-    fantasyCalc: FantasyCalcMarketDataset;
+    fantasyCalc: FantasyCalcMarketDataset | null;
     statsGuy: StatsGuyMarketDataset | null;
-    autoDrafters: AutoDraftersDataset;
+    autoDrafters: AutoDraftersDataset | null;
     injuryContext: BltiInjuryContext;
   }
 ) {
@@ -48,7 +48,7 @@ export function buildSupplementalBltiValuations(
 
   const firstMaximum = Math.max(
     0,
-    ...input.fantasyCalc.players.map(
+    ...(input.fantasyCalc?.players ?? []).map(
       row => row.marketValue
     )
   );
@@ -91,7 +91,7 @@ export function buildSupplementalBltiValuations(
     )
     .map(player => {
       const first =
-        input.fantasyCalc.players.filter(
+        (input.fantasyCalc?.players ?? []).filter(
           row =>
             row.sleeperId === player.id &&
             row.position === player.position
@@ -105,7 +105,7 @@ export function buildSupplementalBltiValuations(
         );
 
       const third =
-        input.autoDrafters.players.filter(
+        (input.autoDrafters?.players ?? []).filter(
           row =>
             row.position === player.position &&
             (

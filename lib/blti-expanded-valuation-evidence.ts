@@ -37,13 +37,13 @@ export function buildExpandedValuationEvidence(
       readonly BltiPerformanceEvidence[];
 
     fantasyCalc:
-      FantasyCalcMarketDataset;
+      FantasyCalcMarketDataset | null;
 
     statsGuy:
       StatsGuyMarketDataset | null;
 
     autoDrafters:
-      AutoDraftersDataset;
+      AutoDraftersDataset | null;
 
     catalog:
       readonly StandalonePlayer[];
@@ -78,13 +78,14 @@ export function buildExpandedValuationEvidence(
   const modelAge =
     (Date.now() -
       Date.parse(
-        input.autoDrafters.inputsAsOf
+        input.autoDrafters?.inputsAsOf ?? ""
       )) / 3600000;
 
   if (
-    !Number.isFinite(modelAge) ||
-    modelAge < 0 ||
-    modelAge > 36
+    input.autoDrafters &&
+    (!Number.isFinite(modelAge) ||
+      modelAge < 0 ||
+      modelAge > 36)
   ) {
     throw new Error(
       "Stale third-source evidence."
@@ -94,7 +95,7 @@ export function buildExpandedValuationEvidence(
   const players = market.players.map(
     player => {
       const matches =
-        input.autoDrafters.players.filter(
+        (input.autoDrafters?.players ?? []).filter(
           candidate =>
             candidate.sleeperId === player.id ||
             candidate.id === player.gsisId
@@ -192,11 +193,12 @@ export function buildExpandedValuationEvidence(
           player.estimatedPointsPerGame !== null
       ).length,
 
-    externalValuationProviders: input.statsGuy ? 3 : 2,
+    externalValuationProviders:
+      market.independentMarketSources + Number(input.autoDrafters !== null),
 
-    marketProviders: input.statsGuy ? 2 : 1,
+    marketProviders: market.independentMarketSources,
 
-    independentModelProviders: 1,
+    independentModelProviders: Number(input.autoDrafters !== null),
 
     yahooConnectionRequired: false,
 

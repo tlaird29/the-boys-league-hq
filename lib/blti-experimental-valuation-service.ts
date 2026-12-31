@@ -96,6 +96,11 @@ import {
   BLTI_SHORT_SAMPLE_POLICY,
 } from "./blti-short-sample-grades";
 
+import {
+  buildBltiFinalReadiness,
+  checkBltiRefreshWindow,
+} from "./blti-final-readiness";
+
 const BLTI_FANTASY_SEASON_POLICY = {
   championshipWeek: 17,
   championshipWeekVerified: false,
@@ -120,6 +125,14 @@ export async function loadExperimentalBltiCatalog() {
       return unavailable(period.reason);
     }
 
+    const window = checkBltiRefreshWindow(
+      period.season,
+      period.throughWeek,
+      BLTI_FANTASY_SEASON_POLICY.championshipWeek
+    );
+
+    if (!window.ready) return unavailable(window.reason);
+
     const [
       performance,
       catalog,
@@ -137,7 +150,10 @@ export async function loadExperimentalBltiCatalog() {
 
       readBltiPlayerCatalog(),
 
-      fetchFantasyCalcMarketValues(),
+      fetchFantasyCalcMarketValues().catch(() => {
+        console.warn("BLTI: FantasyCalc unavailable; excluding source.");
+        return null;
+      }),
 
       fetchStatsGuyMarketValues().catch(() => {
         console.warn(
@@ -146,7 +162,10 @@ export async function loadExperimentalBltiCatalog() {
         return null;
       }),
 
-      fetchAutoDraftersValues(),
+      fetchAutoDraftersValues().catch(() => {
+        console.warn("BLTI: AutoDrafters unavailable; excluding model.");
+        return null;
+      }),
 
       loadBltiLiveDefenseEvidence(
         period.season,
@@ -333,7 +352,7 @@ export async function loadExperimentalBltiCatalog() {
           ) / 10
         : 0;
 
-    return {
+    const result = {
       ...valuations,
 
       status: "experimental" as const,
@@ -357,15 +376,19 @@ export async function loadExperimentalBltiCatalog() {
       marketQualification:
         buildMarketQualificationStatus(
           statsGuy !== null,
-          theTradeCalcEvidence.matchedPlayerCount > 0
+          theTradeCalcEvidence.matchedPlayerCount > 0,
+          {
+            fantasyCalcAvailable: fantasyCalc !== null,
+            autoDraftersAvailable: autoDrafters !== null,
+          }
         ),
 
       marketConsensusIntegrationVersion:
         "4.4.0-experimental",
 
-      marketProviderCount: statsGuy ? 2 : 1,
+      marketProviderCount: expanded.marketProviders,
 
-      independentModelProviderCount: 1,
+      independentModelProviderCount: expanded.independentModelProviders,
 
       forecastCount:
         expanded.forecastCount,
@@ -498,9 +521,9 @@ export async function loadExperimentalBltiCatalog() {
         ),
 
       sourceAttribution: [
-        "FantasyCalc",
+        ...(fantasyCalc ? ["FantasyCalc"] : []),
         ...(statsGuy ? ["Stats Guy Fantasy"] : []),
-        "AutoDrafters",
+        ...(autoDrafters ? ["AutoDrafters"] : []),
         ...(theTradeCalcEvidence.matchedPlayerCount > 0
           ? ["TheTradeCalc"]
           : []),
@@ -512,6 +535,11 @@ export async function loadExperimentalBltiCatalog() {
       yahooConnectionRequired: false,
 
       officialRulingsEnabled: false,
+    };
+
+    return {
+      ...result,
+      finalReadiness: buildBltiFinalReadiness(result),
     };
 
   } catch (error) {

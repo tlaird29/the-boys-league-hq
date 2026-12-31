@@ -96,9 +96,11 @@ export function calculateBltiInjuryAdjustment(
   }
 
   if (
-    injury === "QUESTIONABLE" ||
-    injury === "DOUBTFUL" ||
-    injury === "PROBABLE"
+    !timeline &&
+    player.availability !== "unavailable" &&
+    (injury === "QUESTIONABLE" ||
+      injury === "DOUBTFUL" ||
+      injury === "PROBABLE")
   ) {
     return result(
       1,
@@ -114,6 +116,12 @@ export function calculateBltiInjuryAdjustment(
     timeline?.status === "temporary";
 
   if (!requiresTimeline) {
+    if (player.availability !== "active" &&
+        player.availability !== "questionable" &&
+        player.availability !== "doubtful") {
+      return result(null, "Player availability unverified.");
+    }
+
     return result(
       1,
       "No injury adjustment.",

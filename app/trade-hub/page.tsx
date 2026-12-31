@@ -767,7 +767,7 @@ export default function TradeHubPage() {
         >
           Values by TheTradeCalc
         </a>
-        {" · Not included in official BLTI rulings."}
+        {" · Supplemental comparison only; excluded from BLTI grades."}
       </p>
 
       <section style={paper}>

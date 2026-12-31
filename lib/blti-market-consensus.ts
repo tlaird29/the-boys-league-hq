@@ -485,7 +485,8 @@ export function buildQualifiedBltiMarketConsensus(
 
 export function buildMarketQualificationStatus(
   statsGuyAvailable: boolean,
-  supplementalAvailable: boolean
+  supplementalAvailable: boolean,
+  availability = { fantasyCalcAvailable: true, autoDraftersAvailable: true }
 ) {
   return {
     version: "4.4.0-experimental",
@@ -502,7 +503,7 @@ export function buildMarketQualificationStatus(
     providers: [
       {
         provider: "FantasyCalc",
-        status: "provisional",
+        status: availability.fantasyCalcAvailable ? "provisional" : "unavailable",
         countedAsQualified: false,
         reason: "Underlying freshness and full format unverified.",
       },
@@ -524,7 +525,7 @@ export function buildMarketQualificationStatus(
       },
       {
         provider: "AutoDrafters",
-        status: "independent-model",
+        status: availability.autoDraftersAvailable ? "independent-model" : "unavailable",
         countedAsQualified: false,
         reason: "Not a trade-derived market provider.",
       },

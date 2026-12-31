@@ -59,9 +59,14 @@ export async function refreshBltiValuationSnapshot() {
       catalog.status !== "experimental"
     ) {
       return failure(
-        "unavailable",
+        catalog.reason === "Provisional fantasy season completed."
+          ? "not-due" : "unavailable",
         catalog.reason
       );
+    }
+
+    if (!catalog.finalReadiness.snapshotValid) {
+      return failure("rejected", "Final valuation integrity audit failed.");
     }
 
     const validation =
@@ -168,6 +173,8 @@ export async function refreshBltiValuationSnapshot() {
         catalog.threeSourceMatches,
 
       databaseWrites: 1,
+
+      finalReadiness: catalog.finalReadiness,
 
       previousSeasonGradeCarryover: false,
 

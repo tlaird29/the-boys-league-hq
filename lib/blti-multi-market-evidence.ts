@@ -16,16 +16,31 @@ import {
 
 export function buildBltiMultiMarketEvidence(
   performance: readonly BltiPerformanceEvidence[],
-  fantasyCalc: FantasyCalcMarketDataset,
+  fantasyCalc: FantasyCalcMarketDataset | null,
   statsGuy: StatsGuyMarketDataset | null,
   now = Date.now()
 ) {
   const first =
-    buildBltiMarketEvidence(
-      performance,
-      fantasyCalc,
-      now
-    );
+    fantasyCalc
+      ? buildBltiMarketEvidence(performance, fantasyCalc, now)
+      : {
+          matchedPlayerCount: 0,
+          players: performance.map(player => ({
+            ...player,
+            marketSource: null,
+            marketSourceCount: 0,
+            externalMarketValue: null,
+            externalMarketRank: null,
+            externalPositionRank: null,
+            normalizedMarketEvidence: null,
+            marketIdentityVerified: false,
+            marketConsensusVerified: false,
+            passingTouchdownCompatibilityVerified: false,
+            sourceAuthorizationVerified: false,
+            grade: null,
+            officialRulingsEnabled: false,
+          })),
+        };
 
   const ageHours =
     (now - Date.parse(statsGuy?.asOf ?? "")) /
@@ -195,7 +210,7 @@ export function buildBltiMultiMarketEvidence(
           player.marketSourceCount > 0
       ).length,
 
-    independentMarketSources: statsGuy ? 2 : 1,
+    independentMarketSources: Number(fantasyCalc !== null) + Number(statsGuy !== null),
 
     requiredIndependentMarketSources: 3,
 

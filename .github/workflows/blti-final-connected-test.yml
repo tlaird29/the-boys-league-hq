@@ -9,6 +9,7 @@ name: BLTI Final Connected Integration
       - "lib/blti-*.ts"
       - "scripts/test-blti-provisional-defense.ts"
       - "scripts/test-blti-short-sample.ts"
+      - "scripts/test-blti-final-production.ts"
       - "app/trade-hub/**"
       - "app/api/trade-hub/**"
       - ".github/workflows/blti-final-connected-test.yml"
@@ -310,6 +311,16 @@ jobs:
 
       - name: Verify offensive short sample safeguards
         run: NODE_OPTIONS=--conditions=react-server npx --yes tsx@4.19.3 scripts/test-blti-short-sample.ts
+
+      - name: Verify final production integrity and regression suite
+        run: |
+          export NODE_OPTIONS=--conditions=react-server
+          npx --yes tsx@4.19.3 scripts/test-blti-final-production.ts
+          npx --yes tsx@4.19.3 scripts/test-blti-thetradecalc.ts
+          npx --yes tsx@4.19.3 scripts/test-blti-replacement-scarcity.ts
+          npx --yes tsx@4.19.3 scripts/test-blti-market-consensus.ts
+          npx --yes tsx@4.19.3 scripts/blti-final-trade-accuracy-test.ts
+          npx --yes tsx@4.19.3 scripts/blti-final-roster-integration-test.ts
 
       - name: Verify production build
         run: npm run build

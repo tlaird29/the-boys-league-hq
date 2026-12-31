@@ -33,6 +33,7 @@ const SUCCESS_STATUSES: Record<
   valuations: [
     "completed",
     "not-replaced",
+    "not-due",
   ],
 };
 
