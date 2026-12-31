@@ -10,6 +10,7 @@ name: Website Final Integration Test
       - "lib/**"
       - "scripts/test-website-final-integration.ts"
       - "scripts/test-commissioner-support-regression.ts"
+      - "scripts/test-commissioner-workflow-readiness.ts"
       - "package.json"
       - "package-lock.json"
       - "tsconfig.json"
@@ -83,6 +84,7 @@ jobs:
         run: |
           npx --yes tsx@4.19.3 scripts/test-commissioner-support-regression.ts
           npx --yes tsx@4.19.3 scripts/test-commissioner-activation-overview.ts
+          npx --yes tsx@4.19.3 scripts/test-commissioner-workflow-readiness.ts
 
       - name: Verify existing league systems
         run: |
@@ -271,6 +273,8 @@ jobs:
                 "/commissioner",
                 "/commissioner/system",
                 "/commissioner/manual",
+                "/commissioner/automation",
+                "/commissioner/approvals",
                 "/commissioner/documentaries",
               ]) {
                 const response = await page.goto(

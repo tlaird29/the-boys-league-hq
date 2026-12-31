@@ -14,6 +14,16 @@ import {
 } from "../../../lib/commissioner-approval-schedule";
 
 import vercelConfig from "../../../vercel.json";
+import { buildCommissionerWorkflowReadiness } from "../../../lib/commissioner-workflow-readiness";
+import { getNewsletterCronReadiness } from "../../../lib/newsletter-cron-coordinator";
+import { getNewsletterAuthorization } from "../../../lib/newsletter-authorization";
+import { getCommissionerMaintenanceStatus } from "../../../lib/commissioner-maintenance-service";
+import { getAnnualAwardApprovalReadiness } from "../../../lib/annual-award-approval-service";
+import { getSeasonVideoServiceReadiness } from "../../../lib/season-video-review-service";
+import { getApprovedFinalePublicationReadiness } from "../../../lib/approved-finale-publication-service";
+import { getPublishedDocumentaryReadiness } from "../../../lib/published-documentary-service";
+import { getDocumentaryCoordinatorStatus } from "../../../lib/documentary-coordinator";
+import { getSeasonRolloverReadiness } from "../../../lib/automatic-season-rollover-service";
 
 export const dynamic = "force-dynamic";
 
@@ -46,10 +56,22 @@ const JOB_DETAILS: Record<
     purpose:
       "Historical ingestion and archive coordination.",
   },
-  "/api/cron/commissioner-reminders": {
-    title: "Commissioner Reminders",
+  "/api/cron/commissioner-maintenance": {
+    title: "Commissioner Maintenance",
     purpose:
-      "Pending approval notification processing.",
+      "Annual award and final-video notification coordination; readiness checks.",
+  },
+  "/api/cron/blti-player-catalog": {
+    title: "BLTI Player Catalog",
+    purpose: "Independent player identity refresh.",
+  },
+  "/api/cron/blti-nfl-performance": {
+    title: "BLTI NFL Performance",
+    purpose: "Independent player performance evidence.",
+  },
+  "/api/cron/blti-valuations": {
+    title: "BLTI Valuations",
+    purpose: "Independent experimental valuation refresh.",
   },
 };
 
@@ -125,11 +147,26 @@ export default async function AutomationPage() {
 
   const jobs = vercelConfig.crons;
 
-  const reminderScheduled = jobs.some(
-    job =>
-      job.path ===
-      "/api/cron/commissioner-reminders"
-  );
+  const finale = getApprovedFinalePublicationReadiness();
+  const documentary = getDocumentaryCoordinatorStatus();
+  const workflow = buildCommissionerWorkflowReadiness({
+    jobs,
+    newsletter: getNewsletterCronReadiness(),
+    newsletterPublicationEnabled: getNewsletterAuthorization().publicationEnabled &&
+      process.env.NEWSLETTER_VERIFIED_DELIVERY === "enabled" &&
+      process.env.NEWSLETTER_VERIFIED_PUBLICATION === "enabled",
+    notifications: reminders,
+    maintenanceExecutionEnabled: getCommissionerMaintenanceStatus().productionExecutionEnabled,
+    annual: getAnnualAwardApprovalReadiness(),
+    video: getSeasonVideoServiceReadiness(),
+    videoPlaybackConfigured: process.env.DOCUMENTARY_COMMISSIONER_PLAYBACK === "enabled",
+    awardsPublicationEnabled: finale.awardsEnabled,
+    videoPublicationEnabled: finale.documentariesEnabled,
+    publishedPlaybackEnabled: getPublishedDocumentaryReadiness().playbackEnabled,
+    documentaryExecutionEnabled: documentary.readyForExecution && documentary.productionActivationEnabled,
+    documentaryBlockers: documentary.activationRequirements,
+    rollover: getSeasonRolloverReadiness(),
+  });
 
   return (
     <main className="shell automation-hq">
@@ -241,14 +278,44 @@ export default async function AutomationPage() {
       </section>
 
       <section className="automation-panel">
+        <h2>WORKFLOW READINESS</h2>
+        <p className="automation-muted">
+          {workflow.readyStages} of {workflow.totalStages} stage checks currently pass.
+          This is configuration and policy readiness, not proof of execution or publication.
+          Wednesday newsletter window: {workflow.newsletterWindowOpen ? "open" : "closed"}.
+        </p>
+        {workflow.workflows.map(item => (
+          <details className="automation-details" key={item.id} open>
+            <summary>{item.title} ({item.stages.filter(stage => stage.ready).length}/{item.stages.length} stage checks)</summary>
+            {item.stages.map(stage => (
+              <div className="automation-service" key={stage.label}>
+                <div>
+                  <strong>{stage.label}</strong>
+                  {stage.blockers.length > 0 && (
+                    <ul>{stage.blockers.map(blocker => <li key={blocker}>{blocker}</li>)}</ul>
+                  )}
+                </div>
+                <span className="automation-status">{stage.ready ? "GATES PASS — NOT EXECUTION VERIFIED" : "BLOCKED"}</span>
+              </div>
+            ))}
+            <Link href={item.href} className="automation-button" prefetch={false}>Review workspace</Link>
+          </details>
+        ))}
+        <p className="automation-muted">
+          This read-only view cannot send email, generate content, approve a revision,
+          publish an edition or roll over a season.
+        </p>
+      </section>
+
+      <section className="automation-panel">
 
         <div className="automation-heading">
 
           <h2>COMMISSIONER EMAILS</h2>
 
           <span className="automation-status">
-            {reminders.ready && reminderScheduled
-              ? "CONFIGURED — VERIFY DELIVERY"
+            {workflow.workflows.find(item => item.id === "maintenance")?.stages[0]?.ready
+              ? "GATES PASS — VERIFY DELIVERY"
               : "AUTOMATION NOT ACTIVATED"}
           </span>
 
@@ -294,12 +361,16 @@ export default async function AutomationPage() {
 
         </div>
 
-        {!reminderScheduled && (
+        {!workflow.maintenanceScheduled && (
           <p className="automation-warning">
-            The dedicated commissioner reminder
-            cron is not currently configured.
+            Commissioner-maintenance cron is not uniquely configured.
           </p>
         )}
+        <p className="automation-muted">
+          The maintenance cron handles annual award and season-video notifications,
+          not weekly newsletter delivery. Thursday newsletter reminders are planned
+          but do not yet have a verified scheduled execution path.
+        </p>
 
         {reminders.blockers.length > 0 && (
           <details className="automation-details">

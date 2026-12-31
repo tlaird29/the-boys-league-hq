@@ -23,6 +23,8 @@ import {
   loadCommissionerApprovalTasks,
 } from "../../../lib/commissioner-approval-notifications";
 
+import { approvalQueueState } from "../../../lib/commissioner-workflow-readiness";
+
 export const dynamic = "force-dynamic";
 
 export default async function ApprovalCenterPage() {
@@ -65,6 +67,8 @@ export default async function ApprovalCenterPage() {
     }
   }
 
+  const queueState = approvalQueueState(readiness.ready, queueAvailable);
+
   const categories = Object.keys(
     APPROVAL_RESPONSIBILITIES
   ) as ApprovalCategory[];
@@ -95,7 +99,7 @@ export default async function ApprovalCenterPage() {
         <h2>
           {queueAvailable
             ? `${tasks.length} PENDING APPROVALS`
-            : "PREPRODUCTION MODE"}
+            : queueState === "unavailable" ? "QUEUE UNAVAILABLE" : "PREPRODUCTION MODE"}
         </h2>
 
         <p className="muted">
@@ -103,7 +107,9 @@ export default async function ApprovalCenterPage() {
             ? tasks.length
               ? "The following verified revisions require your attention."
               : "No verified approvals are currently pending."
-            : "The live approval queue is not activated. This page displays your planned responsibilities without claiming that live approvals are available."}
+            : queueState === "unavailable"
+              ? "The approval queue could not be read. Review automation and connectivity; pending approvals have not been ruled out."
+              : "The live approval queue is not activated. This page displays your planned responsibilities without claiming that live approvals are available."}
         </p>
 
         {!readiness.ready && (
@@ -166,7 +172,7 @@ export default async function ApprovalCenterPage() {
                 <dt>Approval status</dt>
                 <dd>
                   {!queueAvailable
-                    ? "Awaiting activation"
+                    ? queueState === "unavailable" ? "Queue unavailable" : "Awaiting activation"
                     : pending.length
                       ? `${pending.length} pending`
                       : "No pending approvals"}
@@ -248,7 +254,8 @@ export default async function ApprovalCenterPage() {
           Mountain Time (America/Boise).
           Actual delivery times depend on
           scheduler execution and provider
-          availability.
+          availability. Thursday newsletter reminders remain planned,
+          not a verified scheduled execution path.
         </p>
 
       </section>
