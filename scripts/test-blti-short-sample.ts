@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { buildBltiShortSampleGrades } from "../lib/blti-short-sample-grades";
 import { combineBltiValuations } from "../lib/blti-combined-valuations";
+import { applyLiveProprietaryGrades } from "../lib/blti-live-proprietary-grades";
 import type { StandalonePlayer } from "../lib/blti-sleeper-player-source";
 
 const stamp = "2026-12-30T19:00:00Z";
@@ -186,4 +187,173 @@ assert.equal(merge({availability: "unavailable"}).players[0].grade, null);
 
 console.log(
   "PASS: BLTI 5.0 short-sample valuation, identity, freshness, sample cap and injury safeguards"
+);
+
+
+/*
+ * BLTI 5.1 — combined valuation integrity.
+ */
+
+const integrityBase = {
+  ...base,
+  injuryTimelineVerified: false,
+  officialRulingsEnabled: false,
+};
+
+const integrityMerge = (
+  primaryOverrides: Record<string, unknown> = {},
+  supplementalOverrides: Record<string, unknown> = {}
+) => combineBltiValuations(
+  {
+    players: [{
+      ...integrityBase,
+      ...primaryOverrides,
+    }],
+  } as unknown as Parameters<typeof combineBltiValuations>[0],
+  {
+    players: [{
+      ...integrityBase,
+      grade: 12,
+      evidenceConfidence: "market-only",
+      ...supplementalOverrides,
+    }],
+  } as unknown as Parameters<typeof combineBltiValuations>[1]
+);
+
+assert.equal(
+  integrityMerge().players[0].grade,
+  12
+);
+
+assert.equal(
+  integrityMerge().supplementalResolvedCount,
+  1
+);
+
+assert.equal(
+  integrityMerge({
+    injuryMultiplier: 0.5,
+  }).players[0].grade,
+  null
+);
+
+assert.equal(
+  integrityMerge({
+    injuryMultiplier: null,
+  }).players[0].grade,
+  null
+);
+
+assert.equal(
+  integrityMerge({}, {
+    team: "KC",
+  }).players[0].grade,
+  null
+);
+
+assert.equal(
+  integrityMerge({}, {
+    availability: "questionable",
+  }).players[0].grade,
+  null
+);
+
+assert.equal(
+  integrityMerge({}, {
+    injuryTimelineVerified: true,
+  }).players[0].grade,
+  null
+);
+
+assert.equal(
+  integrityMerge(
+    { injuryMultiplier: 0 },
+    { injuryMultiplier: 0, grade: 0 }
+  ).players[0].grade,
+  null
+);
+
+assert.equal(
+  integrityMerge(
+    {
+      injuryMultiplier: 0,
+      injuryTimelineVerified: true,
+    },
+    {
+      injuryMultiplier: 0,
+      injuryTimelineVerified: true,
+      grade: 0,
+    }
+  ).players[0].grade,
+  0
+);
+
+assert.equal(
+  integrityMerge({
+    grade: 77,
+  }).players[0].grade,
+  77
+);
+
+assert.equal(
+  integrityMerge({
+    grade: 77,
+    injuryMultiplier: Number.NaN,
+  }).players[0].grade,
+  null
+);
+
+assert.equal(
+  integrityMerge({
+    grade: 77,
+    injuryMultiplier: 1.5,
+  }).players[0].grade,
+  null
+);
+
+assert.equal(
+  integrityMerge().officialRulingsEnabled,
+  false
+);
+
+const diagnosticResult = applyLiveProprietaryGrades({
+  primary: {
+    calculatedAt: stamp,
+    players: [{
+      ...integrityBase,
+      grade: null,
+      injuryMultiplier: null,
+      valuationReason: "Verified return timeline unavailable.",
+    }],
+  } as unknown as Parameters<typeof applyLiveProprietaryGrades>[0]["primary"],
+  evidence: {
+    players: [],
+  } as unknown as Parameters<typeof applyLiveProprietaryGrades>[0]["evidence"],
+  season: 2026,
+  throughWeek: 16,
+  championshipWeek: 17,
+  now: Date.parse(stamp),
+});
+
+assert.equal(
+  diagnosticResult.players[0].grade,
+  null
+);
+
+assert.equal(
+  diagnosticResult.players[0].valuationReason,
+  "Verified return timeline unavailable."
+);
+
+assert.equal(
+  diagnosticResult.officialRulingsEnabled,
+  false
+);
+
+console.log(
+  "PASS: BLTI 5.1 supplemental identity and injury safeguards"
+);
+
+console.log(
+  "PASS: BLTI 5.1 unresolved evidence diagnostics"
 );

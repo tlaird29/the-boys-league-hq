@@ -177,8 +177,12 @@ export function applyLiveProprietaryGrades(
           performanceGrade: null,
           valuationMethod: "unavailable",
           valuationReason:
-            result?.reason ??
-            "Insufficient proprietary valuation evidence.",
+            player.injuryMultiplier === null
+              ? player.valuationReason
+              : result?.reason ??
+                (player.grade === null
+                  ? player.valuationReason
+                  : "Insufficient proprietary valuation evidence."),
           confidence: "unavailable",
           evidenceConfidence: "unavailable",
         };

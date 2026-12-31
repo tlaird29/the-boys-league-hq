@@ -210,7 +210,7 @@ export function buildSupplementalBltiValuations(
           ) / 10;
 
         valuationReason =
-          "External market consensus; limited performance history.";
+          "Provisional external valuation evidence; limited performance history.";
       } else if (
         injury.multiplier !== 1
       ) {

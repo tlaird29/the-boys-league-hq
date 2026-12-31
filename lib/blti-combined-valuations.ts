@@ -104,7 +104,19 @@ export function combineBltiValuations(
     if (
       existing.grade === null &&
       player.grade !== null &&
-      existing.injuryMultiplier !== null
+      Number.isFinite(player.grade) &&
+      player.grade >= 0 &&
+      player.grade <= 100 &&
+      existing.team === player.team &&
+      existing.availability === player.availability &&
+      existing.injuryMultiplier !== null &&
+      Number.isFinite(existing.injuryMultiplier) &&
+      existing.injuryMultiplier >= 0 &&
+      existing.injuryMultiplier <= 1 &&
+      existing.injuryMultiplier === player.injuryMultiplier &&
+      existing.injuryTimelineVerified === player.injuryTimelineVerified &&
+      (existing.injuryMultiplier > 0 ||
+        (existing.injuryTimelineVerified === true && player.grade === 0))
     ) {
       index.set(player.id, player);
       supplementalResolvedCount++;
@@ -292,7 +304,10 @@ export function combineBltiValuations(
       !Number.isFinite(player.grade) ||
       player.grade < 0 ||
       player.grade > 100 ||
-      player.injuryMultiplier === null
+      player.injuryMultiplier === null ||
+      !Number.isFinite(player.injuryMultiplier) ||
+      player.injuryMultiplier < 0 ||
+      player.injuryMultiplier > 1
     ) {
       return {
         ...player,
