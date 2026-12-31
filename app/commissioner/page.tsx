@@ -33,6 +33,14 @@ import {
   getFinalProductionAudit,
 } from "../../lib/final-production-audit";
 
+import {
+  inspectProductionConfiguration,
+} from "../../lib/production-configuration-readiness";
+
+import {
+  buildCommissionerActivationOverview,
+} from "../../lib/commissioner-activation-overview";
+
 export const dynamic = "force-dynamic";
 
 export const runtime = "nodejs";
@@ -70,6 +78,8 @@ export default async function CommissionerPage() {
   }
 
   const audit = getFinalProductionAudit();
+  const configuration = inspectProductionConfiguration(process.env);
+  const overview = buildCommissionerActivationOverview(audit, configuration);
 
   const advanced =
     getAdvancedCommissionerSections();
@@ -112,9 +122,9 @@ export default async function CommissionerPage() {
           </div>
 
           <span className="hq-status">
-            {audit.allRestrictionsIntact
-              ? "PREPRODUCTION MODE"
-              : "POLICY REVIEW REQUIRED"}
+            {overview.status === "policy-review-required"
+              ? "POLICY REVIEW REQUIRED"
+              : "LIVE ACTIVATION BLOCKED"}
           </span>
 
         </div>
@@ -123,25 +133,48 @@ export default async function CommissionerPage() {
 
           <div>
             <strong>
-              {audit.pendingRequirements}
-              {" "}activation requirements pending
+              {overview.nextAction.title}
             </strong>
 
             <p>
-              Live automation requires verified
-              authorization and production testing.
+              {overview.nextAction.description}
             </p>
           </div>
 
-          <Link
-            href="/commissioner/production-audit"
-            className="hq-text-link"
-            prefetch={false}
-          >
-            View requirements
-            <ArrowRight size={15} />
-          </Link>
+          <div className="hq-notice-actions">
+            <Link
+              href={overview.nextAction.href}
+              className="hq-text-link"
+              prefetch={false}
+            >
+              Review next action <ArrowRight size={15} />
+            </Link>
+            {overview.nextAction.href !== "/commissioner/production-configuration" && (
+              <Link
+                href="/commissioner/production-configuration"
+                className="hq-text-link"
+                prefetch={false}
+              >
+                Review configuration
+              </Link>
+            )}
+          </div>
 
+        </div>
+
+        <div className="hq-readiness-summary">
+          <span>
+            <strong>{overview.configuredFields}/{overview.totalFields}</strong>
+            {" "}settings configured
+          </span>
+          <span>
+            <strong>{overview.switchesRequiringReview}</strong>
+            {" "}switches to review
+          </span>
+          <span>
+            <strong>{audit.pendingRequirements}</strong>
+            {" "}checklist items pending
+          </span>
         </div>
 
         <div className="hq-system-list">
@@ -173,8 +206,10 @@ export default async function CommissionerPage() {
         </div>
 
         <p className="hq-footnote">
-          Readiness information is not a live
-          provider health check.
+          Settings and checklist status do not verify provider health,
+          database contents or contractual permissions. Independent BLTI
+          refresh configuration: {configuration.independentCronStatus}.
+          Official trade rulings remain gated.
         </p>
 
       </section>
@@ -224,9 +259,6 @@ export default async function CommissionerPage() {
                     <div className="hq-task-title">
                       <h3>{item.title}</h3>
 
-                      <span className="hq-task-number">
-                        {item.number}
-                      </span>
                     </div>
 
                     <span className="hq-schedule">
@@ -603,9 +635,51 @@ export default async function CommissionerPage() {
           color: #edf7f1;
         }
 
-        .hq-task-number {
-          font-size: 10px;
-          color: #7fa18e;
+        .hq-notice > div:first-child {
+          flex: 1 1 265px;
+          min-width: 0;
+        }
+
+        .hq-notice-actions {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px 16px;
+        }
+
+        .hq-readiness-summary {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px 18px;
+          padding: 12px 2px;
+          color: #b7c9be;
+          font-size: 12px;
+        }
+
+        .hq-readiness-summary strong {
+          color: #edf7f1;
+          font-variant-numeric: tabular-nums;
+        }
+
+        .hq-section-header .hq-text-link,
+        .hq-footer .hq-text-link {
+          color: #146b4e;
+        }
+
+        .hq-footer .hq-subtle {
+          color: #68736d;
+        }
+
+        .hq-system-row > div,
+        .hq-advanced-link > div,
+        .hq-header > div {
+          min-width: 0;
+          overflow-wrap: anywhere;
+        }
+
+        .hq-text-link,
+        .hq-action-button,
+        .hq-advanced-group > summary {
+          min-height: 44px;
         }
 
         .hq-schedule {
@@ -788,9 +862,14 @@ export default async function CommissionerPage() {
         }
 
         .commissioner-hq a:focus-visible,
+        .commissioner-hq button:focus-visible,
         .commissioner-hq summary:focus-visible {
           outline: 2px solid #65d1a6;
           outline-offset: 4px;
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+          .hq-chevron { transition: none; }
         }
 
         @media (max-width: 650px) {
@@ -823,7 +902,35 @@ export default async function CommissionerPage() {
           }
 
           .hq-status {
-            margin-left: 60px;
+            margin-left: 0;
+          }
+
+          .hq-notice-actions {
+            flex: 1 1 100%;
+          }
+
+          .hq-system-row {
+            flex-wrap: wrap;
+            gap: 4px 12px;
+          }
+
+          .hq-readiness-summary {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr);
+          }
+
+          .hq-header h1 {
+            font-size: clamp(36px, 10vw, 48px);
+            line-height: 1;
+          }
+
+          .hq-action-button {
+            white-space: normal;
+            text-align: center;
+          }
+
+          .hq-advanced-content {
+            padding-inline: 12px;
           }
 
           .hq-system-action {

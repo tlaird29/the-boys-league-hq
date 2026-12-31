@@ -4,7 +4,7 @@ import Link from "next/link";
 
 import { usePathname } from "next/navigation";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   WEBSITE_NAVIGATION,
@@ -20,6 +20,13 @@ export default function LeagueNavigation() {
   const activePath =
     getActiveWebsitePath(pathname);
 
+  const menuButton = useRef<HTMLButtonElement>(null);
+
+  // Close the disclosure on browser back/forward and programmatic navigation.
+  useEffect(() => {
+    setExpanded(false);
+  }, [pathname]);
+
   // Preserve the original newspaper homepage
   // and its existing dashboard navigation.
   if (pathname === "/") {
@@ -28,7 +35,16 @@ export default function LeagueNavigation() {
 
   return (
     <>
-      <header className="global-league-header">
+      <header
+        className="global-league-header"
+        onKeyDown={event => {
+          if (expanded && event.key === "Escape") {
+            event.preventDefault();
+            setExpanded(false);
+            menuButton.current?.focus();
+          }
+        }}
+      >
 
         <div className="global-league-brand">
           <Link
@@ -42,6 +58,7 @@ export default function LeagueNavigation() {
 
           <button
             type="button"
+            ref={menuButton}
             className="global-league-menu"
             aria-expanded={expanded}
             aria-controls="league-navigation"
@@ -217,7 +234,9 @@ export default function LeagueNavigation() {
             gap: 8px;
             margin-top: 14px;
             max-height: 65vh;
+            max-height: min(65vh, calc(100dvh - 100px));
             overflow-y: auto;
+            overscroll-behavior: contain;
           }
 
           .global-league-pill {
@@ -227,6 +246,16 @@ export default function LeagueNavigation() {
             text-align: center;
             border-radius: 7px;
             font-size: 13px;
+          }
+        }
+
+        @media (max-width: 360px) {
+          .global-league-nav.expanded {
+            grid-template-columns: minmax(0, 1fr);
+          }
+
+          .global-league-logo {
+            font-size: 17px;
           }
         }
 

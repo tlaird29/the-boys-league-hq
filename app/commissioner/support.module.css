@@ -8,8 +8,9 @@
 .back {
   display: inline-block;
   margin-bottom: 22px;
-  color: #65d1a6;
+  color: #146b4e;
   font-size: 13px;
+  font-weight: 700;
   text-decoration: none;
 }
 
@@ -113,7 +114,7 @@
 .group,
 .issue {
   margin: 10px 0;
-  scroll-margin-top: 24px;
+  scroll-margin-top: 150px;
 }
 
 .group summary,
@@ -205,6 +206,8 @@
   background: transparent;
   border-radius: 6px;
   padding: 10px 13px;
+  min-height: 44px;
+  text-align: center;
   font-size: 12px;
   font-weight: 700;
   text-decoration: none;
@@ -262,6 +265,7 @@
 
 .filter {
   padding: 8px 11px;
+  min-height: 44px;
   color: #b7c9be;
   background: transparent;
   border: 1px solid #416653;
@@ -295,7 +299,35 @@
   outline-offset: 3px;
 }
 
+/* Keep long setting names and route references inside their cards. */
+.panel p,
+.body li,
+.requirement,
+.summaryTitle {
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 650px) {
+  .page h1 {
+    font-size: clamp(36px, 10vw, 48px);
+    line-height: 1;
+    overflow-wrap: anywhere;
+  }
+
+  .group,
+  .issue {
+    scroll-margin-top: 90px;
+  }
+
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .group summary,
+  .issue summary {
+    flex-wrap: wrap;
+  }
+
   .panel {
     padding: 15px;
   }
@@ -324,5 +356,15 @@
 
   .requirementHeader {
     flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 380px) {
+  .metrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .count {
+    flex-shrink: 1;
   }
 }

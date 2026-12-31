@@ -77,13 +77,6 @@ export default async function ProductionAuditPage() {
         )
       : 0;
 
-  const firstPending =
-    audit.groups.find(
-      group =>
-        group.verifiedRequirements <
-        group.totalRequirements
-    );
-
   return (
     <main className={`shell ${styles.page}`}>
 
@@ -187,23 +180,10 @@ export default async function ProductionAuditPage() {
           requirements recorded as verified.
         </p>
 
-        {firstPending && (
-
-          <div className={styles.note}>
-
-            Recommended starting point:{" "}
-
-            {
-              ACTIVATION_GUIDES[firstPending.id]
-                ?.title ?? firstPending.title
-            }.
-
-            Review the requirements before
-            enabling production features.
-
-          </div>
-
-        )}
+        <p className={styles.muted}>
+          Checklist values reflect recorded verification only.
+          Use the next action below for configuration and authorization priorities.
+        </p>
 
       </section>
 

@@ -302,6 +302,46 @@ test("Support interface retains mobile and keyboard styling", () => {
   assert.ok(css.includes(".search"));
 });
 
+test("Commissioner HQ uses the same read-only release priority as Activation Center", () => {
+  const page = source("app/commissioner/page.tsx");
+  const guard = page.indexOf("if (!user)");
+  const inspection = page.indexOf("inspectProductionConfiguration(process.env)");
+  assert.ok(guard >= 0 && inspection > guard);
+  assert.ok(page.includes("buildCommissionerActivationOverview(audit, configuration)"));
+  assert.ok(page.includes("overview.nextAction.title"));
+  assert.ok(page.includes("href={overview.nextAction.href}"));
+  assert.ok(page.includes("overview.configuredFields"));
+  assert.ok(page.includes("overview.switchesRequiringReview"));
+  assert.ok(page.includes("Official trade rulings remain gated."));
+  assert.ok(!page.includes("fetch("));
+  assert.ok(!page.includes(".insert("));
+  assert.ok(!page.includes(".update("));
+  assert.ok(!page.includes(".delete("));
+  assert.ok(!source("app/commissioner/production-audit/page.tsx").includes("Recommended starting point:"));
+});
+
+test("Global menu retains navigation and keyboard dismissal", () => {
+  const nav = source("app/components/league-navigation.tsx");
+  assert.ok(nav.includes('pathname === "/"'));
+  assert.ok(nav.includes("WEBSITE_NAVIGATION.map"));
+  assert.ok(nav.includes("getActiveWebsitePath(pathname)"));
+  assert.ok(nav.includes("}, [pathname]);"));
+  assert.ok(nav.includes('event.key === "Escape"'));
+  assert.ok(nav.includes("menuButton.current?.focus()"));
+  assert.ok(nav.includes("aria-expanded={expanded}"));
+  assert.ok(nav.includes('aria-controls="league-navigation"'));
+  assert.ok(nav.includes("@media (max-width: 360px)"));
+});
+
+test("Narrow screens retain readable metrics, touch targets and anchor offsets", () => {
+  const css = source("app/commissioner/support.module.css");
+  assert.ok(css.includes("overflow-wrap: anywhere"));
+  assert.ok(css.includes("min-height: 44px"));
+  assert.ok(css.includes("scroll-margin-top: 150px"));
+  assert.ok(css.includes("scroll-margin-top: 90px"));
+  assert.ok(css.includes("@media (max-width: 380px)"));
+});
+
 console.log("");
 console.log(
   `SUCCESS: ${passed} commissioner support regression tests passed.`
