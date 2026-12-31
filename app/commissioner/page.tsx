@@ -101,7 +101,12 @@ export default async function CommissionerPage() {
           </p>
         </div>
 
-        <SignOutButton />
+        <div className="hq-header-actions">
+          <Link href="/commissioner/manual" className="hq-manual-link" prefetch={false}>
+            Operating Manual <ArrowRight size={15} />
+          </Link>
+          <SignOutButton />
+        </div>
 
       </header>
 
@@ -438,6 +443,28 @@ export default async function CommissionerPage() {
           justify-content: space-between;
           gap: 20px;
           margin-bottom: 28px;
+        }
+
+        .hq-header-actions {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 12px;
+        }
+
+        .hq-manual-link {
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          min-height: 44px;
+          color: #146b4e;
+          font-size: 13px;
+          font-weight: 700;
+          text-decoration: none;
+        }
+
+        .hq-manual-link:hover {
+          text-decoration: underline;
         }
 
         .hq-header h1 {

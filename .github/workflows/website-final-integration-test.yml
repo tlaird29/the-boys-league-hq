@@ -270,6 +270,7 @@ jobs:
               for (const route of [
                 "/commissioner",
                 "/commissioner/system",
+                "/commissioner/manual",
                 "/commissioner/documentaries",
               ]) {
                 const response = await page.goto(

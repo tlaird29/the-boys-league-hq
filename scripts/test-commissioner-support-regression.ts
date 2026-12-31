@@ -17,6 +17,16 @@ import {
   COMMISSIONER_SECTIONS,
 } from "../lib/website-directory";
 
+import {
+  MANUAL_APPROVALS,
+  MANUAL_POLICY,
+  MANUAL_SECTIONS,
+} from "../lib/commissioner-operating-manual";
+import {
+  APPROVAL_RESPONSIBILITIES,
+  COMMISSIONER_APPROVAL_POLICY,
+} from "../lib/commissioner-approval-schedule";
+
 let passed = 0;
 
 function test(name: string, run: () => void) {
@@ -215,6 +225,7 @@ test("Unknown searches do not return unrelated topics", () => {
 
 const protectedPages = [
   "app/commissioner/page.tsx",
+  "app/commissioner/manual/page.tsx",
   "app/commissioner/production-audit/page.tsx",
   "app/commissioner/system/page.tsx",
   "app/commissioner/automation/page.tsx",
@@ -340,6 +351,47 @@ test("Narrow screens retain readable metrics, touch targets and anchor offsets",
   assert.ok(css.includes("scroll-margin-top: 150px"));
   assert.ok(css.includes("scroll-margin-top: 90px"));
   assert.ok(css.includes("@media (max-width: 380px)"));
+});
+
+test("Operating manual reflects exactly the three routine approval responsibilities", () => {
+  assert.deepEqual(MANUAL_APPROVALS.map(item => item.category), Object.keys(APPROVAL_RESPONSIBILITIES));
+  for (const item of MANUAL_APPROVALS) {
+    const policy = APPROVAL_RESPONSIBILITIES[item.category];
+    assert.equal(item.href, policy.href);
+    assert.equal(item.reminder, policy.reminder);
+    assert.ok(item.steps.length >= 3);
+    assert.ok(item.verify.trim());
+    assert.ok(item.links.some(link => link.href === policy.href));
+    for (const link of item.links) verifyLink(link.href);
+  }
+  for (const section of MANUAL_SECTIONS) {
+    for (const link of section.links) verifyLink(link.href);
+  }
+  assert.equal(new Set(MANUAL_SECTIONS.map(section => section.id)).size, MANUAL_SECTIONS.length);
+});
+
+test("Operating manual accurately reflects scheduled checks and conservative policies", () => {
+  const schedules = JSON.parse(source("vercel.json")).crons;
+  assert.equal(schedules.find((item: { path: string }) => item.path === "/api/cron/weekly-update").schedule, "0 16 * * 3");
+  assert.equal(MANUAL_POLICY.timezone, "America/Boise");
+  assert.equal(MANUAL_POLICY.maximumRemindersPerRevision, COMMISSIONER_APPROVAL_POLICY.maximumRemindersPerRevision);
+  assert.equal(MANUAL_POLICY.automaticApprovalEnabled, false);
+  assert.equal(MANUAL_POLICY.automaticDeliveryEnabled, false);
+  assert.equal(MANUAL_POLICY.historicalNewsletterBackfill, false);
+  assert.equal(MANUAL_POLICY.officialTradeRulingsEnabled, false);
+  assert.ok(MANUAL_SECTIONS.some(section => section.id === "before-activation"));
+});
+
+test("Manual link and page are read-only and protected", () => {
+  const hq = source("app/commissioner/page.tsx");
+  assert.ok(hq.includes('href="/commissioner/manual"'));
+  const page = source("app/commissioner/manual/page.tsx");
+  assert.ok(page.includes('dynamic = "force-dynamic"'));
+  assert.ok(page.indexOf("if (!user)") < page.indexOf("COMMISSIONER OPERATING MANUAL"));
+  assert.ok(page.includes("not a live readiness report"));
+  for (const operation of ['"use server"', "fetch(", ".insert(", ".update(", ".delete(", 'method="post"']) {
+    assert.ok(!page.includes(operation), operation);
+  }
 });
 
 console.log("");
